@@ -32,7 +32,6 @@ function aspectRow(r: AspectRow, lang: Lang, tools: ReadonlySet<string>, onHisto
       { class: 'aspect-name' },
       h('b', {}, name),
       tools.has(r.title) ? h('span', { class: 'badge' }, m.toolBadge) : null,
-      r.failed > 0 ? h('span', { class: 'aspect-failed' }, m.failedNote(r.failed)) : null,
     ),
     h('div', { class: 'aspect-num' }, String(r.runs)),
     h('div', { class: 'aspect-num' }, String(r.findings)),
@@ -69,7 +68,25 @@ export function aspectsPanel(stats: AspectStats, total: number, lang: Lang, tool
         h('div', {}, m.colAspect),
         h('div', { class: 'aspect-num' }, m.colRuns),
         h('div', { class: 'aspect-num' }, m.colFindings),
-        h('div', {}, m.colBreakdown),
+        // 棒の見出しに、色の意味（凡例）を添える: 判断の内訳（未・判断待ち・済み・待ち・無視）
+        h(
+          'div',
+          { class: 'aspect-bar-head' },
+          h('span', {}, m.colBreakdown),
+          h(
+            'span',
+            { class: 'aspect-legend' },
+            ...(
+              [
+                ['open', m.legendOpen],
+                ['pending', m.legendPending],
+                ['done', m.legendDone],
+                ['wait', m.legendWait],
+                ['dismiss', m.legendDismiss],
+              ] as const
+            ).map(([k, label]) => h('span', { class: 'aspect-legend-item' }, h('i', { class: `ab-${k}` }), label)),
+          ),
+        ),
         h('div', { class: 'aspect-num', title: m.ignoreTitle }, m.colIgnore),
         h('div', {}),
       ),

@@ -17,7 +17,7 @@ import { h } from './dom';
 import { agentConsentSection, newAgentConsent } from './agentconsent';
 import { hookRunRow, hookSection, newHookUi } from './hookview';
 import { DOC_IDS, recipesForDiff } from './recipescope';
-import { batchEstimate, newBatchUi, pickedRecipes, STOPPED, type BatchResult } from './batch';
+import { batchEstimate, batchSummary, newBatchUi, pickedRecipes, STOPPED, type BatchResult } from './batch';
 import { detailPanel } from './detailview';
 import { findingOrder, isDoneFinding } from './findingorder';
 import { agentBox, agentDone, agentNotice, agentStatus, agentStatusBar, foldedRow, newAgentUi, refreshAgentReportsOnFocus, type AgentActions } from './agentview';
@@ -67,6 +67,7 @@ import { periodSince, usagePanel, type Period, type UsageState } from './usagevi
 import { DEFAULT_PAGE, pageTabs, type Page } from './pages';
 import { aggregateAspects, type AspectStats } from './aspectstats';
 import { findingStats } from './findingstats';
+import { batchResultsBar, type BatchItem } from './batchresults';
 import { findingsSummary, findingsTable, runInfoCards, type FindingRow } from './findingtable';
 import { fmtSeconds } from './duration';
 import { aspectsPanel } from './aspectsview';
@@ -2051,7 +2052,9 @@ async function runBatch(): Promise<void> {
     await runRecipe(r.id);
     const rec = state.selected;
     const reason = state.runError || (rec?.recipe.id === r.id ? rec.error || (rec.parse_error ? ut().app.runParseFailed(rec.parse_error) : '') : ut().app.runNoResult);
-    run.results.push({ id: r.id, title: r.title, ok: !reason, note: reason ?? '' });
+    // 実行そのものが失敗した（例外）ときは、前の結果を、取り違えないよう、reviewId を付けない
+    const reviewId = !state.runError && rec?.recipe.id === r.id ? rec.id : undefined;
+    run.results.push({ id: r.id, reviewId, title: r.title, ok: !reason, note: reason ?? '' });
   }
   // 中止で、実行しなかった観点は、そう残す（黙って、無かったことにしない）
   for (const r of chosen.slice(run.results.length)) run.results.push({ id: r.id, title: r.title, ok: false, note: STOPPED });
@@ -2428,8 +2431,10 @@ function rightPanel(): HTMLElement {
         },
         toggle: togglePick,
         toggleDay: (key) => {
-          if (state.historyDays.has(key)) state.historyDays.delete(key);
-          else state.historyDays.add(key);
+          // 同時に開くのは、1 日だけ（別の日を押すと、前の日が閉じる。開いている日を押すと、閉じる）
+          const wasOpen = state.historyDays.has(key);
+          state.historyDays.clear();
+          if (!wasOpen) state.historyDays.add(key);
           render();
         },
         toggleAll: togglePickAll,
@@ -3391,6 +3396,13 @@ function runRecord(r: ReviewView, lang: Lang): HTMLElement {
   return det;
 }
 
+/** 結果の注記（関連コードから除いたもの など）。2 件以上は、1 行に畳む（結果が、画面の外へ押し出されないように）。 */
+function notesBlock(notes: readonly string[], lang: Lang): HTMLElement | null {
+  if (notes.length === 0) return null;
+  if (notes.length === 1) return h('p', { class: 'note-line' }, notes[0]);
+  return h('details', { class: 'note-fold' }, h('summary', {}, msg(lang).mainUi.batchResults.notesSummary(notes.length)), ...notes.map((n) => h('p', { class: 'note-line' }, n)));
+}
+
 function resultView(): HTMLElement {
   const r: ReviewView | null = state.selected;
   const lang = getAppLang();
@@ -3486,7 +3498,7 @@ function resultView(): HTMLElement {
       { class: 'result result-compact' },
       head,
       r.error ? h('p', { class: 'err' }, h('span', {}, m.execFailed(r.error))) : null,
-      ...(r.notes ?? []).map((n) => h('p', { class: 'note-line' }, n)),
+      notesBlock(r.notes ?? [], lang),
       r.parse_error ? h('p', { class: 'err' }, m.parseFailed(r.parse_error)) : null,
       // 仕分け・メモの保存に失敗した理由（履歴・ログには、ほかに出す場所が無い）
       state.handlingError ? h('p', { class: 'err handling-error' }, state.handlingError) : null,
@@ -3512,7 +3524,7 @@ function resultView(): HTMLElement {
             h('span', {}, m.execFailed(r.error)),
           )
         : null,
-      ...(r.notes ?? []).map((n) => h('p', { class: 'note-line' }, n)),
+      notesBlock(r.notes ?? [], lang),
       r.parse_error ? h('p', { class: 'err' }, m.parseFailed(r.parse_error)) : null,
       !r.error && !r.parse_error && !r.findings.length ? h('p', { class: 'summary' }, m.noFindings) : null,
       state.handlingError ? h('p', { class: 'err handling-error' }, state.handlingError) : null,
@@ -3670,7 +3682,27 @@ function detailView(): HTMLElement {
   const bar = recipeBarSection(tool);
   // 実行した直後の結果は、実行バーの下に出す（そこへスクロールする）。履歴・ログで開いた結果は、行の下
   const below = state.selected ? h('div', { class: 'result-anchor' }, resultView()) : null;
-  return h('main', { class: 'detail page' }, pageHeader(pm.pageTabNewReview), runTargetSection(), bar, below);
+  return h('main', { class: 'detail page' }, pageHeader(pm.pageTabNewReview), runTargetSection(), bar, batchResultsFor(), below);
+}
+
+/** まとめて実行（2 観点以上）が終わったあとの、結果の帯。いま開いている結果が、その実行の 1 つのときだけ出す（結果を閉じたら、消える）。 */
+function batchResultsFor(): HTMLElement | null {
+  const last = state.batch.last;
+  const sel = state.selected;
+  if (!last || last.length < 2 || !sel || state.batch.run || !last.some((x) => x.reviewId === sel.id)) return null;
+  const lang = getAppLang();
+  const items: BatchItem[] = last.map((x) => {
+    const s = x.reviewId ? state.history.find((h) => h.id === x.reviewId) : undefined;
+    return {
+      reviewId: x.reviewId,
+      name: reviewName(s?.recipe_title ?? x.title, s?.seq ?? null, lang),
+      findings: s ? s.findings : null,
+      todo: s?.counts ? s.counts.open + (s.counts.pending ?? 0) : null,
+      ok: x.ok,
+      stopped: !x.ok && x.note === STOPPED,
+    };
+  });
+  return batchResultsBar(items, batchSummary(last, lang), sel.id, { select: (id) => void select(id), openHistory: () => goPage('history') }, lang);
 }
 
 /** 前回の描画で開いていたページ。ページが変わったときは、スクロール位置を引き継がない。 */

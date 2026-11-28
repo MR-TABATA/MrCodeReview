@@ -33,4 +33,17 @@ describe('観点のページ', () => {
     expect(el.querySelector('.badge')!.textContent).toBe('Tool');
     expect(el.querySelector('.aspects-unreadable')).not.toBeNull();
   });
+
+  it('判断の内訳の見出しに、色の凡例（未・判断待ち・済み・待ち・無視）を添える。失敗した実行があっても、「失敗 n」の添え書きは出さない', () => {
+    const failed = { ...rev('潜在バグ', 0, null), failed: true };
+    const stats = aggregateAspects([failed, rev('潜在バグ', 3, { open: 3, done: 0, wait: 0, dismiss: 0 })]);
+    const el = aspectsPanel(stats, 2, 'ja', new Set(), vi.fn());
+    const head = el.querySelector('.aspect-bar-head')!;
+    expect(head.querySelector('span')?.textContent).toBe('判断の内訳');
+    expect([...head.querySelectorAll('.aspect-legend-item')].map((i) => i.textContent)).toEqual(['未', '判断待ち', '済み', '待ち', '無視']);
+    expect(el.textContent).not.toContain('失敗 1');
+    expect(el.querySelector('.aspect-failed')).toBeNull();
+    // 実行の回数には、数える（走ったので）
+    expect(stats.rows.find((r) => r.title === '潜在バグ')?.runs).toBe(2);
+  });
 });

@@ -6,7 +6,8 @@ import type { ReviewSummary } from './types';
 const S = (id: string, over: Partial<ReviewSummary> = {}): ReviewSummary => ({ id, created_at: 1_793_000_000_000, repo: '/Users/me/Git/MrkDown', recipe_title: '潜在バグ', provider_label: 'Claude', findings: 3, verified: 2, total_tokens: 1820, failed: false, counts: { open: 1, done: 1, wait: 0, dismiss: 1 }, ...over });
 const ITEMS = [S('a'), S('b', { failed: true, total_tokens: null }), S('c')];
 const acts = () => ({ open: vi.fn(), toggle: vi.fn(), toggleDay: vi.fn(), toggleAll: vi.fn(), report: vi.fn(), remove: vi.fn() });
-const render = (picked: string[], a = acts(), openId: string | null = null, items = ITEMS, openDays: string[] = []) => ({ el: historyPanel(items, openId, new Set(picked), 'Git/MrkDown', '/Users/me/Git/MrkDown', 'まだありません', a, new Set(openDays)), a });
+const TODAY = new Date(2026, 10, 28);
+const render = (picked: string[], a = acts(), openId: string | null = null, items = ITEMS, openDays: string[] = [], today: Date = TODAY, lang?: 'ja' | 'en') => ({ el: historyPanel(items, openId, new Set(picked), 'Git/MrkDown', '/Users/me/Git/MrkDown', 'まだありません', a, new Set(openDays), false, undefined, lang, false, undefined, undefined, today), a });
 
 describe('reviewName and circleNumber', () => {
   it('1〜50 は Unicode 丸数字に変換し、51 以降は (n) にフォールバックする', () => {
@@ -229,23 +230,53 @@ describe('historyPanel の日付のグループ', () => {
   const day = (n: number) => noon(2026, 10, 27) - n * DAY;
   const many = () => [...Array(5)].map((_, i) => at(`n${i}`, day(0) - i * 1000)).concat([at('d1a', day(1)), at('d1b', day(1) - 1000), at('d3', day(3))]);
 
-  it('古いものは、日付の見出し（件数つき）だけを出し、閉じておく。押すと toggleDay を呼ぶ', () => {
+  it('古いものは、日付のピル（短い日付と件数）を、横に並べ、閉じておく。縦の見出しの行は、出さない。押すと toggleDay を呼ぶ', () => {
     const { el, a } = render([], acts(), null, many());
     expect(el.querySelectorAll('ul.history > li')).toHaveLength(5);
-    const heads = [...el.querySelectorAll('.hday-h')];
-    expect(heads.map((b) => b.textContent)).toEqual(['▸ 2026年10月26日（2 件）', '▸ 2026年10月24日（1 件）']);
+    const pills = [...el.querySelectorAll('.hdays .hday-pill')];
+    expect(pills.map((b) => `${b.querySelector('.hday-d')?.textContent}/${b.querySelector('.hday-n')?.textContent}`)).toEqual(['10/26/2', '10/24/1']);
+    expect(pills.map((b) => b.getAttribute('title'))).toEqual(['2026年10月26日（2 件）', '2026年10月24日（1 件）']);
+    expect(el.querySelector('.hday-h')).toBeNull();
     expect(el.querySelectorAll('.hday ul')).toHaveLength(0);
-    (heads[0] as HTMLElement).click();
+    expect(pills.every((b) => b.getAttribute('aria-expanded') === 'false')).toBe(true);
+    (pills[0] as HTMLElement).click();
     expect(a.toggleDay).toHaveBeenCalledExactlyOnceWith('2026-10-26');
   });
 
-  it('開いているグループは、行を出す。結果を開いているレビューが入っているグループは、開く', () => {
+  it('件数の多い日ほど、ピルの背景が濃い（--hd は、いちばん多い日を 1 とした割合）', () => {
+    const { el } = render([], acts(), null, many());
+    const hd = [...el.querySelectorAll<HTMLElement>('.hday-pill')].map((b) => b.style.getPropertyValue('--hd'));
+    expect(hd).toEqual(['1.00', '0.50']);
+  });
+
+  it('開いている日は、ピルの下に、日付の見出しと行を出す。結果を開いているレビューが入っている日は、開く', () => {
     const open = render([], acts(), null, many(), ['2026-10-26']).el;
-    expect([...open.querySelectorAll('.hday')[0]!.querySelectorAll('li')].map((li) => li.querySelector('.ht')?.textContent)).toHaveLength(2);
-    expect(open.querySelectorAll('.hday-h')[0]?.textContent).toBe('▾ 2026年10月26日（2 件）');
+    const day = open.querySelectorAll('.hday')[0]!;
+    expect(day.querySelector('.hday-title')?.textContent).toBe('2026年10月26日（2 件）');
+    expect(day.querySelectorAll('li')).toHaveLength(2);
+    expect(open.querySelectorAll('.hday-pill.on')).toHaveLength(1);
+    expect(open.querySelector('.hday-pill.on')?.getAttribute('aria-expanded')).toBe('true');
     const auto = render([], acts(), 'd3', many()).el;
-    expect(auto.querySelectorAll('.hday-h')[1]?.textContent).toBe('▾ 2026年10月24日（1 件）');
-    expect(auto.querySelectorAll('.hday-h')[0]?.textContent, '関係のないグループは、閉じたまま').toBe('▸ 2026年10月26日（2 件）');
+    expect([...auto.querySelectorAll('.hday-pill')].map((p) => p.classList.contains('on'))).toEqual([false, true]);
+    expect(auto.querySelectorAll('.hday')).toHaveLength(1); // 関係のない日は、閉じたまま
+  });
+
+  it('今日の年と違う年の日だけ、ピルに年を添える。今年の日には、添えない（日本語）', () => {
+    const items = [...Array(5)].map((_, i) => at(`n${i}`, noon(2026, 11, 20) - i * 1000)).concat([at('this', noon(2026, 3, 5)), at('last', noon(2025, 12, 30))]);
+    const pills = [...render([], acts(), null, items).el.querySelectorAll('.hday-d')].map((d) => d.textContent);
+    expect(pills).toEqual(['3/5', '2025/12/30']);
+  });
+
+  it('英語表示でも、前の年の日にだけ年が付く（「Dec 30, 2025」）。今年の日には付かない（「Mar 5」）', () => {
+    const items = [...Array(5)].map((_, i) => at(`n${i}`, noon(2026, 11, 20) - i * 1000)).concat([at('this', noon(2026, 3, 5)), at('last', noon(2025, 12, 30))]);
+    const pills = [...render([], acts(), null, items, [], TODAY, 'en').el.querySelectorAll('.hday-d')].map((d) => d.textContent);
+    expect(pills).toEqual(['Mar 5', 'Dec 30, 2025']);
+  });
+
+  it('年の基準は、今日の年。一覧にいちばん新しい記録が、前の年でも（今年の記録が無くても）、前の年の日には、年が付く', () => {
+    const items = [...Array(5)].map((_, i) => at(`n${i}`, noon(2025, 12, 30) - i * 1000)).concat([at('older', noon(2025, 12, 20))]);
+    const pills = [...render([], acts(), null, items, [], new Date(2026, 0, 3)).el.querySelectorAll('.hday-d')].map((d) => d.textContent);
+    expect(pills).toEqual(['2025/12/20']);
   });
 
   it('グループの中の行も、同じ操作ができる（開く）', () => {
@@ -260,6 +291,7 @@ describe('historyPanel の日付のグループ', () => {
     const { el } = render([], acts(), null, items);
     expect(el.querySelectorAll('ul.history > li')).toHaveLength(6);
     expect(el.querySelector('.hday')).toBeNull();
+    expect(el.querySelector('.hdays')).toBeNull(); // 古いグループが無ければ、ピルの帯も出さない
   });
 
   it('displayRecipeTitle は英語表示時に組み込み観点とリンターを Linters に揃えて返す', () => {

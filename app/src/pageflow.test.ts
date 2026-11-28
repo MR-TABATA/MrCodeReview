@@ -641,7 +641,7 @@ describe('上部タブでページを切り替える', () => {
       expect(reviewTitles().some((t) => t?.includes('パフォーマンス')), '絞り込まないときは、古い日付に畳まれている').toBe(false);
       type('パフォーマンス');
       expect(reviewTitles().length).toBe(1);
-      expect(document.querySelector('.hday-h')).toBeNull();
+      expect(document.querySelector('.hday-pill')).toBeNull();
     });
   });
 
@@ -1463,6 +1463,96 @@ describe('上部タブでページを切り替える', () => {
       tab('history').click();
       expect(state.page).toBe('history');
       expect(state.selected).toBeNull();
+    });
+  });
+
+  describe('日付のピル（古い履歴）', () => {
+    const DAY = 86_400_000;
+    const DONE = { open: 0, done: 2, wait: 0, dismiss: 0 }; // 「未」が残るものは、グループに入れない決まりなので、済みにする
+    const old = (id: string, daysAgo: number) => summary(id, { created_at: new Date(2026, 9, 26, 12, 0, 0).getTime() - daysAgo * DAY, counts: DONE });
+    const setup = () => {
+      state.history = [...Array.from({ length: 5 }, (_, i) => summary(`n${i}`, { created_at: new Date(2026, 10, 20, 12, 0, 0).getTime() - i * 1000, counts: DONE })), old('a1', 0), old('a2', 0), old('b1', 2)] as never;
+      state.page = 'history';
+      state.historyDays = new Set();
+      state.selected = null;
+      render();
+    };
+    const pills = () => [...document.querySelectorAll<HTMLElement>('.hdays .hday-pill')];
+    const openTitles = () => [...document.querySelectorAll('.hday .hday-title')].map((t) => t.textContent);
+
+    it('開く日は 1 日だけ。別の日を押すと、前の日が閉じる。開いている日を押すと、全部閉じる', () => {
+      setup();
+      expect(pills().length).toBe(2);
+      expect(openTitles()).toEqual([]);
+      pills()[0].click(); // 10/26 を開く
+      expect(openTitles().length).toBe(1);
+      expect(pills()[0].classList.contains('on')).toBe(true);
+      pills()[1].click(); // 10/24 を押す: 10/26 が閉じ、10/24 だけ開く
+      expect(openTitles().length).toBe(1);
+      expect(pills().map((p) => p.classList.contains('on'))).toEqual([false, true]);
+      expect([...state.historyDays]).toEqual(['2026-10-24']);
+      pills()[1].click(); // 開いている日を押す: 全部閉じる
+      expect(openTitles()).toEqual([]);
+      expect(state.historyDays.size).toBe(0);
+    });
+  });
+
+  describe('まとめて実行が終わったあとの、結果の帯と、注記の畳み', () => {
+    const mkReview = (id: string, title: string, over: Record<string, unknown> = {}) => ({ ...fakeReview(id), recipe: { id, title, source: 'builtin', prompt: '', kind: 'llm' }, ...over }) as unknown as ReviewView;
+    const setup = (selectedId: string | null, count = 2) => {
+      const results = ['a', 'b', 'c'].slice(0, count).map((id) => ({ id, reviewId: `rv-${id}`, title: `観点${id}`, ok: true, note: '' }));
+      state.batch.last = results as never;
+      state.batch.run = null;
+      state.history = results.map((r) => summary(r.reviewId, { recipe_title: r.title, findings: 2, counts: { open: 1, pending: 1, done: 0, wait: 0, dismiss: 0 } })) as never;
+      state.selected = selectedId ? mkReview(selectedId, `観点${selectedId.slice(3)}`) : null;
+      state.page = 'newreview';
+      render();
+    };
+
+    it('2 観点以上のまとめて実行のあと、いま開いている結果が、その実行の 1 つなら、結果の帯が出る。未（未＋判断待ち）も出る', () => {
+      setup('rv-a');
+      const bar = document.querySelector('.bresults')!;
+      expect(bar).not.toBeNull();
+      expect(bar.querySelector('strong')?.textContent).toBe('2 観点の実行が、終わりました');
+      expect([...bar.querySelectorAll('button.bres')].map((b) => b.querySelector('.bres-todo')?.textContent)).toEqual(['未 2', '未 2']);
+      expect(bar.querySelector('button.bres.on .bres-name')?.textContent).toBe('観点a');
+    });
+
+    it('押すと、下の結果が、その観点に切り替わる。ページは、新規レビューのまま', async () => {
+      invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => (cmd === 'get_review' ? mkReview(args.id ?? 'x', '観点b') : cmd === 'build_handoff' ? '' : null));
+      setup('rv-a');
+      (document.querySelectorAll('.bresults button.bres')[1] as HTMLElement).click();
+      await flush();
+      expect(state.selected?.id).toBe('rv-b');
+      expect(state.page).toBe('newreview');
+      expect(document.querySelector('.bresults button.bres.on .bres-name')?.textContent).toBe('観点b');
+    });
+
+    it('「履歴・ログで見る」で、履歴・ログへ移る。1 観点だけの実行・結果を閉じたあと・別の実行の結果なら、帯は出ない', () => {
+      setup('rv-a');
+      (document.querySelector('.bresults-history') as HTMLElement).click();
+      expect(state.page).toBe('history');
+      setup('rv-a', 1);
+      expect(document.querySelector('.bresults')).toBeNull(); // 1 観点
+      setup(null);
+      expect(document.querySelector('.bresults')).toBeNull(); // 結果を閉じた
+      setup('other');
+      expect(document.querySelector('.bresults')).toBeNull(); // この実行の結果ではない
+    });
+
+    it('結果の注記は、2 件以上なら、1 行に畳む。1 件なら、そのまま出す', () => {
+      state.history = [summary('nt')] as never;
+      state.page = 'history';
+      state.selected = mkReview('nt', 'バグ', { notes: ['関連コード: 「a」は多いので除きました', '関連コード: 「b」は多いので除きました', '関連コード: 「c」は多いので除きました'] });
+      render();
+      const fold = document.querySelector('.hdetail details.note-fold')!;
+      expect(fold.querySelector('summary')?.textContent).toContain('注記 3 件');
+      expect(fold.querySelectorAll('.note-line').length).toBe(3);
+      expect((fold as HTMLDetailsElement).open).toBe(false);
+      state.selected = mkReview('nt', 'バグ', { notes: ['関連コード: 「a」は多いので除きました'] });
+      render();
+      expect(document.querySelector('.hdetail details.note-fold')).toBeNull();
+      expect(document.querySelectorAll('.hdetail .note-line').length).toBe(1);
     });
   });
 

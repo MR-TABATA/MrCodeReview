@@ -284,6 +284,9 @@ export interface Messages {
   builtinRecipeTitles: Record<string, string>;
   historyView: {
     formatDay: (d: Date) => string;
+    /** 日付のピルの文字（短い日付）。年が違うときも、区別できるように、年が変わる日だけ、年を添える */
+    dayShort: (d: Date, withYear: boolean) => string;
+    daysLabel: string;
     countUnit: (label: string, n: number) => string;
     countsTitle: string;
     countOpen: string;
@@ -426,13 +429,17 @@ export interface Messages {
       colRuns: string;
       colFindings: string;
       colBreakdown: string;
+      legendOpen: string;
+      legendPending: string;
+      legendDone: string;
+      legendWait: string;
+      legendDismiss: string;
       colIgnore: string;
       historyBtn: string;
       historyBtnTitle: (title: string) => string;
       empty: string;
       scope: (n: number) => string;
       unreadable: (n: number) => string;
-      failedNote: (n: number) => string;
       toolBadge: string;
       ignoreTitle: string;
       breakdownTitle: (open: number, pending: number, done: number, wait: number, dismiss: number) => string;
@@ -493,6 +500,19 @@ export interface Messages {
     rightPanelEmptyRepo: string;
     rightPanelEmptyAll: string;
     triageLabels: [TriageState, string][];
+    batchResults: {
+      heading: (n: number) => string;
+      totalFindings: (n: number) => string;
+      findingsCount: (n: number) => string;
+      todo: (n: number) => string;
+      todoTitle: string;
+      failed: string;
+      stopped: string;
+      openHistory: string;
+      openHistoryTitle: string;
+      listLabel: string;
+      notesSummary: (n: number) => string;
+    };
     findingTable: {
       tableLabel: string;
       colStatus: string;
@@ -930,6 +950,8 @@ export const MESSAGES: Record<Lang, Messages> = {
     builtinRecipeTitles: {},
     historyView: {
       formatDay: (d) => `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`,
+      dayShort: (d, withYear) => `${withYear ? `${d.getFullYear()}/` : ''}${d.getMonth() + 1}/${d.getDate()}`,
+      daysLabel: '日付ごと（押すと、その日の行が開く）',
       countUnit: (label, n) => `${label} ${n} 件`,
       countsTitle: '未＝未仕分けと、対応中（まだ済んでいない）／判断待ち＝エージェントが「確認して対応しなかった」と申告し、あなたの判断が残っているもの／済み＝対応済み、またはエージェントが「対応した」と申告',
       countOpen: '未',
@@ -1078,13 +1100,17 @@ export const MESSAGES: Record<Lang, Messages> = {
         colRuns: '実行',
         colFindings: '指摘',
         colBreakdown: '判断の内訳',
+        legendOpen: '未',
+        legendPending: '判断待ち',
+        legendDone: '済み',
+        legendWait: '待ち',
+        legendDismiss: '無視',
         colIgnore: '無視の割合',
         historyBtn: '履歴',
         historyBtnTitle: (t) => `「履歴・ログ」で、「${t}」に絞り込む`,
         empty: 'まだレビューがありません。',
         scope: (n) => `集計の対象は、${n} 件のレビューです（設定の「履歴の件数」が上限。それより古い記録は、入っていません）。`,
         unreadable: (n) => `仕分けの内訳を読めなかった記録が ${n} 件あります（指摘の件数には入れ、内訳と無視の割合には入れていません）。`,
-        failedNote: (n) => `失敗 ${n}`,
         toolBadge: 'Tool',
         ignoreTitle: '無視 ÷（済み＋待ち＋無視）。「未」は、まだ判断していないので、入れません。',
         breakdownTitle: (o, p, d, w, i) => `未 ${o}${p ? `・判断待ち ${p}` : ''}・済み ${d}・待ち ${w}・無視 ${i}`,
@@ -1146,6 +1172,19 @@ export const MESSAGES: Record<Lang, Messages> = {
       rightPanelAllRepos: 'すべてのリポジトリ',
       rightPanelEmptyRepo: 'このリポジトリの履歴は、まだありません。',
       rightPanelEmptyAll: 'まだありません。',
+      batchResults: {
+        heading: (n) => `${n} 観点の実行が、終わりました`,
+        totalFindings: (n) => `指摘は、合わせて ${n} 件`,
+        findingsCount: (n) => `指摘 ${n} 件`,
+        todo: (n) => `未 ${n}`,
+        todoTitle: 'まだ手が付いていない指摘（未仕分け・対応中・判断待ち）',
+        failed: '失敗',
+        stopped: '中止',
+        openHistory: '履歴・ログで見る',
+        openHistoryTitle: 'この実行の結果は、履歴・ログに、全部載っています',
+        listLabel: '観点ごとの結果（押すと、下に、その結果を出す）',
+        notesSummary: (n) => `注記 ${n} 件（関連コードから除いたものなど。押すと開く）`,
+      },
       findingTable: {
         tableLabel: '指摘の一覧',
         colStatus: '判断',
@@ -1754,6 +1793,8 @@ export const MESSAGES: Record<Lang, Messages> = {
     },
     historyView: {
       formatDay: (d) => d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }),
+      dayShort: (d, withYear) => d.toLocaleDateString('en-US', withYear ? { year: 'numeric', month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric' }),
+      daysLabel: 'By day (press to open that day)',
       countUnit: (label, n) => `${label} ${n}`,
       countsTitle: 'Open = Untriaged / Fix, To decide = the agent checked and did not change it, your decision is pending, Done = Fixed / Agent reported done, Wait = Waiting, Dismiss = Dismissed',
       countOpen: 'Open',
@@ -1903,13 +1944,17 @@ export const MESSAGES: Record<Lang, Messages> = {
         colRuns: 'Runs',
         colFindings: 'Findings',
         colBreakdown: 'How they were handled',
+        legendOpen: 'Open',
+        legendPending: 'To decide',
+        legendDone: 'Done',
+        legendWait: 'Waiting',
+        legendDismiss: 'Dismissed',
         colIgnore: 'Dismissed',
         historyBtn: 'History',
         historyBtnTitle: (t) => `Filter "History & log" by "${t}"`,
         empty: 'No reviews yet.',
         scope: (n) => `Totals cover ${n} review(s) (capped by the "history size" setting; older records are not included).`,
         unreadable: (n) => `${n} review(s) had an unreadable triage breakdown (counted in findings, left out of the breakdown and the dismissed share).`,
-        failedNote: (n) => `${n} failed`,
         toolBadge: 'Tool',
         ignoreTitle: 'Dismissed ÷ (done + waiting + dismissed). "Open" is left out: not decided yet.',
         breakdownTitle: (o, p, d, w, i) => `open ${o}${p ? ` · to decide ${p}` : ''} · done ${d} · waiting ${w} · dismissed ${i}`,
@@ -1971,6 +2016,19 @@ export const MESSAGES: Record<Lang, Messages> = {
       rightPanelAllRepos: 'All repositories',
       rightPanelEmptyRepo: 'No review history for this repository.',
       rightPanelEmptyAll: 'No history yet.',
+      batchResults: {
+        heading: (n) => `${n} aspects finished`,
+        totalFindings: (n) => `${n} findings in total`,
+        findingsCount: (n) => `${n} findings`,
+        todo: (n) => `open ${n}`,
+        todoTitle: 'Findings nobody has handled yet (untriaged, in progress, or awaiting your decision)',
+        failed: 'Failed',
+        stopped: 'Stopped',
+        openHistory: 'See in History & log',
+        openHistoryTitle: 'All results of this run are in History & log',
+        listLabel: 'Results by aspect (press to show it below)',
+        notesSummary: (n) => `${n} notes (e.g. related code left out; press to open)`,
+      },
       findingTable: {
         tableLabel: 'Findings',
         colStatus: 'Status',

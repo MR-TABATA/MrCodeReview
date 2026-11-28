@@ -18,6 +18,8 @@ export const CONFIRM_FROM = 3;
 
 export interface BatchResult {
   id: string;
+  /** 保存したレビューの id（結果の帯で、その結果へ切り替えるため）。失敗・中止で、結果が無いときは、無い */
+  reviewId?: string;
   title: string;
   ok: boolean;
   /** 失敗の理由・中止の印（成功のときは空） */

@@ -1598,7 +1598,6 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); }
 .aspect-head { border-top: 0; font-size: 12px; color: var(--muted); font-weight: 600; background: var(--code-bg); padding-top: 8px; padding-bottom: 8px; }
 .aspect-num { text-align: right; font-variant-numeric: tabular-nums; }
 .aspect-name { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
-.aspect-failed { font-size: 11px; color: var(--muted); }
 .aspect-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--accent-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, var(--line)); }
 .aspect-bar i { display: block; height: 100%; }
 .aspect-bar .ab-done { background: #5bc7a0; }
@@ -1754,3 +1753,50 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); }
 .crumb-link:hover { text-decoration: underline; }
 .crumb-sep { color: var(--muted); }
 .crumb-here { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 観点の表: 「指摘」の数字と、判断の内訳の棒の間を空ける。棒の見出しに、色の凡例を添える */
+.aspect-row { gap: 12px 24px; }
+.aspect-bar { margin-left: 12px; }
+.aspect-bar-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding-left: 12px; }
+.aspect-legend { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; font-weight: 500; }
+.aspect-legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.aspect-legend-item i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.aspect-legend-item i.ab-done { background: #5bc7a0; }
+.aspect-legend-item i.ab-wait { background: #f4c46a; }
+.aspect-legend-item i.ab-dismiss { background: #c5cde0; }
+.aspect-legend-item i.ab-open { background: #8ea6ee; }
+.aspect-legend-item i.ab-pending { background: repeating-linear-gradient(135deg, #8ea6ee 0 2px, #bccaf5 2px 4px); }
+
+/* 日付のピル（古い履歴を、日付ごとに、横に折り返して並べる）。件数が多い日ほど、背景を濃く */
+.hdays { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; }
+.hday-pill { display: inline-flex; align-items: center; gap: 8px; width: auto; padding: 5px 6px 5px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; cursor: pointer; color: var(--text);
+  background: color-mix(in srgb, var(--accent) calc(var(--hd, 0) * 20%), var(--panel)); transition: border-color .12s, box-shadow .12s; }
+.hday-pill:hover { border-color: var(--accent); box-shadow: 0 1px 6px color-mix(in srgb, var(--accent) 22%, transparent); }
+.hday-pill.on { border-color: var(--accent); color: var(--accent); font-weight: 600; box-shadow: 0 0 0 2px var(--accent-bg); }
+.hday-d { font-variant-numeric: tabular-nums; }
+.hday-n { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--panel); color: var(--muted); font-size: 11.5px; text-align: center; font-variant-numeric: tabular-nums; }
+.hday-pill.on .hday-n { background: var(--accent); color: var(--on-accent); }
+.hday { margin-top: 6px; }
+.hday-title { font-size: 12px; font-weight: 600; color: var(--muted); padding: 2px 4px 6px; }
+
+/* まとめて実行が終わったあとの、結果の帯 */
+.bresults { margin: 12px 0 18px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); border-radius: 10px; background: var(--accent-bg); }
+.bresults-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.bresults-sum { font-size: 12.5px; }
+.bresults-history { padding: 3px 13px 3px 4px; font-size: 12.5px; gap: 6px; }
+.bresults-history .hbtn-ic { width: 18px; height: 18px; }
+.bresults-history .hbtn-ic svg { width: 11px; height: 11px; }
+.bresults-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.bres { display: inline-flex; width: auto; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font-size: 13px; cursor: pointer; text-align: left; }
+.bres:hover { border-color: var(--accent); }
+.bres.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
+.bres.on .bres-name { color: var(--accent); }
+.bres-none { cursor: default; opacity: .8; }
+.bres-txt { display: inline-flex; align-items: baseline; gap: 8px; }
+.bres-name { font-weight: 600; }
+.bres-n { font-size: 12px; color: var(--muted); }
+.bres-n.bad { color: var(--bad); }
+.bres-todo { font-size: 11.5px; padding: 0 7px; border-radius: 999px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+.note-fold { margin: 0 0 8px; }
+.note-fold > summary { cursor: pointer; font-size: 12px; color: var(--warn); background: var(--warn-bg); padding: 6px 10px; border-radius: 6px; }
+.note-fold[open] > summary { margin-bottom: 6px; }

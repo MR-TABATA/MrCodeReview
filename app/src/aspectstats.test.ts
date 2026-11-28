@@ -70,4 +70,10 @@ describe('観点ごとの集計', () => {
     expect(a.ignorePct).toBe(0); // 判断済みは 1 件（済み）で、無視は 0
     expect(a.open + a.pending + a.done + a.wait + a.dismiss).toBe(a.findings);
   });
+
+  it('削除した観点（リンター）の過去の記録は、観点の表にも、合計にも入れない（日本語・英語のタイトルとも）', () => {
+    const s = aggregateAspects([rev('リンター', 2, c(2, 0, 0, 0)), rev('Linters', 1, c(1, 0, 0, 0)), rev('潜在バグ', 3, c(3, 0, 0, 0))]);
+    expect(s.rows.map((r) => r.title)).toEqual(['潜在バグ']);
+    expect(s.totals).toEqual({ aspects: 1, runs: 1, findings: 3, ignorePct: null });
+  });
 });

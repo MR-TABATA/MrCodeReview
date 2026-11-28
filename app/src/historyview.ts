@@ -167,6 +167,8 @@ export function historyPanel(
   more?: { count: number; onMore: () => void },
   /** 開いている行（`openId`）の下に出す詳細（アコーディオン）。行を押すと、開閉する */
   detail?: (id: string) => Node | null,
+  /** 「今日」（日付のピルで、年を添えるかの基準。今日の年と違う年の日だけ、年を添える）。テストで固定できるよう、引数にする */
+  today: Date = new Date(),
 ): HTMLElement {
   const m = msg(lang).historyView;
   const all = items.length > 0 && items.every((s) => picked.has(s.id));
@@ -186,17 +188,42 @@ export function historyPanel(
       }),
     });
   const { shown, groups } = flat ? { shown: items, groups: [] } : splitHistory(items, lang);
-  // 日付のグループ: 閉じておく。結果を開いているレビューが入っているグループは、開く（行が、見えなくならないように）
-  const groupEls = groups.map((g) => {
-    const open = openDays.has(g.key) || g.items.some((s) => s.id === openId);
-    const countLabel = m.groupCount(g.items.length);
-    return h(
+  // 日付のグループ: 日付のピルを、横に折り返して並べる（縦に、見出しを並べない）。押すと、その日の行が、ピルの下に開く。
+  // 結果を開いているレビューが入っている日は、開く（行が、見えなくならないように）。件数の多い日ほど、ピルの背景を、少し濃くする
+  const maxCount = Math.max(1, ...groups.map((g) => g.items.length));
+  const isOpenDay = (g: DayGroup): boolean => openDays.has(g.key) || g.items.some((s) => s.id === openId);
+  const thisYear = today.getFullYear(); // 今日の年。それと違う年の日だけ、ピルに年を添える（一覧の並びや、絞り込みに、左右されない）
+  const pills = groups.length
+    ? h(
+        'div',
+        { class: 'hdays', role: 'group', 'aria-label': m.daysLabel },
+        ...groups.map((g) => {
+          const open = isOpenDay(g);
+          const d = new Date(Number(g.key.slice(0, 4)), Number(g.key.slice(5, 7)) - 1, Number(g.key.slice(8, 10)));
+          return h(
+            'button',
+            {
+              class: `hday-pill${open ? ' on' : ''}`,
+              type: 'button',
+              'aria-expanded': String(open),
+              title: `${g.label}${m.groupCount(g.items.length)}`,
+              style: `--hd:${(g.items.length / maxCount).toFixed(2)}`,
+              onclick: () => act.toggleDay(g.key),
+            },
+            h('span', { class: 'hday-d' }, m.dayShort(d, d.getFullYear() !== thisYear)),
+            h('span', { class: 'hday-n' }, String(g.items.length)),
+          );
+        }),
+      )
+    : null;
+  const openDays_ = groups.filter(isOpenDay).map((g) =>
+    h(
       'div',
       { class: 'hday' },
-      h('button', { class: 'hday-h', 'aria-expanded': String(open), onclick: () => act.toggleDay(g.key) }, `${open ? '▾' : '▸'} ${g.label}${countLabel}`),
-      open ? h('ul', { class: 'history' }, ...g.items.map(row)) : null,
-    );
-  });
+      h('div', { class: 'hday-title' }, `${g.label}${m.groupCount(g.items.length)}`),
+      h('ul', { class: 'history' }, ...g.items.map(row)),
+    ),
+  );
   const n = items.filter((s) => picked.has(s.id)).length;
 
   const headTitle = h(
@@ -239,7 +266,8 @@ export function historyPanel(
         )
       : null,
     items.length ? h('ul', { class: 'history' }, ...shown.map(row)) : h('p', { class: 'muted' }, emptyText),
+    pills,
+    ...openDays_,
     more ? pill('chevron', m.showMore(more.count), more.onMore, 'hmore') : null,
-    ...groupEls,
   );
 }

@@ -28,6 +28,12 @@ export interface AspectStats {
   unreadable: number;
 }
 
+/**
+ * 削除した観点（リンター。LLM を使わない、tool 型）の、過去の記録のタイトル。観点のページの集計には、入れない（履歴・ログの行には、残る）。
+ * 記録には、そのときの言語のタイトルが入る。
+ */
+export const REMOVED_ASPECTS: ReadonlySet<string> = new Set(['リンター', 'Linters', 'Linter']);
+
 /** 無視の割合。未は、まだ判断していないので、分母に入れない。判断が 0 件なら null。 */
 export function ignorePct(done: number, wait: number, dismiss: number): number | null {
   const decided = done + wait + dismiss;
@@ -43,6 +49,7 @@ export function aggregateAspects(history: readonly ReviewSummary[]): AspectStats
   const by = new Map<string, AspectRow>();
   let unreadable = 0;
   for (const s of history) {
+    if (REMOVED_ASPECTS.has(s.recipe_title)) continue;
     let r = by.get(s.recipe_title);
     if (!r) {
       r = { title: s.recipe_title, runs: 0, failed: 0, findings: 0, open: 0, pending: 0, done: 0, wait: 0, dismiss: 0, ignorePct: null };
