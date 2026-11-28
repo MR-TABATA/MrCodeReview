@@ -504,12 +504,15 @@ export interface Messages {
       heading: (n: number) => string;
       totalFindings: (n: number) => string;
       findingsCount: (n: number) => string;
+      findingsUnknown: string;
       todo: (n: number) => string;
       todoTitle: string;
       failed: string;
       stopped: string;
       openHistory: string;
       openHistoryTitle: string;
+      dismiss: string;
+      dismissTitle: string;
       listLabel: string;
       notesSummary: (n: number) => string;
     };
@@ -1176,12 +1179,15 @@ export const MESSAGES: Record<Lang, Messages> = {
         heading: (n) => `${n} 観点の実行が、終わりました`,
         totalFindings: (n) => `指摘は、合わせて ${n} 件`,
         findingsCount: (n) => `指摘 ${n} 件`,
+        findingsUnknown: '指摘 —',
         todo: (n) => `未 ${n}`,
         todoTitle: 'まだ手が付いていない指摘（未仕分け・対応中・判断待ち）',
         failed: '失敗',
         stopped: '中止',
         openHistory: '履歴・ログで見る',
         openHistoryTitle: 'この実行の結果は、履歴・ログに、全部載っています',
+        dismiss: '閉じる',
+        dismissTitle: 'この一覧を閉じる（結果は、履歴・ログに、残っています）',
         listLabel: '観点ごとの結果（押すと、下に、その結果を出す）',
         notesSummary: (n) => `注記 ${n} 件（関連コードから除いたものなど。押すと開く）`,
       },
@@ -2020,12 +2026,15 @@ export const MESSAGES: Record<Lang, Messages> = {
         heading: (n) => `${n} aspects finished`,
         totalFindings: (n) => `${n} findings in total`,
         findingsCount: (n) => `${n} findings`,
+        findingsUnknown: 'findings —',
         todo: (n) => `open ${n}`,
         todoTitle: 'Findings nobody has handled yet (untriaged, in progress, or awaiting your decision)',
         failed: 'Failed',
         stopped: 'Stopped',
         openHistory: 'See in History & log',
         openHistoryTitle: 'All results of this run are in History & log',
+        dismiss: 'Close',
+        dismissTitle: 'Close this list (the results stay in History & log)',
         listLabel: 'Results by aspect (press to show it below)',
         notesSummary: (n) => `${n} notes (e.g. related code left out; press to open)`,
       },

@@ -25,7 +25,7 @@ export function batchResultsBar(
   items: BatchItem[],
   summary: string,
   selectedId: string | null,
-  acts: { select: (reviewId: string) => void; openHistory: () => void },
+  acts: { select: (reviewId: string) => void; openHistory: () => void; dismiss: () => void },
   lang: Lang,
 ): HTMLElement {
   const m = msg(lang).mainUi.batchResults;
@@ -37,7 +37,12 @@ export function batchResultsBar(
       'div',
       { class: 'bresults-head' },
       h('div', {}, h('strong', {}, m.heading(items.length)), h('span', { class: 'muted bresults-sum' }, ` ${summary} ・ ${m.totalFindings(total)}`)),
-      h('button', { class: 'hbtn bresults-history', type: 'button', onclick: acts.openHistory, title: m.openHistoryTitle }, h('span', { class: 'hbtn-ic' }, icon('arrow-left', 12)), m.openHistory),
+      h(
+        'div',
+        { class: 'bresults-acts' },
+        h('button', { class: 'hbtn bresults-history', type: 'button', onclick: acts.openHistory, title: m.openHistoryTitle }, h('span', { class: 'hbtn-ic' }, icon('arrow-left', 12)), m.openHistory),
+        h('button', { class: 'hbtn bresults-close', type: 'button', onclick: acts.dismiss, title: m.dismissTitle, 'aria-label': m.dismissTitle }, h('span', { class: 'hbtn-ic' }, icon('x', 12)), m.dismiss),
+      ),
     ),
     h(
       'div',
@@ -49,7 +54,7 @@ export function batchResultsBar(
           { class: 'bres-txt' },
           h('span', { class: 'bres-name' }, i.name),
           i.reviewId
-            ? h('span', { class: 'bres-n' }, m.findingsCount(i.findings ?? 0))
+            ? h('span', { class: 'bres-n' }, i.findings === null ? m.findingsUnknown : m.findingsCount(i.findings))
             : h('span', { class: `bres-n ${i.stopped ? 'muted' : 'bad'}` }, i.stopped ? m.stopped : m.failed),
           i.todo ? h('span', { class: 'bres-todo', title: m.todoTitle }, m.todo(i.todo)) : null,
         );

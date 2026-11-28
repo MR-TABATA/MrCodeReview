@@ -2049,11 +2049,12 @@ async function runBatch(): Promise<void> {
   for (const [i, r] of chosen.entries()) {
     if (run.stop) break;
     run.index = i;
+    const beforeId = state.selected?.id ?? null; // 実行の前に開いていた結果（前の結果と、今回の結果を、取り違えないため）
     await runRecipe(r.id);
     const rec = state.selected;
     const reason = state.runError || (rec?.recipe.id === r.id ? rec.error || (rec.parse_error ? ut().app.runParseFailed(rec.parse_error) : '') : ut().app.runNoResult);
-    // 実行そのものが失敗した（例外）ときは、前の結果を、取り違えないよう、reviewId を付けない
-    const reviewId = !state.runError && rec?.recipe.id === r.id ? rec.id : undefined;
+    // 今回、新しく保存した結果の id だけを使う。実行が失敗した（例外）・結果が無いときに、画面に残っている前の結果（同じ観点でも）を、今回のものにしない
+    const reviewId = !state.runError && rec && rec.recipe.id === r.id && rec.id !== beforeId ? rec.id : undefined;
     run.results.push({ id: r.id, reviewId, title: r.title, ok: !reason, note: reason ?? '' });
   }
   // 中止で、実行しなかった観点は、そう残す（黙って、無かったことにしない）
@@ -3681,7 +3682,9 @@ function detailView(): HTMLElement {
   // 実行バーと「送る内容」は、1 枚のカードにまとめる
   const bar = recipeBarSection(tool);
   // 実行した直後の結果は、実行バーの下に出す（そこへスクロールする）。履歴・ログで開いた結果は、行の下
-  const below = state.selected ? h('div', { class: 'result-anchor' }, resultView()) : null;
+  // 実行中（1 観点でも、まとめてでも）は、結果を見せない（終わった観点の結果が、次々と下に出て、切り替わるのを避ける）。終わったら、最後の結果を出す
+  const busy = !!state.running || !!state.batch.run;
+  const below = state.selected && !busy ? h('div', { class: 'result-anchor' }, resultView()) : null;
   return h('main', { class: 'detail page' }, pageHeader(pm.pageTabNewReview), runTargetSection(), bar, batchResultsFor(), below);
 }
 
@@ -3689,7 +3692,8 @@ function detailView(): HTMLElement {
 function batchResultsFor(): HTMLElement | null {
   const last = state.batch.last;
   const sel = state.selected;
-  if (!last || last.length < 2 || !sel || state.batch.run || !last.some((x) => x.reviewId === sel.id)) return null;
+  // 実行中は、出さない。終わったあとは、結果を閉じても、次の実行か、「✕」で消すまで、残す（終わった一覧へ、いつでも戻れる）
+  if (!last || last.length < 2 || state.batch.run || state.running) return null;
   const lang = getAppLang();
   const items: BatchItem[] = last.map((x) => {
     const s = x.reviewId ? state.history.find((h) => h.id === x.reviewId) : undefined;
@@ -3702,7 +3706,20 @@ function batchResultsFor(): HTMLElement | null {
       stopped: !x.ok && x.note === STOPPED,
     };
   });
-  return batchResultsBar(items, batchSummary(last, lang), sel.id, { select: (id) => void select(id), openHistory: () => goPage('history') }, lang);
+  return batchResultsBar(
+    items,
+    batchSummary(last, lang),
+    sel?.id ?? null,
+    {
+      select: (id) => void select(id),
+      openHistory: () => goPage('history'),
+      dismiss: () => {
+        state.batch.last = null;
+        render();
+      },
+    },
+    lang,
+  );
 }
 
 /** 前回の描画で開いていたページ。ページが変わったときは、スクロール位置を引き継がない。 */
@@ -3957,4 +3974,4 @@ if (import.meta.env?.MODE !== 'test') {
   setInterval(() => void pollOpenReviewReports(), REPORT_POLL_MS);
 }
 
-export { fixAllBySeverity, handoffBar, state, render, refreshHandoff, refreshHistory, openSettings, changeRepo, select, wantsHook, loadHook, loadRepoStatus };
+export { runBatch, fixAllBySeverity, handoffBar, state, render, refreshHandoff, refreshHistory, openSettings, changeRepo, select, wantsHook, loadHook, loadRepoStatus };

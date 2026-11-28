@@ -7,7 +7,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeM
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ confirm: vi.fn(), message: vi.fn(), open: vi.fn(), save: vi.fn() }));
 
-import { changeRepo, pollOpenReviewReports, REPORT_POLL_MS, refreshHistory, loadHook, loadRepoStatus, render, select, state, wantsHook } from './main';
+import { runBatch, changeRepo, pollOpenReviewReports, REPORT_POLL_MS, refreshHistory, loadHook, loadRepoStatus, render, select, state, wantsHook } from './main';
 import { newHookUi } from './hookview';
 import type { ReviewView } from './types';
 
@@ -1528,16 +1528,86 @@ describe('上部タブでページを切り替える', () => {
       expect(document.querySelector('.bresults button.bres.on .bres-name')?.textContent).toBe('観点b');
     });
 
-    it('「履歴・ログで見る」で、履歴・ログへ移る。1 観点だけの実行・結果を閉じたあと・別の実行の結果なら、帯は出ない', () => {
+    describe('まとめて実行の、結果の id（前の結果と取り違えない）', () => {
+      const recipe = (id: string) => ({ id, title: `観点${id}`, source: 'builtin', prompt: '', kind: 'llm' });
+      const base: Record<string, unknown> = { repo_status: [], repo_data: [], list_reviews: [], list_recipes: { recipes: [], warnings: [] }, list_bases: [], build_handoff: '' };
+      const prep = (run: (id: string) => unknown) => {
+        state.repo = '/r';
+        state.recipes = [recipe('a'), recipe('b'), recipe('c')] as never;
+        state.batch.picked = new Set(['a', 'b', 'c']);
+        state.batch.run = null;
+        state.batch.last = null;
+        state.running = '';
+        state.runError = '';
+        state.page = 'newreview';
+        invokeMock.mockImplementation(async (cmd: string, args: { recipeId?: string }) => {
+          if (cmd === 'run_review') return run(args.recipeId ?? '');
+          return base[cmd] ?? null;
+        });
+      };
+
+      it('実行が例外で失敗した観点には、結果の id を付けない（前に開いていた、同じ観点の結果が、画面に残っていても）', async () => {
+        // 実行の前に、観点 b の古い結果が、開いたままになっている
+        state.selected = mkReview('old-b', '観点b', { recipe: recipe('b') }) as never;
+        prep((id) => {
+          if (id === 'b') throw new Error('API エラー');
+          return mkReview(`new-${id}`, `観点${id}`, { recipe: recipe(id) });
+        });
+        state.selected = mkReview('old-b', '観点b', { recipe: recipe('b') }) as never;
+        await runBatch();
+        const last = state.batch.last!;
+        expect(last.map((x) => [x.id, x.ok, x.reviewId ?? null])).toEqual([['a', true, 'new-a'], ['b', false, null], ['c', true, 'new-c']]);
+      });
+
+      it('結果が新しく保存されなかった（実行の前に開いていた結果と、同じ結果のまま）観点には、結果の id を付けない。新しい結果が返った観点には、付ける', async () => {
+        // 観点 a は、新しい結果（rv-a）を返す。観点 b は、実行の前に開いていた結果（rv-a）と、同じ id の結果を返す＝新しく保存されていない
+        prep((id) => (id === 'b' ? mkReview('rv-a', '観点b', { recipe: recipe('b') }) : mkReview(`rv-${id}`, `観点${id}`, { recipe: recipe(id) })));
+        state.selected = null;
+        await runBatch();
+        const last = state.batch.last!;
+        expect(last.map((x) => x.reviewId ?? null)).toEqual(['rv-a', null, 'rv-c']);
+      });
+    });
+
+    it('「履歴・ログで見る」で、履歴・ログへ移る。1 観点だけの実行なら、帯は出ない', () => {
       setup('rv-a');
       (document.querySelector('.bresults-history') as HTMLElement).click();
       expect(state.page).toBe('history');
       setup('rv-a', 1);
       expect(document.querySelector('.bresults')).toBeNull(); // 1 観点
-      setup(null);
-      expect(document.querySelector('.bresults')).toBeNull(); // 結果を閉じた
-      setup('other');
-      expect(document.querySelector('.bresults')).toBeNull(); // この実行の結果ではない
+    });
+
+    it('結果を閉じても、帯は残る（終わった一覧へ戻れる）。別のタブへ行って戻っても残る。「閉じる」で消える。残った帯から、結果を、また開ける', async () => {
+      invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => (cmd === 'get_review' ? mkReview(args.id ?? 'x', '観点a') : cmd === 'build_handoff' ? '' : null));
+      setup(null); // 結果を閉じた状態
+      expect(document.querySelector('.bresults')).not.toBeNull();
+      expect(document.querySelector('.result-anchor')).toBeNull();
+      tab('history').click();
+      tab('newreview').click();
+      expect(document.querySelector('.bresults')).not.toBeNull(); // タブを往復しても、残る
+      (document.querySelector('.bresults button.bres') as HTMLElement).click(); // 残った帯から、結果を開く
+      await flush();
+      expect(document.querySelector('.result-anchor')).not.toBeNull();
+      (document.querySelector('.bresults-close') as HTMLElement).click();
+      expect(document.querySelector('.bresults')).toBeNull();
+      expect(state.batch.last).toBeNull();
+    });
+
+    it('実行中は、結果も、帯も、出さない（まとめて実行の最中に、終わった観点の結果が、次々と出ない）。終わったら、出す', () => {
+      setup('rv-a');
+      expect(document.querySelector('.result-anchor')).not.toBeNull();
+      state.batch.run = { ids: ['a', 'b'], index: 1, stop: false, results: [] } as never; // まとめて実行の最中
+      render();
+      expect(document.querySelector('.result-anchor')).toBeNull();
+      expect(document.querySelector('.bresults')).toBeNull();
+      state.batch.run = null;
+      state.running = 'c'; // 1 観点の実行の最中
+      render();
+      expect(document.querySelector('.result-anchor')).toBeNull();
+      state.running = '';
+      render();
+      expect(document.querySelector('.result-anchor')).not.toBeNull();
+      expect(document.querySelector('.bresults')).not.toBeNull();
     });
 
     it('結果の注記は、2 件以上なら、1 行に畳む。1 件なら、そのまま出す', () => {
