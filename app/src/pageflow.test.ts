@@ -7,7 +7,8 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeM
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ confirm: vi.fn(), message: vi.fn(), open: vi.fn(), save: vi.fn() }));
 
-import { runBatch, changeRepo, pollOpenReviewReports, REPORT_POLL_MS, refreshHistory, loadHook, loadRepoStatus, render, select, state, wantsHook } from './main';
+import { batchSummary } from './batch';
+import { runBatch, runRecipe, changeRepo, pollOpenReviewReports, REPORT_POLL_MS, refreshHistory, loadHook, loadRepoStatus, render, select, state, wantsHook } from './main';
 import { newHookUi } from './hookview';
 import type { ReviewView } from './types';
 
@@ -1557,6 +1558,52 @@ describe('上部タブでページを切り替える', () => {
         await runBatch();
         const last = state.batch.last!;
         expect(last.map((x) => [x.id, x.ok, x.reviewId ?? null])).toEqual([['a', true, 'new-a'], ['b', false, null], ['c', true, 'new-c']]);
+      });
+
+      it('例外で失敗したとき、結果が入れ替わっていても（実行の前の id と違っても）、結果の id は付けない（runError の判定だけで、除外される）', async () => {
+        prep((id) => {
+          if (id === 'b') {
+            state.selected = mkReview('swapped-b', '観点b', { recipe: recipe('b') }) as never; // 実行の最中に、別の同じ観点の結果に入れ替わった（id は、前と違う）
+            throw new Error('API エラー');
+          }
+          return mkReview(`new-${id}`, `観点${id}`, { recipe: recipe(id) });
+        });
+        state.selected = null;
+        await runBatch();
+        expect(state.batch.last!.find((x) => x.id === 'b')).toMatchObject({ ok: false, reviewId: undefined });
+      });
+
+      it('新しい結果が保存されなかった観点は、「成功」に数えない（概要の「N 件成功」と、帯の観点ごとの「失敗」が、食い違わない）', async () => {
+        prep((id) => (id === 'b' ? mkReview('rv-a', '観点b', { recipe: recipe('b') }) : mkReview(`rv-${id}`, `観点${id}`, { recipe: recipe(id) })));
+        state.selected = null;
+        await runBatch();
+        const last = state.batch.last!;
+        expect(last.map((x) => [x.ok, x.reviewId ?? null])).toEqual([[true, 'rv-a'], [false, null], [true, 'rv-c']]);
+        expect(last[1].note).not.toBe(''); // 失敗の理由が、残る
+        expect(batchSummary(last, 'ja')).toBe('3 件中 2 件成功・1 件失敗');
+      });
+
+      it('2 回目のまとめて実行では、帯が 2 回目のものに替わる。1 観点だけの実行を始めると、前の一覧は消える', async () => {
+        (Element.prototype as { scrollIntoView?: () => void }).scrollIntoView = vi.fn(); // jsdom には無い（実行直後の結果への、スクロール）
+        prep((id) => mkReview(`first-${id}`, `観点${id}`, { recipe: recipe(id) }));
+        state.selected = null;
+        await runBatch();
+        expect(state.batch.last!.map((x) => x.reviewId)).toEqual(['first-a', 'first-b', 'first-c']);
+        // 2 回目（2 観点だけ）
+        state.batch.picked = new Set(['a', 'c']);
+        state.recipes = [recipe('a'), recipe('b'), recipe('c')] as never; // 1 回目のあとの、観点の読み直しで、空になる（試験の mock が、観点を返さないため）
+        invokeMock.mockImplementation(async (cmd: string, args: { recipeId?: string }) => (cmd === 'run_review' ? mkReview(`second-${args.recipeId}`, `観点${args.recipeId}`, { recipe: recipe(args.recipeId ?? '') }) : (base[cmd] ?? null)));
+        await runBatch();
+        expect(state.batch.last!.map((x) => x.reviewId)).toEqual(['second-a', 'second-c']);
+        render();
+        expect(document.querySelectorAll('.bresults button.bres').length).toBe(2);
+        // 1 観点だけの実行（まとめて実行の外）を始めると、前の一覧は、消える
+        invokeMock.mockImplementation(async (cmd: string, args: { recipeId?: string }) => (cmd === 'run_review' ? mkReview(`single-${args.recipeId}`, '観点b', { recipe: recipe('b') }) : (base[cmd] ?? null)));
+        state.recipeId = 'b';
+        await runRecipe('b');
+        expect(state.batch.last).toBeNull();
+        render();
+        expect(document.querySelector('.bresults')).toBeNull();
       });
 
       it('結果が新しく保存されなかった（実行の前に開いていた結果と、同じ結果のまま）観点には、結果の id を付けない。新しい結果が返った観点には、付ける', async () => {

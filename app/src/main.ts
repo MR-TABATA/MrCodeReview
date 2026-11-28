@@ -1090,6 +1090,8 @@ async function refreshStats(): Promise<void> {
 
 async function runRecipe(recipeId: string): Promise<void> {
   if (state.running) return;
+  // まとめて実行の外（1 観点の実行）を始めたら、前のまとめて実行の一覧（帯）は、消す（古い一覧が、新しい結果の上に残らない）
+  if (!state.batch.run) state.batch.last = null;
   state.recipeBarExpanded = false;
   state.running = recipeId;
   state.runError = '';
@@ -2052,9 +2054,12 @@ async function runBatch(): Promise<void> {
     const beforeId = state.selected?.id ?? null; // 実行の前に開いていた結果（前の結果と、今回の結果を、取り違えないため）
     await runRecipe(r.id);
     const rec = state.selected;
-    const reason = state.runError || (rec?.recipe.id === r.id ? rec.error || (rec.parse_error ? ut().app.runParseFailed(rec.parse_error) : '') : ut().app.runNoResult);
-    // 今回、新しく保存した結果の id だけを使う。実行が失敗した（例外）・結果が無いときに、画面に残っている前の結果（同じ観点でも）を、今回のものにしない
-    const reviewId = !state.runError && rec && rec.recipe.id === r.id && rec.id !== beforeId ? rec.id : undefined;
+    // 今回、新しく保存した結果（実行の前に開いていた結果と、id が違う）だけを、今回の結果とする。
+    // 実行が失敗した（例外）・結果が保存されなかったときに、画面に残っている前の結果（同じ観点でも）を、今回のものにしない。
+    // 成功か失敗かの数え方と、結果の帯の id は、同じ判定を使う（「N 件成功」と、観点ごとの「失敗」が、食い違わない）
+    const fresh = !state.runError && !!rec && rec.recipe.id === r.id && rec.id !== beforeId;
+    const reason = state.runError || (fresh && rec ? rec.error || (rec.parse_error ? ut().app.runParseFailed(rec.parse_error) : '') : ut().app.runNoResult);
+    const reviewId = fresh && rec ? rec.id : undefined;
     run.results.push({ id: r.id, reviewId, title: r.title, ok: !reason, note: reason ?? '' });
   }
   // 中止で、実行しなかった観点は、そう残す（黙って、無かったことにしない）
@@ -3974,4 +3979,4 @@ if (import.meta.env?.MODE !== 'test') {
   setInterval(() => void pollOpenReviewReports(), REPORT_POLL_MS);
 }
 
-export { runBatch, fixAllBySeverity, handoffBar, state, render, refreshHandoff, refreshHistory, openSettings, changeRepo, select, wantsHook, loadHook, loadRepoStatus };
+export { runBatch, runRecipe, fixAllBySeverity, handoffBar, state, render, refreshHandoff, refreshHistory, openSettings, changeRepo, select, wantsHook, loadHook, loadRepoStatus };
