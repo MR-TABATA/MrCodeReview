@@ -631,18 +631,28 @@ fn triage_counts_for(conn: &Connection, ids: &[String]) -> Result<std::collectio
 pub fn counts_for(dir: &Path, ids: &[String]) -> Result<Vec<(String, usize, TriageCounts)>, String> {
     let conn = db::open(dir)?;
     let by_review = triage_counts_for(&conn, ids).map_err(|e| format!("仕分けを数えられません: {e}"))?;
-    let mut stmt = conn.prepare("SELECT findings_count FROM reviews WHERE id = ?1").map_err(|e| format!("履歴を読めません: {e}"))?;
-    let mut out = Vec::new();
-    for id in ids {
-        let findings = match stmt.query_row([id], |r| r.get::<_, i64>(0)) {
-            Ok(n) => n.max(0) as usize,
-            Err(rusqlite::Error::QueryReturnedNoRows) => continue, // そのレビューは、無い（消した）。失敗ではない
-            Err(e) => return Err(format!("履歴を読めません（{id}）: {e}")),
-        };
-        let (wait, dismiss, done, pending) = by_review.get(id).copied().unwrap_or((0, 0, 0, 0));
-        out.push((id.clone(), findings, TriageCounts { open: findings.saturating_sub(wait + dismiss + done + pending), pending, done, wait, dismiss }));
+    // 指摘の件数は、1 回（400 件ずつ）の問い合わせでまとめて取る（レビューごとに、1 件ずつ問い合わせない）
+    let mut findings_of: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for chunk in ids.chunks(400) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let mut stmt = conn.prepare(&format!("SELECT id, findings_count FROM reviews WHERE id IN ({marks})")).map_err(|e| format!("履歴を読めません: {e}"))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as usize)))
+            .map_err(|e| format!("履歴を読めません: {e}"))?;
+        for row in rows {
+            let (id, n) = row.map_err(|e| format!("履歴を読めません: {e}"))?;
+            findings_of.insert(id, n);
+        }
     }
-    Ok(out)
+    // 渡した順に返す。履歴に無いレビュー（消した）は、返さない（失敗ではない）
+    Ok(ids
+        .iter()
+        .filter_map(|id| {
+            let findings = *findings_of.get(id)?;
+            let (wait, dismiss, done, pending) = by_review.get(id).copied().unwrap_or((0, 0, 0, 0));
+            Some((id.clone(), findings, TriageCounts { open: findings.saturating_sub(wait + dismiss + done + pending), pending, done, wait, dismiss }))
+        })
+        .collect())
 }
 
 /// `repo` を渡すと、そのリポジトリ（記録に残っている根のパスと一致するもの）の履歴だけ。`limit` は、絞ったあとの件数。
@@ -1401,6 +1411,56 @@ mod tests {
         let only_r2 = counts_for(&d, &["r2".into()]).unwrap();
         assert_eq!(only_r2.len(), 1);
         assert_eq!(only_r2[0].2.open + only_r2[0].2.pending + only_r2[0].2.done + only_r2[0].2.wait + only_r2[0].2.dismiss, 0, "r2 は、指摘 0 件");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 400 件を超える id を渡したときは、問い合わせが複数回に分かれる。2 回目以降の分でも、件数が落ちない。
+    #[test]
+    fn counts_for_handles_more_than_one_chunk_of_ids() {
+        let d = scratch("counts-for-chunks");
+        let f = |t: &str| Finding { file: "a.rs".into(), line: Some(1), severity: "high".into(), title: t.into(), detail: "d".into(), evidence: "e".into(), verified: true, rule: None, ..Default::default() };
+        let mut ids = Vec::new();
+        for i in 0..405 {
+            let id = format!("r{i:04}");
+            let mut r = rec(&id, 10 + i as u64);
+            r.findings = vec![f("a"), f("b")];
+            append(&d, &r).unwrap();
+            ids.push(id);
+        }
+        // 401 件目（2 回目の問い合わせの先頭）と、最後（405 件目）に、仕分けを付ける
+        crate::triage::set_with(&d, &ids[400], 0, "dismiss", 2, 100, None).unwrap();
+        crate::triage::set_with(&d, &ids[404], 0, "wait", 2, 100, None).unwrap();
+        crate::triage::set_with(&d, &ids[404], 1, "wait", 2, 100, None).unwrap();
+        let got = counts_for(&d, &ids).unwrap();
+        assert_eq!(got.len(), 405);
+        assert_eq!(got.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), ids.iter().map(String::as_str).collect::<Vec<_>>(), "渡した順");
+        assert_eq!((got[400].1, got[400].2), (2, TriageCounts { open: 1, pending: 0, done: 0, wait: 0, dismiss: 1 }), "401 件目");
+        assert_eq!(got[404].2, TriageCounts { open: 0, pending: 0, done: 0, wait: 2, dismiss: 0 }, "405 件目");
+        assert_eq!(got[0].2.open, 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 「済み」になる条件は 2 通り（あなたが付けた対応済みの印／エージェントの「did」）。どちらか片方でも、済み。
+    /// 印が付いていれば、「対応しなかった」の申告があっても、済み（判断待ちには、数えない）。
+    #[test]
+    fn counts_for_counts_done_by_the_note_by_the_agent_or_both_with_skipped() {
+        let d = scratch("counts-for-done");
+        let f = |t: &str| Finding { file: "a.rs".into(), line: Some(1), severity: "high".into(), title: t.into(), detail: "d".into(), evidence: "e".into(), verified: true, rule: None, ..Default::default() };
+        let mut r = rec("r1", 10);
+        r.findings = (0..4).map(|i| f(&format!("f{i}"))).collect();
+        append(&d, &r).unwrap();
+        for i in 0..4 {
+            crate::triage::set_with(&d, "r1", i, "fix", 4, 100, None).unwrap();
+        }
+        let rep = |v: &str| crate::agent_report::AgentReport { verdict: v.into(), text: "x".into(), reported_at: 1, source: "s".into() };
+        // 0: 完了の印だけ／1: 「did」の報告だけ／2: 完了の印 ＋ 「skipped」／3: 「skipped」だけ
+        crate::notes::set_done(&d, "r1", 0, 4, true, 200, None).unwrap();
+        crate::agent_report::save(&d, "r1", &[(1, rep("did")), (2, rep("skipped")), (3, rep("skipped"))]).unwrap();
+        crate::notes::set_done(&d, "r1", 2, 4, true, 200, None).unwrap();
+        let got = counts_for(&d, &["r1".into()]).unwrap();
+        assert_eq!(got[0].2, TriageCounts { open: 0, pending: 1, done: 3, wait: 0, dismiss: 0 });
+        let hist = summaries_in(&d, None, 10);
+        assert_eq!(hist[0].counts, Some(got[0].2), "履歴の行と、同じ数え方");
         let _ = std::fs::remove_dir_all(&d);
     }
 

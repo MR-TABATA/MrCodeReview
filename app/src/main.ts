@@ -261,6 +261,8 @@ const state = {
   runError: '',
   /** まとめて実行のあとの帯の、観点ごとの件数（自動で更新する）。履歴の一覧を作り直さずに、報告・仕分けの進みに追いつく */
   batchCounts: {} as Record<string, { findings: number; counts: TriageCounts | null }>,
+  /** 帯の件数を、一度でも読めた（読めたあとの、消えたレビューの判定に使う。実行を始めたら、戻す） */
+  batchCountsReady: false,
   /** 帯の件数を、更新できなかった理由。更新できたら、空。画面（帯）に出す（前の数字のままであることを、黙っていない） */
   batchCountsError: '',
   /** 仕分け・メモ・対応済みの保存に失敗した理由。実行のエラー（runError）とは、分ける。次に保存できたら、消す */
@@ -503,6 +505,9 @@ function refreshOpenReviewReports(): Promise<boolean> {
   });
 }
 
+/** 並びに依存しない、比較用の文字列（キーの順に並べて、JSON にする）。 */
+const stableKey = (o: Record<string, unknown>): string => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
+
 /**
  * まとめて実行のあとの帯の件数を、読み直す（報告・仕分けの進みに、追いつく）。軽い命令（review_counts）で、その実行の結果だけを読む。
  * 帯が出ていて（新規レビューのページ・実行中でない）、窓が見えているときだけ。変わったときだけ描き直す。入力欄に、フォーカスがあるときは、飛ばす。
@@ -529,9 +534,12 @@ export async function pollBatchCounts(): Promise<boolean> {
   const hadError = state.batchCountsError !== '';
   state.batchCountsError = '';
   const next = Object.fromEntries(rows.map((r) => [r.id, { findings: r.findings, counts: r.counts }]));
-  if (JSON.stringify(next) === JSON.stringify(state.batchCounts)) {
-    if (hadError) render(); // 更新できるようになった: 失敗の表示を消す
-    return hadError;
+  // 同じ内容なら、描き直さない。並び（id の順）には、依存しない
+  const wasReady = state.batchCountsReady;
+  state.batchCountsReady = true;
+  if (stableKey(next) === stableKey(state.batchCounts)) {
+    if (hadError || !wasReady) render(); // 更新できるようになった（失敗の表示を消す）・初めて読めた（消えたレビューを、判定できるようになった）
+    return hadError || !wasReady;
   }
   state.batchCounts = next;
   render();
@@ -2005,7 +2013,8 @@ function runTargetSection(): HTMLElement | null {
   return h('section', { class: 'run-target' }, h('div', { class: 'run-target-row' }, chip), baseForm());
 }
 
-function headerView(): HTMLElement {
+/** ヘッダー: 左＝リポジトリとブランチ（文脈）／中＝タブ（どこを見るか）／右＝設定。使用量は観点のページ、レポートは履歴・ログのページへ移した。狭い窓では、タブが、次の行に回る（CSS）。 */
+function headerView(tabs: HTMLElement): HTMLElement {
   const active = state.registeredRepos.find((r) => r.path === state.repo);
   const activeName = active ? repoDisplayName(active) : (state.repo ? repoDisplayName({ path: state.repo }) : '');
 
@@ -2035,9 +2044,8 @@ function headerView(): HTMLElement {
     'header',
     { class: 'topbar' },
     repoDisplay,
+    tabs,
     h('span', { class: 'spacer' }),
-    iconButton('chart', m.usageTitle, !!state.usage, () => void toggleUsage(), m.usageBtn),
-    iconButton('report', m.reportTitle, !!state.report, () => void toggleReport(), m.reportBtn),
     iconButton('gear', m.settingsTitle, !!state.settings, toggleSettings, m.settingsBtn),
   );
 }
@@ -2086,6 +2094,7 @@ async function runBatch(): Promise<void> {
   b.confirming = false;
   b.last = null;
   state.batchCounts = {};
+  state.batchCountsReady = false;
   state.batchCountsError = '';
   const run = { ids: chosen.map((r) => r.id), index: 0, stop: false, results: [] as BatchResult[] };
   b.run = run;
@@ -3696,7 +3705,7 @@ function detailView(): HTMLElement {
     return h(
       'main',
       { class: 'detail page page-aside' },
-      pageHeader(pm.pageTabAspects),
+      pageHeader(pm.pageTabAspects, { actions: pillButton('chart', msg(lang).mainUi.usageBtn, () => void toggleUsage(), { title: msg(lang).mainUi.usageTitle, cls: 'usage-open-btn' }) }),
       state.historyError ? h('p', { class: 'err history-load-error' }, state.historyError) : null,
       aspectsPanel(aspectStats(), state.history.length, lang, tools, openHistoryOfAspect),
     );
@@ -3706,7 +3715,9 @@ function detailView(): HTMLElement {
     return h(
       'main',
       { class: 'detail page page-aside' },
-      pageHeader(n ? `${pm.pageTabHistory} (${n})` : pm.pageTabHistory, { actions: runLogRefreshButton() }),
+      pageHeader(n ? `${pm.pageTabHistory} (${n})` : pm.pageTabHistory, {
+        actions: h('div', { class: 'page-actions' }, pillButton('report', msg(lang).mainUi.reportBtn, () => void toggleReport(), { title: msg(lang).mainUi.reportTitle, cls: 'report-open-btn' }), runLogRefreshButton()),
+      }),
       state.historyError ? h('p', { class: 'err history-load-error' }, state.historyError) : null,
       historySearchBox(),
       hookRunsSection(),
@@ -3746,11 +3757,14 @@ function batchResultsFor(): HTMLElement | null {
   const items: BatchItem[] = last.map((x) => {
     const s = x.reviewId ? state.history.find((h) => h.id === x.reviewId) : undefined;
     const live = x.reviewId ? state.batchCounts[x.reviewId] : undefined; // 自動で更新している件数があれば、それを使う
-    const counts = live ? live.counts : (s?.counts ?? null);
+    // 一度、件数を読めたあとで、返ってこなかったレビューは、履歴から消えた（履歴の古い値に、黙って戻さない）
+    const removed = !!x.reviewId && state.batchCountsReady && !live;
+    const counts = removed ? null : live ? live.counts : (s?.counts ?? null);
     return {
-      reviewId: x.reviewId,
+      reviewId: removed ? undefined : x.reviewId,
+      removed,
       name: reviewName(s?.recipe_title ?? x.title, s?.seq ?? null, lang),
-      findings: live ? live.findings : s ? s.findings : null,
+      findings: removed ? null : live ? live.findings : s ? s.findings : null,
       todo: counts ? counts.open + (counts.pending ?? 0) : null,
       counts,
       ok: x.ok,
@@ -3826,11 +3840,12 @@ function render(): void {
       h(
         'div',
         { class: 'top' },
-        headerView(),
-        pageTabs(
-          inMode ? null : state.page === 'result' ? 'history' : state.page,
-          { nav: m.pageTabsLabel, repos: m.pageTabRepos, aspects: m.pageTabAspects, history: m.pageTabHistory, newreview: m.pageTabNewReview },
-          goPage,
+        headerView(
+          pageTabs(
+            inMode ? null : state.page === 'result' ? 'history' : state.page,
+            { nav: m.pageTabsLabel, repos: m.pageTabRepos, aspects: m.pageTabAspects, history: m.pageTabHistory, newreview: m.pageTabNewReview },
+            goPage,
+          ),
         ),
       ),
       h('div', { class: 'body' }, detailView()),

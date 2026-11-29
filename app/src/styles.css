@@ -1807,3 +1807,17 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); }
 .bresults-total { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; font-size: 12.5px; }
 .bresults-total .hcounts { flex: 0 1 auto; margin-top: 0; justify-content: flex-start; flex-wrap: wrap; }
 .bresults-error { margin: 8px 0 0; font-size: 12px; }
+
+/* ヘッダーの 1 行（step 6）: 左＝リポジトリ／中＝タブ／右＝設定。広い窓では、タブを、ヘッダーの中に置く（ピル）。狭い窓では、次の行に回す（下線） */
+.topbar { flex-wrap: wrap; row-gap: 0; }
+.topbar .pagetabs { flex: 0 1 auto; margin: 0 0 0 12px; padding: 0; border: 0; background: transparent; gap: 4px; }
+.topbar .pagetab { border: 0; border-radius: 8px; padding: 6px 12px; }
+.topbar .pagetab:hover { background: var(--code-bg); }
+.topbar .pagetab.on { background: var(--accent-bg); color: var(--accent); border: 0; }
+.page-actions { display: inline-flex; align-items: center; gap: 8px; }
+@media (max-width: 1099px) {
+  .topbar .pagetabs { order: 5; flex: 1 0 100%; margin: 6px -12px -8px; padding: 0 12px; border-top: 1px solid var(--line); gap: 2px; }
+  .topbar .pagetab { border-radius: 0; border-bottom: 2px solid transparent; padding: 8px 14px; }
+  .topbar .pagetab:hover { background: transparent; }
+  .topbar .pagetab.on { background: transparent; border-bottom: 2px solid var(--accent); }
+}

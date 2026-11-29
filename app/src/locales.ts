@@ -511,6 +511,7 @@ export interface Messages {
       todoTitle: string;
       failed: string;
       stopped: string;
+      removed: string;
       openHistory: string;
       openHistoryTitle: string;
       dismiss: string;
@@ -1188,6 +1189,7 @@ export const MESSAGES: Record<Lang, Messages> = {
         todoTitle: 'まだ手が付いていない指摘（未仕分け・対応中・判断待ち）',
         failed: '失敗',
         stopped: '中止',
+        removed: '履歴から消えました',
         openHistory: '履歴・ログで見る',
         openHistoryTitle: 'この実行の結果は、履歴・ログに、全部載っています',
         dismiss: '閉じる',
@@ -2037,6 +2039,7 @@ export const MESSAGES: Record<Lang, Messages> = {
         todoTitle: 'Findings nobody has handled yet (untriaged, in progress, or awaiting your decision)',
         failed: 'Failed',
         stopped: 'Stopped',
+        removed: 'Removed from history',
         openHistory: 'See in History & log',
         openHistoryTitle: 'All results of this run are in History & log',
         dismiss: 'Close',

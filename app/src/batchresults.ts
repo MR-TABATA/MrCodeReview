@@ -15,6 +15,8 @@ export interface BatchItem {
   todo: number | null;
   /** 仕分けの内訳（全体の合計に使う）。読めないときは null */
   counts?: TriageCounts | null;
+  /** 履歴から消えた（件数を読み直したら、返ってこなかった） */
+  removed?: boolean;
   ok: boolean;
   stopped: boolean;
 }
@@ -76,7 +78,7 @@ export function batchResultsBar(
           h('span', { class: 'bres-name' }, i.name),
           i.reviewId
             ? h('span', { class: 'bres-n' }, i.findings === null ? m.findingsUnknown : m.findingsCount(i.findings))
-            : h('span', { class: `bres-n ${i.stopped ? 'muted' : 'bad'}` }, i.stopped ? m.stopped : m.failed),
+            : h('span', { class: `bres-n ${i.removed || i.stopped ? 'muted' : 'bad'}` }, i.removed ? m.removed : i.stopped ? m.stopped : m.failed),
           i.todo ? h('span', { class: 'bres-todo', title: m.todoTitle }, m.todo(i.todo)) : null,
         );
         return i.reviewId

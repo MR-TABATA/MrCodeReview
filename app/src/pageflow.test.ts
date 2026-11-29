@@ -1691,6 +1691,28 @@ describe('上部タブでページを切り替える', () => {
       expect([...document.querySelectorAll('.bresults-total .hc')].map((c) => c.textContent)).toEqual(before);
     });
 
+    it('同じ内容なら、返ってくる行の並び（id の順）が違っても、描き直さない', async () => {
+      setup('rv-a');
+      const row = (id: string, open: number) => ({ id, findings: 2, counts: { open, pending: 0, done: 2 - open, wait: 0, dismiss: 0 } });
+      invokeMock.mockImplementation(async (cmd: string) => (cmd === 'review_counts' ? [row('rv-a', 1), row('rv-b', 0)] : null));
+      expect(await pollBatchCounts()).toBe(true); // 初めて読めた
+      invokeMock.mockImplementation(async (cmd: string) => (cmd === 'review_counts' ? [row('rv-b', 0), row('rv-a', 1)] : null)); // 並びだけが、違う
+      expect(await pollBatchCounts()).toBe(false);
+      invokeMock.mockImplementation(async (cmd: string) => (cmd === 'review_counts' ? [row('rv-b', 0), row('rv-a', 0)] : null)); // 中身が違う
+      expect(await pollBatchCounts()).toBe(true);
+    });
+
+    it('件数を読めたあとで、返ってこなかったレビュー（履歴から消えた）は、「履歴から消えました」と出す。履歴の古い値に、黙って戻さない。全体の合計にも、入れない', async () => {
+      setup('rv-a'); // 履歴の一覧では、どちらも 未 1 ＋ 判断待ち 1
+      invokeMock.mockImplementation(async (cmd: string) => (cmd === 'review_counts' ? [{ id: 'rv-a', findings: 2, counts: { open: 2, pending: 0, done: 0, wait: 0, dismiss: 0 } }] : null)); // rv-b は、返ってこない
+      expect(await pollBatchCounts()).toBe(true);
+      const items = [...document.querySelectorAll('.bresults-list .bres')];
+      expect(items[0].textContent).toContain('指摘 2 件');
+      expect(items[1].textContent).toContain('履歴から消えました');
+      expect(items[1].tagName).toBe('SPAN'); // 押せない
+      expect([...document.querySelectorAll('.bresults-total .hc')].map((c) => c.textContent)).toEqual(['未 2 件', '済み 0 件', '待ち 0 件', '無視 0 件']); // rv-b の、履歴の古い値（判断待ち 1）は、入らない
+    });
+
     it('入力欄にフォーカスがあるあいだは、帯の件数を読まない（描き直しで、入力途中の文字が消えない）', async () => {
       setup('rv-a');
       invokeMock.mockClear();
@@ -1805,6 +1827,42 @@ describe('上部タブでページを切り替える', () => {
       render();
       expect(document.querySelector('.hdetail details.note-fold')).toBeNull();
       expect(document.querySelectorAll('.hdetail .note-line').length).toBe(1);
+    });
+  });
+
+  describe('ヘッダー（タブは、ヘッダーの中。使用量は観点のページ、レポートは履歴・ログのページ）', () => {
+    it('ヘッダーは、左＝リポジトリ、中＝タブ、右＝設定。使用量・レポートのボタンは、ヘッダーに無い', () => {
+      state.page = 'newreview';
+      render();
+      const kids = [...document.querySelector('header.topbar')!.children].map((c) => (c.classList.contains('repo-header-display') ? 'repo' : c.classList.contains('pagetabs') ? 'tabs' : c.classList.contains('spacer') ? 'spacer' : 'button'));
+      expect(kids).toEqual(['repo', 'tabs', 'spacer', 'button']); // 右の button は、設定だけ
+      const labels = [...document.querySelectorAll('header.topbar > button')].map((b) => b.textContent);
+      expect(labels).toEqual(['設定']);
+      expect(document.querySelector('.top > .pagetabs')).toBeNull(); // タブは、ヘッダーの外の行ではない
+    });
+
+    it('観点のページに「使用量」、履歴・ログのページに「レポート」がある（見出しの行）。ほかのページには無い。押すと、それぞれの画面が開く', async () => {
+      state.history = [summary('a')] as never;
+      state.page = 'aspects';
+      render();
+      expect(document.querySelector('.page-head .usage-open-btn')?.textContent).toBe('使用量');
+      expect(document.querySelector('.report-open-btn')).toBeNull();
+      state.page = 'history';
+      render();
+      expect(document.querySelector('.page-head .report-open-btn')?.textContent).toBe('レポート');
+      expect(document.querySelector('.usage-open-btn')).toBeNull();
+      // 更新ボタンは、同じ行に残る
+      expect(document.querySelector('.page-head .page-actions .hbtn.spin')).not.toBeNull();
+      for (const p of ['repos', 'newreview'] as const) {
+        state.page = p;
+        render();
+        expect(document.querySelector('.usage-open-btn, .report-open-btn'), p).toBeNull();
+      }
+      state.page = 'history';
+      render();
+      (document.querySelector('.report-open-btn') as HTMLElement).click();
+      await flush();
+      expect(state.report).not.toBeNull();
     });
   });
 
