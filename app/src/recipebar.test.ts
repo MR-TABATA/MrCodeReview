@@ -234,14 +234,24 @@ describe('recipeBar', () => {
     }
   });
 
-  it('区画は、観点 →（設計書）→（送る内容）の順。設計書・送る内容が無ければ、その区画は出さない', () => {
-    const foot = document.createElement('div');
-    foot.className = 'test-foot';
-    const full = recipeBar({ recipes: sampleRecipes, checkedIds: new Set(), running: '', specSlot: document.createElement('div'), footSlot: foot }, acts());
-    expect([...full.querySelectorAll('.run-sect-title')].map((t) => t.textContent)).toEqual(['観点', '参照する設計書・仕様書', 'LLM に送る内容']);
-    expect(full.querySelector('.run-sect .test-foot')).not.toBeNull();
+  it('区画は、観点 →（設計書）の順。「LLM に送る内容」の区画は、無い。観点の指示文は、観点の区画の中（チップの下）、送る内容の要約は、下の操作バーの左', () => {
+    const info = document.createElement('div');
+    info.className = 'test-info';
+    const send = document.createElement('div');
+    send.className = 'test-send';
+    const full = recipeBar({ recipes: sampleRecipes, checkedIds: new Set(), running: '', specSlot: document.createElement('div'), infoSlot: info, sendSlot: send }, acts());
+    expect([...full.querySelectorAll('.run-sect-title')].map((t) => t.textContent)).toEqual(['観点', '参照する設計書・仕様書']);
+    // 観点の指示文: 観点の区画の中。チップの一覧の後ろ
+    const aspects = full.querySelector('.run-sect')!;
+    expect(aspects.querySelector('.test-info')).not.toBeNull();
+    expect(aspects.querySelector('.recipe-chips')!.compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 送る内容: 下の操作バーの、情報欄の先頭
+    const bar = full.querySelector('.actbar .actbar-info')!;
+    expect(bar.firstElementChild).toBe(send);
+    expect(full.querySelector('.run-sect .test-send')).toBeNull();
     const bare = recipeBar({ recipes: sampleRecipes, checkedIds: new Set(), running: '' }, acts());
     expect([...bare.querySelectorAll('.run-sect-title')].map((t) => t.textContent)).toEqual(['観点']);
+    expect(bare.querySelector('.test-info, .test-send')).toBeNull();
   });
 
   describe('実行できない観点を外して走らせる', () => {

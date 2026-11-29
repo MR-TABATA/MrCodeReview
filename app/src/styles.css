@@ -1617,7 +1617,7 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); }
 .run-sect { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 12px; }
 .run-sect > .run-sect-title { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
 .run-sect .bar-foot { margin-top: 0; padding-top: 0; border-top: 0; }
-.actbar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between;
+.actbar { position: sticky; bottom: -40px; /* 画面の下の余白（.detail の padding-bottom: 40px）の分、下げて、窓の下端に付ける（隙間に、内容が透けない） */ z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between;
   padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 -6px 12px -8px rgba(0, 0, 0, .18); }
 .actbar-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 260px; font-size: 12px; }
 .actbar-info .err { margin: 0; padding: 2px 6px; }
@@ -1821,3 +1821,15 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); }
   .topbar .pagetab:hover { background: transparent; }
   .topbar .pagetab.on { background: transparent; border-bottom: 2px solid var(--accent); }
 }
+
+/* 見る範囲: 見出しの行の右に置く。名前で入力する欄は、見出しの行の下に、1 行で出す */
+.page-head .combo.compact { flex: 0 1 auto; }
+.detail.page > .baseform { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; }
+
+/* 「LLM に送る内容」は、カードをやめた: 観点の指示文は観点の区画の中（チップの下）、送る内容の要約は下の操作バーの左 */
+.run-sect .recipe-info { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.actbar-info .sendbox { margin: 0; padding: 0; border: 0; }
+.actbar-info .sendbox > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.actbar-info .sendbox[open] > summary { white-space: normal; }
+/* 開いたとき、操作バーが、画面を覆わないよう、中身に、高さの上限を付ける */
+.actbar-info .sendbox .box { max-height: 40vh; overflow: auto; margin-top: 6px; }

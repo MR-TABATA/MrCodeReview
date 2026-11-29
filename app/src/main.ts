@@ -2006,11 +2006,12 @@ function baseForm(): HTMLElement | null {
   );
 }
 
-/** 新規レビューのページの先頭: 見る範囲（比較元）。レビューを走らせるときだけ効く設定なので、ヘッダーではなく、ここに置く。 */
-function runTargetSection(): HTMLElement | null {
-  const chip = baseChip();
-  if (!chip) return null;
-  return h('section', { class: 'run-target' }, h('div', { class: 'run-target-row' }, chip), baseForm());
+/**
+ * 見る範囲（比較元）の選択。レビューを走らせるときだけ効く設定で、このページ全体にかかるので、ページの見出しの行の右に置く
+ * （ほかのページの操作ボタンと、同じ位置）。「名前で入力」の入力欄（baseForm）は、見出しの行の下に、1 行で出る。
+ */
+function runTargetChip(): HTMLElement | null {
+  return baseChip();
 }
 
 /** ヘッダー: 左＝リポジトリとブランチ（文脈）／中＝タブ（どこを見るか）／右＝設定。使用量は観点のページ、レポートは履歴・ログのページへ移した。狭い窓では、タブが、次の行に回る（CSS）。 */
@@ -2217,7 +2218,9 @@ function recipeBarSection(tool: boolean): HTMLElement {
       estimatedTimeText: est.timeText,
       runError: state.runError,
       specSlot,
-      footSlot: collapsed ? null : h('div', { class: 'bar-foot' }, recipeInfoSection(), sendBox(tool)),
+      // 「LLM に送る内容」のカードは、なくした: 観点の指示文は、観点の区画へ、送る内容の要約は、下の操作バーの左へ
+      infoSlot: collapsed ? null : recipeInfoSection(),
+      sendSlot: collapsed ? null : sendBox(tool),
       // 比較元がすでに前回の続きなら、実行ボタンと同じなので、出さない。前回の指摘が 0 件なら、続ける相手がいないので、出さない
       ...(state.continueInfo && state.continueInfo.findings > 0 && state.continueInfo.recipeId === [...active][0] && state.base !== state.continueInfo.base && !busy
         ? {
@@ -3744,7 +3747,7 @@ function detailView(): HTMLElement {
   // 実行中（1 観点でも、まとめてでも）は、結果を見せない（終わった観点の結果が、次々と下に出て、切り替わるのを避ける）。終わったら、最後の結果を出す
   const busy = !!state.running || !!state.batch.run;
   const below = state.selected && !busy ? h('div', { class: 'result-anchor' }, resultView()) : null;
-  return h('main', { class: 'detail page' }, pageHeader(pm.pageTabNewReview), runTargetSection(), bar, batchResultsFor(), below);
+  return h('main', { class: 'detail page' }, pageHeader(pm.pageTabNewReview, { actions: runTargetChip() }), baseForm(), bar, batchResultsFor(), below);
 }
 
 /** まとめて実行（2 観点以上）が終わったあとの、結果の帯。いま開いている結果が、その実行の 1 つのときだけ出す（結果を閉じたら、消える）。 */

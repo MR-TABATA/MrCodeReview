@@ -956,35 +956,54 @@ describe('上部タブでページを切り替える', () => {
     });
   });
 
-  describe('見る範囲（比較元）の置き場所', () => {
-    const rangeChips = () => document.querySelectorAll('.combo').length;
+  describe('新規レビューのページの構成（「LLM に送る内容」のカードは無い）', () => {
+    it('区画は、観点（その中に、観点の中身）と設計書だけ。送る内容の要約は、下の操作バーの左に出る', () => {
+      state.page = 'newreview';
+      state.recipes = [{ id: 'a', title: 'バグ', source: 'builtin', prompt: '指示文', kind: 'llm' }] as never;
+      state.checkedRecipeIds = new Set(['a']);
+      state.recipeId = 'a';
+      render();
+      expect([...document.querySelectorAll('.run-form .run-sect-title')].map((t) => t.textContent)).toEqual(['観点']);
+      expect(document.querySelector('.run-sect .recipe-info')).not.toBeNull(); // 観点の指示文は、観点の区画の中
+      expect(document.querySelector('.actbar .actbar-info .sendbox')).not.toBeNull(); // 送る内容は、バーの左
+      expect(document.querySelector('.run-sect .sendbox')).toBeNull();
+    });
+  });
 
-    it('新規レビューのページの先頭にだけ出る。ヘッダーにも、ほかのページにも、出ない', () => {
+  describe('見る範囲（比較元）の置き場所', () => {
+    it('新規レビューのページの、見出しの行の右にだけ出る。ヘッダーにも、ほかのページにも、出ない', () => {
       state.page = 'newreview';
       render();
-      expect(document.querySelectorAll('.run-target .combo').length).toBe(1);
+      expect(document.querySelectorAll('.page-head .combo').length).toBe(1);
       expect(document.querySelectorAll('.topbar .combo').length).toBe(0);
-      const first = document.querySelector('.detail.page')!.children;
-      expect([...first].findIndex((el) => el.classList.contains('run-target'))).toBeLessThan([...first].findIndex((el) => el.classList.contains('run-form')));
+      expect(document.querySelector('.run-target')).toBeNull(); // 専用のカードは、もう無い
+      const kids = [...document.querySelector('.detail.page')!.children];
+      expect(kids[0].classList.contains('page-head')).toBe(true);
+      expect(kids.findIndex((el) => el.classList.contains('page-head'))).toBeLessThan(kids.findIndex((el) => el.classList.contains('run-form')));
       for (const p of ['repos', 'aspects', 'history'] as const) {
         state.page = p;
         render();
-        expect(document.querySelector('.run-target'), p).toBeNull();
+        expect(document.querySelector('.page-head .combo'), p).toBeNull();
         expect(document.querySelectorAll('.topbar .combo').length, p).toBe(0);
       }
-      void rangeChips;
     });
 
-    it('名前で入力する欄（baseForm）は、新規レビューのページの中に出て、タブの下には出ない', () => {
-      state.page = 'newreview';
-      state.baseCustom = true;
-      render();
-      expect(document.querySelector('.run-target .baseform')).not.toBeNull();
-      expect(document.querySelector('.top > .baseform')).toBeNull();
-      state.page = 'history';
-      render();
-      expect(document.querySelector('.baseform')).toBeNull();
-      state.baseCustom = false;
+    it('名前で入力する欄（baseForm）は、見出しの行の下に、1 行で出て、タブの下には出ない。ほかのページには出ない', () => {
+      try {
+        state.page = 'newreview';
+        state.baseCustom = true;
+        render();
+        const kids = [...document.querySelector('.detail.page')!.children];
+        expect(kids[1].classList.contains('baseform')).toBe(true); // 見出しの行の、すぐ下
+        expect(document.querySelector('.top > .baseform')).toBeNull();
+        state.page = 'history';
+        render();
+        expect(document.querySelector('.baseform')).toBeNull();
+      } finally {
+        state.baseCustom = false; // 入力欄にフォーカスが残って、ほかのテストを巻き込まないように
+        render();
+        (document.activeElement as HTMLElement | null)?.blur?.();
+      }
     });
   });
 

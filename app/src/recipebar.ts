@@ -39,8 +39,10 @@ export interface RecipeBarState {
   estimatedTimeText?: string;
   runError?: string;
   specSlot?: HTMLElement | null;
-  /** 「送る内容」の区画の中身（観点の中身・送る内容）。無ければ区画を出さない */
-  footSlot?: HTMLElement | null;
+  /** 観点の指示文（「観点の中身を見る」）。観点の区画の中、チップの下に出す。無ければ出さない */
+  infoSlot?: HTMLElement | null;
+  /** 「送る内容」（ファイル・トークン・範囲）。下の操作バーの左に出す。無ければ出さない */
+  sendSlot?: HTMLElement | null;
   /** 「前回の続きから」のボタンの文言。観点を 1 つだけ選んでいて、その観点に前回があるときだけ（無ければ出さない） */
   continueLabel?: string;
   continueTitle?: string;
@@ -228,9 +230,9 @@ export function recipeBar(st: RecipeBarState, acts: RecipeBarActions, lang: Lang
         ),
       ),
       h('div', { class: 'recipe-bar-meta' }, h('span', { class: 'recipe-chips-tools' }, selectAllBtn, clearAllBtn, showAllBtn)),
+      st.infoSlot ?? null,
     ),
     st.specSlot ? sect(m.sectionSpec, st.specSlot) : null,
-    st.footSlot ? sect(m.sectionSend, st.footSlot) : null,
     // ページの下に付く操作バー。長いページでも、実行ボタンが、いつも見える
     h(
       'div',
@@ -238,6 +240,7 @@ export function recipeBar(st: RecipeBarState, acts: RecipeBarActions, lang: Lang
       h(
         'div',
         { class: 'actbar-info' },
+        st.sendSlot ?? null,
         hints.length ? h('span', { class: 'muted hint' }, hints.join(ut(lang).misc.hintSep)) : null,
         st.runError ? h('span', { class: 'err' }, st.runError) : null,
         ...(st.disabledReason ? [h('span', { class: 'disabled-reason' }, st.disabledReason)] : []),
