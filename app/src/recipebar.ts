@@ -213,7 +213,8 @@ export function recipeBar(st: RecipeBarState, acts: RecipeBarActions, lang: Lang
 
   const sect = (title: string, ...children: (Node | null)[]): HTMLElement => h('section', { class: 'run-sect' }, h('h3', { class: 'run-sect-title' }, title), ...children);
 
-  // 区画に分ける: 観点 → 参照する設計書 → 送る内容 → 下の操作バー（見積もり・前回の続き・実行）
+  // 区画: 観点（その中に、チップ → 参照する設計書・仕様書 → Terraform・文書のグループ → 観点の中身）→ 下の操作バー（送る内容・見積もり・前回の続き・実行）。
+  // 参照する設計書・仕様書は、それを使う観点（「設計書・仕様書との一致」）のチップのすぐ下、Terraform の上に出す
   return h(
     'div',
     { class: 'run-form' },
@@ -221,6 +222,7 @@ export function recipeBar(st: RecipeBarState, acts: RecipeBarActions, lang: Lang
       m.sectionAspects,
       // 観点のチップ一覧（一般観点およびTerraform・文書グループ）
       ...(plainChips.length || !groups.length ? [h('div', { class: 'recipe-chips' }, ...plainChips)] : []),
+      st.specSlot ?? null,
       ...groups.map((g) =>
         h(
           'div',
@@ -232,7 +234,6 @@ export function recipeBar(st: RecipeBarState, acts: RecipeBarActions, lang: Lang
       h('div', { class: 'recipe-bar-meta' }, h('span', { class: 'recipe-chips-tools' }, selectAllBtn, clearAllBtn, showAllBtn)),
       st.infoSlot ?? null,
     ),
-    st.specSlot ? sect(m.sectionSpec, st.specSlot) : null,
     // ページの下に付く操作バー。長いページでも、実行ボタンが、いつも見える
     h(
       'div',

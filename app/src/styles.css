@@ -1839,3 +1839,6 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); }
 /* 見出しの行の中で開く選択肢の一覧が、下の操作バー（z-index: 5）の下に隠れないよう、見出しの行を、バーより前に置く */
 .page-head { z-index: 7; }
 .combo.compact .combo-pop { max-width: min(560px, calc(100vw - 48px)); }
+
+/* 参照する設計書・仕様書は、観点の区画の中（チップと、Terraform の間）。上下に、少し間隔を空ける */
+.run-sect .spec-view-root { margin: 8px 0; }

@@ -218,29 +218,33 @@ describe('recipeBar', () => {
     expect(chip(2).classList.contains('waiting')).toBe(true);
   });
 
-  it('specSlot（仕様書フォーム）があるときは、「参照する設計書・仕様書」の区画に入り、実行ボタンは、最後の操作バーにある', () => {
+  it('specSlot（仕様書フォーム）があるときは、観点の区画の中、一般の観点のチップのすぐ下（Terraform・文書のグループの上）に出る。実行ボタンは、最後の操作バーにある', () => {
     const specSlot = document.createElement('div');
     specSlot.className = 'test-spec-slot';
     const doc = (id: string, title: string): Recipe => ({ id, title, source: 'builtin', prompt: '', kind: 'llm' });
-    for (const recipes of [sampleRecipes, [...sampleRecipes, doc('doc-claims', '根拠のない主張・数字')]]) {
+    const tf: Recipe = { id: 'tf-state', title: '状態・アドレス', source: 'builtin', prompt: '', kind: 'llm' };
+    for (const recipes of [sampleRecipes, [...sampleRecipes, tf, doc('doc-claims', '根拠のない主張・数字')]]) {
       const el = recipeBar({ recipes, checkedIds: new Set(['bugs']), running: '', specSlot }, acts());
-      const sects = [...el.querySelectorAll('.run-sect')];
-      const specSect = sects.find((x) => x.contains(specSlot))!;
-      expect(specSect.querySelector('.run-sect-title')?.textContent).toBe('参照する設計書・仕様書');
-      expect(specSect.querySelector('.main-run-btn')).toBeNull();
+      const sect = el.querySelector('.run-sect')!;
+      expect(sect.contains(specSlot)).toBe(true); // 観点の区画の中（別の区画ではない）
+      expect(el.querySelectorAll('.run-sect').length).toBe(1);
+      const chips = sect.querySelector('.recipe-chips')!;
+      expect(chips.compareDocumentPosition(specSlot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // 一般の観点のチップの後ろ
+      const group = sect.querySelector('.recipe-group');
+      if (group) expect(specSlot.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // Terraform・文書のグループの前
       expect(el.lastElementChild!.classList.contains('actbar')).toBe(true); // 操作バーは、最後
       expect(el.lastElementChild!.querySelector('.main-run-btn')).not.toBeNull();
       expect(el.querySelector('.recipe-chips .main-run-btn')).toBeNull();
     }
   });
 
-  it('区画は、観点 →（設計書）の順。「LLM に送る内容」の区画は、無い。観点の指示文は、観点の区画の中（チップの下）、送る内容の要約は、下の操作バーの左', () => {
+  it('区画は、観点の 1 つだけ（設計書・「LLM に送る内容」の区画は、無い）。観点の指示文は、観点の区画の中（チップの下）、送る内容の要約は、下の操作バーの左', () => {
     const info = document.createElement('div');
     info.className = 'test-info';
     const send = document.createElement('div');
     send.className = 'test-send';
     const full = recipeBar({ recipes: sampleRecipes, checkedIds: new Set(), running: '', specSlot: document.createElement('div'), infoSlot: info, sendSlot: send }, acts());
-    expect([...full.querySelectorAll('.run-sect-title')].map((t) => t.textContent)).toEqual(['観点', '参照する設計書・仕様書']);
+    expect([...full.querySelectorAll('.run-sect-title')].map((t) => t.textContent)).toEqual(['観点']);
     // 観点の指示文: 観点の区画の中。チップの一覧の後ろ
     const aspects = full.querySelector('.run-sect')!;
     expect(aspects.querySelector('.test-info')).not.toBeNull();
