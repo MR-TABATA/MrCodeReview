@@ -2007,8 +2007,8 @@ function baseForm(): HTMLElement | null {
 }
 
 /**
- * 見る範囲（比較元）の選択。レビューを走らせるときだけ効く設定で、このページ全体にかかるので、ページの見出しの行の右に置く
- * （ほかのページの操作ボタンと、同じ位置）。「名前で入力」の入力欄（baseForm）は、見出しの行の下に、1 行で出る。
+ * 見る範囲（比較元）の選択。レビューを走らせるときだけ効く設定で、このページ全体にかかるので、ページの見出しの**すぐ右**に置く
+ * （右端だと、目線の移動が大きく、選択肢の一覧が、窓の外へはみ出す）。「名前で入力」の入力欄（baseForm）は、見出しの行の下に、1 行で出る。
  */
 function runTargetChip(): HTMLElement | null {
   return baseChip();
@@ -3330,11 +3330,13 @@ function relatedSection(rel: Related | null): HTMLElement | null {
 }
 
 /** 4 つのページの先頭に付ける、共通の見出し（タイトル・補足・右側の操作）。 */
-function pageHeader(title: string | Node, opts: { note?: string; actions?: Node | null } = {}): HTMLElement {
+function pageHeader(title: string | Node, opts: { note?: string; actions?: Node | null; inline?: Node | null } = {}): HTMLElement {
   return h(
     'header',
     { class: 'page-head' },
     h('h2', { class: 'page-title' }, title),
+    // 見出しのすぐ右（目線が、移らない位置）。右端の操作（actions）とは、別
+    opts.inline ? h('div', { class: 'page-inline' }, opts.inline) : null,
     opts.note ? h('span', { class: 'muted page-note' }, opts.note) : null,
     h('span', { class: 'spacer' }),
     opts.actions ?? null,
@@ -3747,7 +3749,7 @@ function detailView(): HTMLElement {
   // 実行中（1 観点でも、まとめてでも）は、結果を見せない（終わった観点の結果が、次々と下に出て、切り替わるのを避ける）。終わったら、最後の結果を出す
   const busy = !!state.running || !!state.batch.run;
   const below = state.selected && !busy ? h('div', { class: 'result-anchor' }, resultView()) : null;
-  return h('main', { class: 'detail page' }, pageHeader(pm.pageTabNewReview, { actions: runTargetChip() }), baseForm(), bar, batchResultsFor(), below);
+  return h('main', { class: 'detail page' }, pageHeader(pm.pageTabNewReview, { inline: runTargetChip() }), baseForm(), bar, batchResultsFor(), below);
 }
 
 /** まとめて実行（2 観点以上）が終わったあとの、結果の帯。いま開いている結果が、その実行の 1 つのときだけ出す（結果を閉じたら、消える）。 */

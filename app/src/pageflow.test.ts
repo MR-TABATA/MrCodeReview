@@ -971,12 +971,16 @@ describe('上部タブでページを切り替える', () => {
   });
 
   describe('見る範囲（比較元）の置き場所', () => {
-    it('新規レビューのページの、見出しの行の右にだけ出る。ヘッダーにも、ほかのページにも、出ない', () => {
+    it('新規レビューのページの、見出しのすぐ右にだけ出る。ヘッダーにも、ほかのページにも、出ない', () => {
       state.page = 'newreview';
       render();
       expect(document.querySelectorAll('.page-head .combo').length).toBe(1);
       expect(document.querySelectorAll('.topbar .combo').length).toBe(0);
       expect(document.querySelector('.run-target')).toBeNull(); // 専用のカードは、もう無い
+      // 見出しのすぐ右（見出し → 見る範囲 → 余白 の順）。右端の操作の欄には、置かない
+      const headKids = [...document.querySelector('.page-head')!.children].map((c) => c.className.split(' ')[0]);
+      expect(headKids.slice(0, 2)).toEqual(['page-title', 'page-inline']);
+      expect(document.querySelector('.page-head .page-inline .combo')).not.toBeNull();
       const kids = [...document.querySelector('.detail.page')!.children];
       expect(kids[0].classList.contains('page-head')).toBe(true);
       expect(kids.findIndex((el) => el.classList.contains('page-head'))).toBeLessThan(kids.findIndex((el) => el.classList.contains('run-form')));
