@@ -218,23 +218,37 @@ describe('recipeBar', () => {
     expect(chip(2).classList.contains('waiting')).toBe(true);
   });
 
-  it('specSlot（仕様書フォーム）があるときは、観点の区画の中、一般の観点のチップのすぐ下（Terraform・文書のグループの上）に出る。実行ボタンは、最後の操作バーにある', () => {
-    const specSlot = document.createElement('div');
-    specSlot.className = 'test-spec-slot';
+  it('specSlot（仕様書フォーム）は、観点の区画の中で、一般の観点のチップの「すぐ下」、Terraform・文書のグループの「すぐ上」に出る（隣り合う）。グループが無いときは、チップの次が、フォーム。実行ボタンは、最後の操作バーにある', () => {
     const doc = (id: string, title: string): Recipe => ({ id, title, source: 'builtin', prompt: '', kind: 'llm' });
     const tf: Recipe = { id: 'tf-state', title: '状態・アドレス', source: 'builtin', prompt: '', kind: 'llm' };
-    for (const recipes of [sampleRecipes, [...sampleRecipes, tf, doc('doc-claims', '根拠のない主張・数字')]]) {
-      const el = recipeBar({ recipes, checkedIds: new Set(['bugs']), running: '', specSlot }, acts());
-      const sect = el.querySelector('.run-sect')!;
-      expect(sect.contains(specSlot)).toBe(true); // 観点の区画の中（別の区画ではない）
-      expect(el.querySelectorAll('.run-sect').length).toBe(1);
-      const chips = sect.querySelector('.recipe-chips')!;
-      expect(chips.compareDocumentPosition(specSlot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // 一般の観点のチップの後ろ
-      const group = sect.querySelector('.recipe-group');
-      if (group) expect(specSlot.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // Terraform・文書のグループの前
-      expect(el.lastElementChild!.classList.contains('actbar')).toBe(true); // 操作バーは、最後
-      expect(el.lastElementChild!.querySelector('.main-run-btn')).not.toBeNull();
-      expect(el.querySelector('.recipe-chips .main-run-btn')).toBeNull();
+    const cases: { name: string; recipes: Recipe[]; groups: number }[] = [
+      { name: 'グループなし', recipes: sampleRecipes, groups: 0 },
+      { name: 'Terraform のみ', recipes: [...sampleRecipes, tf], groups: 1 },
+      { name: 'Terraform と文書', recipes: [...sampleRecipes, tf, doc('doc-claims', '根拠のない主張・数字')], groups: 2 },
+    ];
+    for (const c of cases) {
+      const specSlot = document.createElement('div');
+      specSlot.className = 'test-spec-slot';
+      const el = recipeBar({ recipes: c.recipes, checkedIds: new Set(['bugs']), running: '', specSlot }, acts());
+      const sect = el.querySelector('.run-sect') as HTMLElement;
+      expect(el.querySelectorAll('.run-sect').length, c.name).toBe(1);
+      expect(specSlot.parentElement, c.name).toBe(sect); // 観点の区画の、直下
+      // すぐ上: 一般の観点のチップ
+      expect(specSlot.previousElementSibling?.classList.contains('recipe-chips'), `${c.name}: すぐ上は、一般の観点のチップ`).toBe(true);
+      expect(specSlot.previousElementSibling!.compareDocumentPosition(specSlot), c.name).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      // すぐ下: グループがあるときは、最初のグループ（Terraform）。無いときは、グループは存在しない
+      const groups = sect.querySelectorAll(':scope > .recipe-group');
+      expect(groups.length, `${c.name}: グループの数`).toBe(c.groups);
+      if (c.groups > 0) {
+        expect(specSlot.nextElementSibling, `${c.name}: すぐ下は、最初のグループ`).toBe(groups[0]);
+        expect(specSlot.compareDocumentPosition(groups[0]), c.name).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(groups[0].querySelector('.recipe-group-label')?.textContent, c.name).toBe('Terraform');
+      } else {
+        expect(specSlot.nextElementSibling?.classList.contains('recipe-bar-meta'), `${c.name}: すぐ下は、選択の操作の行`).toBe(true);
+      }
+      expect(el.lastElementChild!.classList.contains('actbar'), c.name).toBe(true); // 操作バーは、最後
+      expect(el.lastElementChild!.querySelector('.main-run-btn'), c.name).not.toBeNull();
+      expect(el.querySelector('.recipe-chips .main-run-btn'), c.name).toBeNull();
     }
   });
 
