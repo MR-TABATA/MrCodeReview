@@ -593,6 +593,58 @@ fn meta_for(conn: &Connection, ids: &[&str]) -> (std::collections::HashMap<Strin
     (out, failures)
 }
 
+/// 指定したレビューだけの、(待ち, 無視, 済み, 判断待ち) の件数（`triage_counts` と、同じ数え方。全レビューを集計し直さない）。
+fn triage_counts_for(conn: &Connection, ids: &[String]) -> Result<std::collections::HashMap<String, (usize, usize, usize, usize)>, rusqlite::Error> {
+    let mut out = std::collections::HashMap::new();
+    for chunk in ids.chunks(400) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT t.review_id, \
+               SUM(CASE WHEN t.state = 'wait' THEN 1 ELSE 0 END), \
+               SUM(CASE WHEN t.state = 'dismiss' THEN 1 ELSE 0 END), \
+               SUM(CASE WHEN t.state = 'fix' AND ( \
+                     EXISTS (SELECT 1 FROM finding_note n WHERE n.review_id = t.review_id AND n.idx = t.idx AND n.done_at IS NOT NULL) \
+                  OR EXISTS (SELECT 1 FROM agent_report a WHERE a.review_id = t.review_id AND a.idx = t.idx AND a.verdict = 'did') \
+                   ) THEN 1 ELSE 0 END), \
+               SUM(CASE WHEN t.state = 'fix' \
+                  AND EXISTS (SELECT 1 FROM agent_report a WHERE a.review_id = t.review_id AND a.idx = t.idx AND a.verdict = 'skipped') \
+                  AND NOT EXISTS (SELECT 1 FROM finding_note n WHERE n.review_id = t.review_id AND n.idx = t.idx AND n.done_at IS NOT NULL) \
+                  THEN 1 ELSE 0 END) \
+             FROM triage t JOIN reviews r ON r.id = t.review_id AND t.idx >= 0 AND t.idx < r.findings_count \
+             WHERE t.review_id IN ({marks}) \
+             GROUP BY t.review_id"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+            Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)? as usize, r.get::<_, i64>(2)? as usize, r.get::<_, i64>(3)? as usize, r.get::<_, i64>(4)? as usize)))
+        })?;
+        for row in rows {
+            let (id, v) = row?;
+            out.insert(id, v);
+        }
+    }
+    Ok(out)
+}
+
+/// 指定したレビューの、指摘の件数と、仕分けの件数だけ（履歴の一覧を、作り直さない軽い版。指定した id だけを集計する）。
+/// まとめて実行のあとの帯を、報告・仕分けの進みに合わせて、自動で更新するため。無い id は、返さない（失敗とは、区別する）。
+/// **読み取りに失敗したら、`Err`**（空の一覧に見せない）。
+pub fn counts_for(dir: &Path, ids: &[String]) -> Result<Vec<(String, usize, TriageCounts)>, String> {
+    let conn = db::open(dir)?;
+    let by_review = triage_counts_for(&conn, ids).map_err(|e| format!("仕分けを数えられません: {e}"))?;
+    let mut stmt = conn.prepare("SELECT findings_count FROM reviews WHERE id = ?1").map_err(|e| format!("履歴を読めません: {e}"))?;
+    let mut out = Vec::new();
+    for id in ids {
+        let findings = match stmt.query_row([id], |r| r.get::<_, i64>(0)) {
+            Ok(n) => n.max(0) as usize,
+            Err(rusqlite::Error::QueryReturnedNoRows) => continue, // そのレビューは、無い（消した）。失敗ではない
+            Err(e) => return Err(format!("履歴を読めません（{id}）: {e}")),
+        };
+        let (wait, dismiss, done, pending) = by_review.get(id).copied().unwrap_or((0, 0, 0, 0));
+        out.push((id.clone(), findings, TriageCounts { open: findings.saturating_sub(wait + dismiss + done + pending), pending, done, wait, dismiss }));
+    }
+    Ok(out)
+}
+
 /// `repo` を渡すと、そのリポジトリ（記録に残っている根のパスと一致するもの）の履歴だけ。`limit` は、絞ったあとの件数。
 pub fn summaries_in(dir: &Path, repo: Option<&str>, limit: usize) -> Vec<ReviewSummary> {
     let Ok(conn) = db::open(dir) else { return Vec::new() };
@@ -1323,6 +1375,49 @@ mod tests {
         assert_eq!(load_all(&dir).len(), 2);
         assert!(dir.join("reviews.jsonl").exists() && dir.join("triage.json").exists(), "元のファイルは消さない");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 指定したレビューの件数だけを返す（履歴の一覧と、同じ数え方）。無い id は、返さない。
+    #[test]
+    fn counts_for_returns_the_same_counts_as_the_history_rows_and_skips_unknown_ids() {
+        let d = scratch("counts-for");
+        let f = |t: &str| Finding { file: "a.rs".into(), line: Some(1), severity: "high".into(), title: t.into(), detail: "d".into(), evidence: "e".into(), verified: true, rule: None, ..Default::default() };
+        let mut r = rec("r1", 10);
+        r.findings = (0..3).map(|i| f(&format!("f{i}"))).collect();
+        append(&d, &r).unwrap();
+        append(&d, &rec("r2", 20)).unwrap();
+        crate::triage::set_with(&d, "r1", 0, "fix", 3, 100, None).unwrap();
+        crate::triage::set_with(&d, "r1", 1, "dismiss", 3, 100, None).unwrap();
+        crate::agent_report::save(&d, "r1", &[(0, crate::agent_report::AgentReport { verdict: "skipped".into(), text: "x".into(), reported_at: 1, source: "s".into() })]).unwrap();
+        let got = counts_for(&d, &["r1".into(), "r2".into(), "nothing".into()]).unwrap();
+        assert_eq!(got.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), vec!["r1", "r2"], "無い id は、返さない");
+        let hist = summaries_in(&d, None, 10);
+        for (id, findings, counts) in &got {
+            let h = hist.iter().find(|s| &s.id == id).unwrap();
+            assert_eq!((*findings, Some(*counts)), (h.findings, h.counts), "{id}");
+        }
+        assert_eq!(got[0].2, TriageCounts { open: 1, pending: 1, done: 0, wait: 0, dismiss: 1 });
+        // 指定した id だけを集計する（ほかのレビューの仕分けは、混ざらない）
+        let only_r2 = counts_for(&d, &["r2".into()]).unwrap();
+        assert_eq!(only_r2.len(), 1);
+        assert_eq!(only_r2[0].2.open + only_r2[0].2.pending + only_r2[0].2.done + only_r2[0].2.wait + only_r2[0].2.dismiss, 0, "r2 は、指摘 0 件");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 読み取りに失敗したときは、空の一覧ではなく、Err（「該当なし」と「失敗」を、見分けられる）。無い id は、失敗ではない。
+    #[test]
+    fn counts_for_reports_read_failures_as_errors_not_as_empty() {
+        let d = scratch("counts-for-err");
+        append(&d, &rec("r1", 10)).unwrap();
+        assert_eq!(counts_for(&d, &["nothing".into()]).unwrap().len(), 0, "無い id は、失敗ではない");
+        // 仕分けの表を、列の足りない表に置き換える（開くときに、表が作り直されないよう、表は残す）→ 仕分けを数えられない → Err（件数を 0 に見せない）
+        let conn = db::open(&d).unwrap();
+        conn.execute("DROP TABLE triage", []).unwrap();
+        conn.execute("CREATE TABLE triage (review_id TEXT NOT NULL)", []).unwrap();
+        drop(conn);
+        let err = counts_for(&d, &["r1".into()]).unwrap_err();
+        assert!(err.contains("仕分けを数えられません"), "{err}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// リポジトリの「未」の数字は、「未」＋「判断待ち」（エージェントが対応しなかったと申告した、「対応」の指摘）。判断待ちが外れて、少なく出ない。

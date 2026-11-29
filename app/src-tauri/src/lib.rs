@@ -120,6 +120,19 @@ struct AgentFetch {
     agent_reports: Vec<Option<agent_report::AgentReport>>,
 }
 
+/// 指定したレビューの、指摘の件数と、仕分けの件数だけ（履歴の一覧を作り直さない軽い版）。まとめて実行のあとの帯を、自動で更新するため。
+#[derive(Serialize)]
+struct ReviewCountsRow {
+    id: String,
+    findings: usize,
+    counts: store::TriageCounts,
+}
+
+#[tauri::command]
+fn review_counts(state: tauri::State<'_, AppState>, ids: Vec<String>) -> Result<Vec<ReviewCountsRow>, String> {
+    Ok(store::counts_for(&state.data_dir, &ids)?.into_iter().map(|(id, findings, counts)| ReviewCountsRow { id, findings, counts }).collect())
+}
+
 /// 指摘 `count` 件ぶんの、エージェントの報告だけを読む（レビュー本体〈プロンプト・差分・応答〉を読まない軽い版）。
 /// 開いているカードを、履歴の件数と同じ時点のデータに追いつかせるため。読み取りに失敗したら、エラー（画面は、いまの表示を残す）。
 #[tauri::command]
@@ -1919,6 +1932,7 @@ pub fn run() {
             usage_summary,
             fetch_agent_reports,
             get_agent_reports,
+            review_counts,
             agent_log_consent,
             current_diff,
             revoke_agent_log_consent,

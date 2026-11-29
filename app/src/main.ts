@@ -22,7 +22,7 @@ import { detailPanel } from './detailview';
 import { findingOrder, isDoneFinding } from './findingorder';
 import { agentBox, agentDone, agentNotice, agentStatus, agentStatusBar, foldedRow, newAgentUi, refreshAgentReportsOnFocus, type AgentActions } from './agentview';
 import { handoffPreview, handoffResult, handoffSendButton, handoffTop, newHandoffUi, type HandoffActions, type HandoffTarget } from './handoffview';
-import type { AgentDef, HookRun, RepoHookBrief } from './types';
+import type { AgentDef, HookRun, RepoHookBrief, TriageCounts } from './types';
 import { dayKey, displayRecipeTitle, formatWhen, historyPanel, prunePicks, reviewName } from './historyview';
 import { providerLabel, providerNote } from './providertext';
 import { ut } from './uitext';
@@ -259,6 +259,10 @@ const state = {
   recordSub: 'detail' as RecordSub,
   running: '' as string, // 実行中のレシピ id。空なら実行していない
   runError: '',
+  /** まとめて実行のあとの帯の、観点ごとの件数（自動で更新する）。履歴の一覧を作り直さずに、報告・仕分けの進みに追いつく */
+  batchCounts: {} as Record<string, { findings: number; counts: TriageCounts | null }>,
+  /** 帯の件数を、更新できなかった理由。更新できたら、空。画面（帯）に出す（前の数字のままであることを、黙っていない） */
+  batchCountsError: '',
   /** 仕分け・メモ・対応済みの保存に失敗した理由。実行のエラー（runError）とは、分ける。次に保存できたら、消す */
   handlingError: '',
   /** 「まとめて実行」の状態と、選んだ観点の過去の実績（観点の id → 実績。まだ読んでいなければ、無い） */
@@ -499,6 +503,41 @@ function refreshOpenReviewReports(): Promise<boolean> {
   });
 }
 
+/**
+ * まとめて実行のあとの帯の件数を、読み直す（報告・仕分けの進みに、追いつく）。軽い命令（review_counts）で、その実行の結果だけを読む。
+ * 帯が出ていて（新規レビューのページ・実行中でない）、窓が見えているときだけ。変わったときだけ描き直す。入力欄に、フォーカスがあるときは、飛ばす。
+ */
+export async function pollBatchCounts(): Promise<boolean> {
+  const last = state.batch.last;
+  if (!last || last.length < 2 || state.batch.run || state.running || state.page !== 'newreview' || document.hidden) return false;
+  const ae = document.activeElement;
+  if (ae instanceof HTMLInputElement || ae instanceof HTMLTextAreaElement) return false;
+  const ids = last.map((x) => x.reviewId).filter((x): x is string => !!x);
+  if (ids.length === 0) return false;
+  let rows: { id: string; findings: number; counts: TriageCounts | null }[];
+  try {
+    rows = await invoke('review_counts', { ids });
+  } catch (e) {
+    // いまの表示（前の数字）は、残す。ただし、黙らない: コンソールに記録して、帯に、更新できない理由を出す
+    console.error('review_counts に失敗しました', e);
+    const text = String(e);
+    if (state.batchCountsError === text) return false;
+    state.batchCountsError = text;
+    render();
+    return false;
+  }
+  const hadError = state.batchCountsError !== '';
+  state.batchCountsError = '';
+  const next = Object.fromEntries(rows.map((r) => [r.id, { findings: r.findings, counts: r.counts }]));
+  if (JSON.stringify(next) === JSON.stringify(state.batchCounts)) {
+    if (hadError) render(); // 更新できるようになった: 失敗の表示を消す
+    return hadError;
+  }
+  state.batchCounts = next;
+  render();
+  return true;
+}
+
 /** 開いているレビューの報告を、読み直す間隔。エージェントは、窓の外（端末）で報告を書く。窓を見つめたままでも、カードが追いつくように。 */
 export const REPORT_POLL_MS = 5000;
 
@@ -529,6 +568,7 @@ async function refreshHistory(): Promise<void> {
   state.picked = prunePicks(state.picked, state.history);
   render();
   void refreshRepoCounts(); // 左の一覧の「未」の件数も、履歴と同じ頃に読み直す
+  void pollBatchCounts(); // 帯の件数も、同じ時点にする
   void refreshOpenReviewReports(); // 履歴の件数と同じ時点のデータにする（件数は新しいのに、開いているカードだけ古い、を防ぐ）
   void loadContinue(true); // 前回は、履歴が変わると変わる（走っている読み込みがあっても、読み直す）
 }
@@ -2045,6 +2085,8 @@ async function runBatch(): Promise<void> {
   if (!chosen.length) return;
   b.confirming = false;
   b.last = null;
+  state.batchCounts = {};
+  state.batchCountsError = '';
   const run = { ids: chosen.map((r) => r.id), index: 0, stop: false, results: [] as BatchResult[] };
   b.run = run;
   render();
@@ -3491,8 +3533,10 @@ function resultView(): HTMLElement {
     : null;
 
   // 指摘の表（対応済みは、下に置く。「対応済みにする」を押した直後に、下へ移る）と、その上の集計の帯
+  // 集計の帯（指摘・high・medium・low のカードと、判断の内訳）→ 一括の操作の行（フル版だけ）→ 表。一括の操作は、カードの下
   const findingsBlock = (summaryCompact: boolean): (HTMLElement | null)[] => [
     findingsSummary(findingStats(r), summaryCompact, lang),
+    !summaryCompact && r.findings.length ? handoffBar(r, true) : null,
     r.findings.length ? findingsTableFor(r) : null,
   ];
   const prevTitle = previousSeq(r) ? msg(getAppLang()).mainUi.continuity.panelTitle(reviewName(r.recipe.title, previousSeq(r))) : undefined;
@@ -3534,7 +3578,6 @@ function resultView(): HTMLElement {
       r.parse_error ? h('p', { class: 'err' }, m.parseFailed(r.parse_error)) : null,
       !r.error && !r.parse_error && !r.findings.length ? h('p', { class: 'summary' }, m.noFindings) : null,
       state.handlingError ? h('p', { class: 'err handling-error' }, state.handlingError) : null,
-      r.findings.length ? handoffBar(r, true) : null,
       ...findingsBlock(false),
       // 「前回」の帯と変化は、指摘の表の下（履歴・ログから開いた結果と同じ並び）
       continuityBand(r),
@@ -3702,11 +3745,14 @@ function batchResultsFor(): HTMLElement | null {
   const lang = getAppLang();
   const items: BatchItem[] = last.map((x) => {
     const s = x.reviewId ? state.history.find((h) => h.id === x.reviewId) : undefined;
+    const live = x.reviewId ? state.batchCounts[x.reviewId] : undefined; // 自動で更新している件数があれば、それを使う
+    const counts = live ? live.counts : (s?.counts ?? null);
     return {
       reviewId: x.reviewId,
       name: reviewName(s?.recipe_title ?? x.title, s?.seq ?? null, lang),
-      findings: s ? s.findings : null,
-      todo: s?.counts ? s.counts.open + (s.counts.pending ?? 0) : null,
+      findings: live ? live.findings : s ? s.findings : null,
+      todo: counts ? counts.open + (counts.pending ?? 0) : null,
+      counts,
       ok: x.ok,
       stopped: !x.ok && x.note === STOPPED,
     };
@@ -3715,6 +3761,7 @@ function batchResultsFor(): HTMLElement | null {
     items,
     batchSummary(last, lang),
     sel?.id ?? null,
+    state.batchCountsError,
     {
       select: (id) => void select(id),
       openHistory: () => goPage('history'),
@@ -3976,7 +4023,10 @@ window.addEventListener('focus', () => {
 
 if (import.meta.env?.MODE !== 'test') {
   void boot();
-  setInterval(() => void pollOpenReviewReports(), REPORT_POLL_MS);
+  setInterval(() => {
+    void pollOpenReviewReports();
+    void pollBatchCounts();
+  }, REPORT_POLL_MS);
 }
 
 export { runBatch, runRecipe, fixAllBySeverity, handoffBar, state, render, refreshHandoff, refreshHistory, openSettings, changeRepo, select, wantsHook, loadHook, loadRepoStatus };

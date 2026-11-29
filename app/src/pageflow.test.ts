@@ -8,7 +8,7 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ confirm: vi.fn(), message: vi.fn(), open: vi.fn(), save: vi.fn() }));
 
 import { batchSummary } from './batch';
-import { runBatch, runRecipe, changeRepo, pollOpenReviewReports, REPORT_POLL_MS, refreshHistory, loadHook, loadRepoStatus, render, select, state, wantsHook } from './main';
+import { pollBatchCounts, runBatch, runRecipe, changeRepo, pollOpenReviewReports, REPORT_POLL_MS, refreshHistory, loadHook, loadRepoStatus, render, select, state, wantsHook } from './main';
 import { newHookUi } from './hookview';
 import type { ReviewView } from './types';
 
@@ -1288,6 +1288,15 @@ describe('上部タブでページを切り替える', () => {
       expect([...document.querySelectorAll('.hdetail .ftable .ftitle')].map((t) => t.textContent)).toEqual(['見出し1', '見出し2', '見出し0']); // 重大度の高い順
     });
 
+    it('新規レビューの下の結果は、指摘・high・medium・low のカードと判断の内訳の下に、一括の操作の行（すべて開く・対応内容の取り込み）、その下に表。履歴の行の下の結果には、一括の操作の行は出ない', () => {
+      show(mk(3), 'newreview');
+      const root = document.querySelector('.result-anchor')!;
+      const order = [...root.querySelectorAll('.fsum, .handoff, .ftable')].map((e) => (e.classList.contains('fsum') ? 'summary' : e.classList.contains('ftable') ? 'table' : 'bar'));
+      expect(order).toEqual(['summary', 'bar', 'table']);
+      show(mk(3), 'history');
+      expect(document.querySelector('.hdetail .handoff')).toBeNull();
+    });
+
     it('新規レビューの下の結果は、4 枚の集計と表。指摘が 1 件でも、表', () => {
       show(mk(1), 'newreview');
       expect(document.querySelectorAll('.result-anchor .fsum-card').length).toBe(4);
@@ -1638,6 +1647,132 @@ describe('上部タブでページを切り替える', () => {
       (document.querySelector('.bresults-close') as HTMLElement).click();
       expect(document.querySelector('.bresults')).toBeNull();
       expect(state.batch.last).toBeNull();
+    });
+
+    it('帯の件数は、報告・仕分けの進みに合わせて、自動で更新される（軽い命令 review_counts で、その実行の結果だけを読む）。全体の状況も、合計で出る', async () => {
+      setup('rv-a'); // 履歴の一覧の件数: 各観点 未 1 ＋ 判断待ち 1（合計 未 2・判断待ち 2）
+      expect([...document.querySelectorAll('.bresults-total .hc')].map((c) => c.textContent)).toEqual(['未 2 件', '判断待ち 2 件', '済み 0 件', '待ち 0 件', '無視 0 件']);
+      // エージェントが報告を書いた: rv-a は、判断待ち 1 → 済み 1、rv-b は、判断待ち 1 → 無視 1
+      invokeMock.mockImplementation(async (cmd: string) =>
+        cmd === 'review_counts'
+          ? [
+              { id: 'rv-a', findings: 2, counts: { open: 1, pending: 0, done: 1, wait: 0, dismiss: 0 } },
+              { id: 'rv-b', findings: 2, counts: { open: 1, pending: 0, done: 0, wait: 0, dismiss: 1 } },
+            ]
+          : null,
+      );
+      expect(await pollBatchCounts()).toBe(true);
+      expect([...document.querySelectorAll('.bresults-total .hc')].map((c) => c.textContent)).toEqual(['未 2 件', '済み 1 件', '待ち 0 件', '無視 1 件']); // 判断待ちは、0 になったので、出ない
+      expect([...document.querySelectorAll('.bresults button.bres .bres-todo')].map((t) => t.textContent)).toEqual(['未 1', '未 1']);
+      expect(invokeMock.mock.calls.find((c) => c[0] === 'review_counts')![1]).toEqual({ ids: ['rv-a', 'rv-b'] });
+      expect(await pollBatchCounts()).toBe(false); // 変わっていない: 描き直さない
+    });
+
+    it('帯の件数を読むのは、新規レビューのページで、帯が出ていて、実行中でなく、窓が見えているときだけ。読めなかったら、いまの表示を残す', async () => {
+      setup('rv-a');
+      const calls = () => invokeMock.mock.calls.filter((c) => c[0] === 'review_counts').length;
+      invokeMock.mockImplementation(async (cmd: string) => (cmd === 'review_counts' ? [] : null));
+      state.page = 'history';
+      expect(await pollBatchCounts()).toBe(false); // 別のページ
+      state.page = 'newreview';
+      state.batch.run = { ids: ['a'], index: 0, stop: false, results: [] } as never;
+      expect(await pollBatchCounts()).toBe(false); // 実行中
+      state.batch.run = null;
+      state.batch.last = null;
+      expect(await pollBatchCounts()).toBe(false); // 帯が無い
+      expect(calls()).toBe(0);
+      setup('rv-a');
+      invokeMock.mockImplementation(async (cmd: string) => {
+        if (cmd === 'review_counts') throw new Error('読めません');
+        return null;
+      });
+      const before = [...document.querySelectorAll('.bresults-total .hc')].map((c) => c.textContent);
+      expect(await pollBatchCounts()).toBe(false); // 読めなかった: いまの表示を残す
+      expect([...document.querySelectorAll('.bresults-total .hc')].map((c) => c.textContent)).toEqual(before);
+    });
+
+    it('入力欄にフォーカスがあるあいだは、帯の件数を読まない（描き直しで、入力途中の文字が消えない）', async () => {
+      setup('rv-a');
+      invokeMock.mockClear();
+      const input = document.createElement('input');
+      document.body.append(input);
+      input.focus();
+      expect(await pollBatchCounts()).toBe(false);
+      expect(invokeMock.mock.calls.filter((c) => c[0] === 'review_counts').length).toBe(0);
+      const area = document.createElement('textarea');
+      document.body.append(area);
+      area.focus();
+      expect(await pollBatchCounts()).toBe(false);
+      expect(invokeMock.mock.calls.filter((c) => c[0] === 'review_counts').length).toBe(0);
+      input.remove();
+      area.remove();
+    });
+
+    it('窓が隠れているあいだは、帯の件数を読まない（隠れた窓で、5 秒ごとの読み込みが走り続けない）。見えたら、読む', async () => {
+      setup('rv-a');
+      invokeMock.mockClear();
+      invokeMock.mockImplementation(async (cmd: string) => (cmd === 'review_counts' ? [{ id: 'rv-a', findings: 2, counts: { open: 0, pending: 0, done: 2, wait: 0, dismiss: 0 } }] : null));
+      const hidden = vi.spyOn(document, 'hidden', 'get');
+      try {
+        hidden.mockReturnValue(true);
+        expect(await pollBatchCounts()).toBe(false);
+        expect(invokeMock.mock.calls.filter((c) => c[0] === 'review_counts').length).toBe(0);
+        hidden.mockReturnValue(false);
+        expect(await pollBatchCounts()).toBe(true);
+        expect(invokeMock.mock.calls.filter((c) => c[0] === 'review_counts').length).toBe(1);
+      } finally {
+        hidden.mockRestore();
+      }
+    });
+
+    it('新しいまとめて実行を始めると、前の実行の帯の件数（自動更新の値）と、更新の失敗の表示は、消える', async () => {
+      const recipe = (id: string) => ({ id, title: `観点${id}`, source: 'builtin', prompt: '', kind: 'llm' });
+      state.repo = '/r';
+      state.recipes = [recipe('a'), recipe('b')] as never;
+      state.batch.picked = new Set(['a', 'b']);
+      state.batch.run = null;
+      state.running = '';
+      state.batchCounts = { 'old-1': { findings: 9, counts: { open: 9, pending: 0, done: 0, wait: 0, dismiss: 0 } } };
+      state.batchCountsError = '前の失敗';
+      let seenDuring: [number, string] | null = null;
+      invokeMock.mockImplementation(async (cmd: string, args: { recipeId?: string }) => {
+        if (cmd === 'run_review') {
+          seenDuring ??= [Object.keys(state.batchCounts).length, state.batchCountsError];
+          return mkReview(`new-${args.recipeId}`, `観点${args.recipeId}`, { recipe: recipe(args.recipeId ?? '') });
+        }
+        return cmd === 'list_reviews' ? [] : cmd === 'build_handoff' ? '' : cmd === 'list_recipes' ? { recipes: [], warnings: [] } : cmd === 'list_bases' ? [] : null;
+      });
+      (Element.prototype as { scrollIntoView?: () => void }).scrollIntoView = vi.fn();
+      await runBatch();
+      expect(seenDuring).toEqual([0, '']); // 実行の最中には、前の件数も、失敗の表示も、無い
+    });
+
+    it('帯の件数を更新できないときは、いまの数字を残して、理由を帯に出す（コンソールにも記録する）。更新できたら、消える', async () => {
+      setup('rv-a');
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        invokeMock.mockImplementation(async (cmd: string) => {
+          if (cmd === 'review_counts') throw new Error('仕分けを数えられません: 壊れています');
+          return null;
+        });
+        const before = [...document.querySelectorAll('.bresults-total .hc')].map((c) => c.textContent);
+        expect(await pollBatchCounts()).toBe(false);
+        expect(document.querySelector('.bresults-error')?.textContent).toContain('件数を更新できません（前の数字のままです）');
+        expect(document.querySelector('.bresults-error')?.textContent).toContain('壊れています');
+        expect([...document.querySelectorAll('.bresults-total .hc')].map((c) => c.textContent)).toEqual(before); // 数字は、前のまま
+        expect(log).toHaveBeenCalled();
+        // 同じ理由が続いても、描き直さない（点滅しない）
+        const renders = document.querySelector('.bresults-error');
+        await pollBatchCounts();
+        expect(document.querySelector('.bresults-error')).toBe(renders);
+        // 更新できるようになった: 失敗の表示が、消える
+        invokeMock.mockImplementation(async (cmd: string) => (cmd === 'review_counts' ? [{ id: 'rv-a', findings: 2, counts: { open: 1, pending: 1, done: 0, wait: 0, dismiss: 0 } }, { id: 'rv-b', findings: 2, counts: { open: 1, pending: 1, done: 0, wait: 0, dismiss: 0 } }] : null));
+        await pollBatchCounts();
+        expect(state.batchCountsError).toBe('');
+        expect(document.querySelector('.bresults-error')).toBeNull();
+      } finally {
+        log.mockRestore();
+      }
     });
 
     it('実行中は、結果も、帯も、出さない（まとめて実行の最中に、終わった観点の結果が、次々と出ない）。終わったら、出す', () => {

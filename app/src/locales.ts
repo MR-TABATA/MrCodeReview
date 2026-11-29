@@ -505,6 +505,8 @@ export interface Messages {
       totalFindings: (n: number) => string;
       findingsCount: (n: number) => string;
       findingsUnknown: string;
+      remaining: string;
+      updateFailed: (err: string) => string;
       todo: (n: number) => string;
       todoTitle: string;
       failed: string;
@@ -1180,6 +1182,8 @@ export const MESSAGES: Record<Lang, Messages> = {
         totalFindings: (n) => `指摘は、合わせて ${n} 件`,
         findingsCount: (n) => `指摘 ${n} 件`,
         findingsUnknown: '指摘 —',
+        remaining: '全体の状況',
+        updateFailed: (err) => `件数を更新できません（前の数字のままです）: ${err}`,
         todo: (n) => `未 ${n}`,
         todoTitle: 'まだ手が付いていない指摘（未仕分け・対応中・判断待ち）',
         failed: '失敗',
@@ -2027,6 +2031,8 @@ export const MESSAGES: Record<Lang, Messages> = {
         totalFindings: (n) => `${n} findings in total`,
         findingsCount: (n) => `${n} findings`,
         findingsUnknown: 'findings —',
+        remaining: 'Overall',
+        updateFailed: (err) => `Could not update the counts (showing the previous numbers): ${err}`,
         todo: (n) => `open ${n}`,
         todoTitle: 'Findings nobody has handled yet (untriaged, in progress, or awaiting your decision)',
         failed: 'Failed',

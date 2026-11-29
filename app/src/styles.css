@@ -1804,3 +1804,6 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); }
 .bresults-close { padding: 3px 13px 3px 4px; font-size: 12.5px; gap: 6px; }
 .bresults-close .hbtn-ic { width: 18px; height: 18px; }
 .bresults-close .hbtn-ic svg { width: 11px; height: 11px; }
+.bresults-total { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; font-size: 12.5px; }
+.bresults-total .hcounts { flex: 0 1 auto; margin-top: 0; justify-content: flex-start; flex-wrap: wrap; }
+.bresults-error { margin: 8px 0 0; font-size: 12px; }
