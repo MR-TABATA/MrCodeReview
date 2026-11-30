@@ -71,6 +71,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # docs/release-notes/<タグ>.md があれば、本文の先頭に使う。無ければ、sha256 だけ（従来どおり）
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          : > "$NOTES"
+          if [ -f "docs/release-notes/$GITHUB_REF_NAME.md" ]; then
+            cat "docs/release-notes/$GITHUB_REF_NAME.md" >> "$NOTES"
+            printf '\n\n' >> "$NOTES"
+          fi
+          printf 'sha256: `%s`\n' "${{ steps.build.outputs.sha }}" >> "$NOTES"
           gh release create "$GITHUB_REF_NAME" "${{ steps.build.outputs.zip }}" \
             --title "MrCodeReview ${{ steps.build.outputs.version }}" \
-            --notes "sha256: \`${{ steps.build.outputs.sha }}\`"
+            --notes-file "$NOTES"
