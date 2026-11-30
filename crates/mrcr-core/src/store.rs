@@ -16,6 +16,10 @@ use std::path::Path;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotRecord {
     pub head: String,
+    /// レビューしたときのブランチ名。古い記録・detached HEAD・文書レビューには無い。
+    /// 古い版のアプリは、この項目を知らなくても、読み捨てて、記録を読める（`deny_unknown_fields` は付けていない）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     /// 比較元。古い記録には無い（そのときは、`HEAD` との比較）。
     #[serde(default)]
     pub base: crate::snapshot::Base,
@@ -36,6 +40,7 @@ impl From<&Snapshot> for SnapshotRecord {
     fn from(s: &Snapshot) -> Self {
         SnapshotRecord {
             head: s.head.clone(),
+            branch: s.branch.clone(),
             base: s.base.clone(),
             diff_hash: s.diff_hash.clone(),
             diff_bytes: s.diff_bytes,
@@ -135,13 +140,16 @@ impl ReviewRecord {
     }
 }
 
-/// 履歴に出す、仕分けの件数。**4 つを足すと、指摘の数になる**（どれにも入らない指摘は、ない）。
-/// - `open`（未）: まだ、終わっていないもの。未仕分けと、「対応」にしたが、まだ済んでいないもの
+/// 履歴に出す、仕分けの件数。**5 つを足すと、指摘の数になる**（どれにも入らない指摘は、ない）。
+/// - `open`（未）: まだ、終わっていないもの。未仕分けと、「対応」にしたが、まだ済んでいないもの（`pending` を除く）
+/// - `pending`（判断待ち）: 「対応」にしたが、エージェントが「確認して対応しなかった」と申告していて、あなたの判断が残っているもの
+///   （対応済みの印があれば、済み）
 /// - `done`（済み）: 「対応」で、対応済みの印がある、またはエージェントが「対応した」と申告したもの
 /// - `wait`（待ち）・`dismiss`（無視）
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 pub struct TriageCounts {
     pub open: usize,
+    pub pending: usize,
     pub done: usize,
     pub wait: usize,
     pub dismiss: usize,
@@ -162,6 +170,10 @@ pub struct ReviewSummary {
     pub seq: Option<u32>,
     /// 仕分けの件数。読み取りに失敗したときは None（間違った数を出さない）。履歴の一覧を作るときだけ、入れる
     pub counts: Option<TriageCounts>,
+    /// レビューしたときの HEAD のコミット（全文）。記録に無い・読めないときは None
+    pub head: Option<String>,
+    /// レビューしたときのブランチ名。古い記録・detached HEAD・文書レビューは None
+    pub branch: Option<String>,
 }
 
 fn total_tokens(input: Option<u64>, output: Option<u64>) -> Option<u64> {
@@ -185,14 +197,17 @@ impl From<&ReviewRecord> for ReviewSummary {
             failed: !r.is_ok(),
             seq: r.seq,
             counts: None,
+            head: Some(r.snapshot.head.clone()).filter(|h| !h.is_empty()),
+            branch: r.snapshot.branch.clone().filter(|b| !b.is_empty()),
         }
     }
 }
 
-/// レビューごとの (待ち, 無視, 済み) の件数。指摘の範囲の外の番号は、数えない（`triage::get` と同じ）。
+/// レビューごとの (待ち, 無視, 済み, 判断待ち) の件数。指摘の範囲の外の番号は、数えない（`triage::get` と同じ）。
 /// `repo` を渡すと、そのリポジトリのレビューだけを集計する（リポジトリごとに数えるとき、全部を集計し直さない）。
 /// 「済み」＝「対応」の指摘のうち、対応済みの印がある、または、エージェントが「対応した」と申告したもの。
-fn triage_counts(conn: &Connection, repo: Option<&str>) -> Result<std::collections::HashMap<String, (usize, usize, usize)>, rusqlite::Error> {
+/// 「判断待ち」＝「対応」の指摘のうち、エージェントが「対応しなかった」と申告していて、対応済みの印が無いもの。
+fn triage_counts(conn: &Connection, repo: Option<&str>) -> Result<std::collections::HashMap<String, (usize, usize, usize, usize)>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT t.review_id, \
            SUM(CASE WHEN t.state = 'wait' THEN 1 ELSE 0 END), \
@@ -200,12 +215,16 @@ fn triage_counts(conn: &Connection, repo: Option<&str>) -> Result<std::collectio
            SUM(CASE WHEN t.state = 'fix' AND ( \
                  EXISTS (SELECT 1 FROM finding_note n WHERE n.review_id = t.review_id AND n.idx = t.idx AND n.done_at IS NOT NULL) \
               OR EXISTS (SELECT 1 FROM agent_report a WHERE a.review_id = t.review_id AND a.idx = t.idx AND a.verdict = 'did') \
-               ) THEN 1 ELSE 0 END) \
+               ) THEN 1 ELSE 0 END), \
+           SUM(CASE WHEN t.state = 'fix' \
+              AND EXISTS (SELECT 1 FROM agent_report a WHERE a.review_id = t.review_id AND a.idx = t.idx AND a.verdict = 'skipped') \
+              AND NOT EXISTS (SELECT 1 FROM finding_note n WHERE n.review_id = t.review_id AND n.idx = t.idx AND n.done_at IS NOT NULL) \
+              THEN 1 ELSE 0 END) \
          FROM triage t JOIN reviews r ON r.id = t.review_id AND t.idx >= 0 AND t.idx < r.findings_count \
          WHERE (?1 IS NULL OR r.repo = ?1) \
          GROUP BY t.review_id",
     )?;
-    let rows = stmt.query_map([repo], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)? as usize, r.get::<_, i64>(2)? as usize, r.get::<_, i64>(3)? as usize))))?;
+    let rows = stmt.query_map([repo], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)? as usize, r.get::<_, i64>(2)? as usize, r.get::<_, i64>(3)? as usize, r.get::<_, i64>(4)? as usize))))?;
     rows.collect()
 }
 
@@ -488,12 +507,161 @@ pub fn summaries(dir: &Path, limit: usize) -> Vec<ReviewSummary> {
     summaries_in(dir, None, limit)
 }
 
+/// 一覧に出す、レビューしたときの HEAD のコミットと、ブランチ名（記録の `snapshot.head`・`snapshot.branch`）。
+/// 記録の本文（プロンプトや差分を含む大きな JSON）を、一覧のたびに読むと遅い（1000 件・合計 140MB で、約 0.28 秒）ので、
+/// 派生の表 `review_meta` に、初めて見たときに 1 回だけ取り出して、控える。記録は書き換わらないので、控えは古くならない。
+/// 控えは、派生物で、版は上げない（古い版のアプリは、この表を知らないだけ。足りない分は、次に一覧を作るときに、取り出し直す）。
+/// 記録の全文が壊れている・項目が無い・空のときは None（一覧は、そのまま出る）。控えを作れなくても、取り出した値は返す。
+type Meta = (Option<String>, Option<String>);
+
+/// 返すのは、値の表と、**失敗の理由**（空なら、すべて成功）。失敗しても、一覧は出す（その行は、コミットとブランチが空）。
+/// 理由は、呼ぶ側が、ログに残す（黙って飛ばさない。控えが作れないと、一覧のたびに、記録の本文を読み直すことになる）。
+fn meta_for(conn: &Connection, ids: &[&str]) -> (std::collections::HashMap<String, Meta>, Vec<String>) {
+    let non_empty = |s: String| Some(s).filter(|v| !v.is_empty());
+    let mut out: std::collections::HashMap<String, Meta> = std::collections::HashMap::new();
+    let mut failures: Vec<String> = Vec::new();
+    if let Err(e) = conn.execute("CREATE TABLE IF NOT EXISTS review_meta (id TEXT PRIMARY KEY, head TEXT NOT NULL, branch TEXT NOT NULL)", []) {
+        failures.push(format!("控え表を作れません: {e}"));
+    }
+    if let Ok(mut stmt) = conn.prepare("SELECT id, head, branch FROM review_meta") {
+        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))) {
+            for (id, head, branch) in rows.flatten() {
+                out.insert(id, (non_empty(head), non_empty(branch)));
+            }
+        }
+    }
+    let missing: Vec<&str> = ids.iter().copied().filter(|id| !out.contains_key(*id)).collect();
+    if missing.is_empty() {
+        return (out, failures);
+    }
+    // 控えの無い記録は、まとめて（400 件ずつ）取り出す。1 件ずつ検索を出さない。
+    // 記録が壊れている・項目が無いときは、「無い」として控える。**読み取りに失敗したとき（データベースの混雑など）は、控えない**
+    // （空で控えると、あとで読めるようになっても、直らない）。その行は、今回は空で出して、次の一覧で、やり直す。
+    let mut found: Vec<(String, String, String)> = Vec::new();
+    for chunk in missing.chunks(400) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT id, CASE WHEN json_valid(record) THEN json_extract(record, '$.snapshot.head') END, \
+                    CASE WHEN json_valid(record) THEN json_extract(record, '$.snapshot.branch') END \
+             FROM reviews WHERE id IN ({marks})"
+        );
+        let mut stmt = match conn.prepare(&sql) {
+            Ok(s) => s,
+            Err(e) => {
+                failures.push(format!("記録の取り出しを準備できません（{} 件）: {e}", chunk.len()));
+                continue;
+            }
+        };
+        let rows = match stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?))
+        }) {
+            Ok(r) => r,
+            Err(e) => {
+                failures.push(format!("記録を取り出せません（{} 件）: {e}", chunk.len()));
+                continue;
+            }
+        };
+        for row in rows {
+            match row {
+                Ok((id, head, branch)) => found.push((id, head.unwrap_or_default(), branch.unwrap_or_default())),
+                Err(e) => failures.push(format!("記録の 1 行を読めません: {e}")),
+            }
+        }
+    }
+    match conn.unchecked_transaction() {
+        Ok(tx) => {
+            let mut first_error: Option<String> = None;
+            let mut failed = 0usize;
+            for (id, head, branch) in &found {
+                if let Err(e) = tx.execute("INSERT OR IGNORE INTO review_meta (id, head, branch) VALUES (?1, ?2, ?3)", rusqlite::params![id, head, branch]) {
+                    failed += 1;
+                    first_error.get_or_insert_with(|| e.to_string());
+                }
+            }
+            if let Some(e) = first_error {
+                failures.push(format!("控えを書けません（{failed} 件）: {e}"));
+            }
+            if let Err(e) = tx.commit() {
+                failures.push(format!("控えを確定できません: {e}"));
+            }
+        }
+        Err(e) => failures.push(format!("控えの書き込みを始められません: {e}")),
+    }
+    for (id, head, branch) in found {
+        out.insert(id, (non_empty(head), non_empty(branch)));
+    }
+    (out, failures)
+}
+
+/// 指定したレビューだけの、(待ち, 無視, 済み, 判断待ち) の件数（`triage_counts` と、同じ数え方。全レビューを集計し直さない）。
+fn triage_counts_for(conn: &Connection, ids: &[String]) -> Result<std::collections::HashMap<String, (usize, usize, usize, usize)>, rusqlite::Error> {
+    let mut out = std::collections::HashMap::new();
+    for chunk in ids.chunks(400) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT t.review_id, \
+               SUM(CASE WHEN t.state = 'wait' THEN 1 ELSE 0 END), \
+               SUM(CASE WHEN t.state = 'dismiss' THEN 1 ELSE 0 END), \
+               SUM(CASE WHEN t.state = 'fix' AND ( \
+                     EXISTS (SELECT 1 FROM finding_note n WHERE n.review_id = t.review_id AND n.idx = t.idx AND n.done_at IS NOT NULL) \
+                  OR EXISTS (SELECT 1 FROM agent_report a WHERE a.review_id = t.review_id AND a.idx = t.idx AND a.verdict = 'did') \
+                   ) THEN 1 ELSE 0 END), \
+               SUM(CASE WHEN t.state = 'fix' \
+                  AND EXISTS (SELECT 1 FROM agent_report a WHERE a.review_id = t.review_id AND a.idx = t.idx AND a.verdict = 'skipped') \
+                  AND NOT EXISTS (SELECT 1 FROM finding_note n WHERE n.review_id = t.review_id AND n.idx = t.idx AND n.done_at IS NOT NULL) \
+                  THEN 1 ELSE 0 END) \
+             FROM triage t JOIN reviews r ON r.id = t.review_id AND t.idx >= 0 AND t.idx < r.findings_count \
+             WHERE t.review_id IN ({marks}) \
+             GROUP BY t.review_id"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+            Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)? as usize, r.get::<_, i64>(2)? as usize, r.get::<_, i64>(3)? as usize, r.get::<_, i64>(4)? as usize)))
+        })?;
+        for row in rows {
+            let (id, v) = row?;
+            out.insert(id, v);
+        }
+    }
+    Ok(out)
+}
+
+/// 指定したレビューの、指摘の件数と、仕分けの件数だけ（履歴の一覧を、作り直さない軽い版。指定した id だけを集計する）。
+/// まとめて実行のあとの帯を、報告・仕分けの進みに合わせて、自動で更新するため。無い id は、返さない（失敗とは、区別する）。
+/// **読み取りに失敗したら、`Err`**（空の一覧に見せない）。
+pub fn counts_for(dir: &Path, ids: &[String]) -> Result<Vec<(String, usize, TriageCounts)>, String> {
+    let conn = db::open(dir)?;
+    let by_review = triage_counts_for(&conn, ids).map_err(|e| format!("仕分けを数えられません: {e}"))?;
+    // 指摘の件数は、1 回（400 件ずつ）の問い合わせでまとめて取る（レビューごとに、1 件ずつ問い合わせない）
+    let mut findings_of: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for chunk in ids.chunks(400) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let mut stmt = conn.prepare(&format!("SELECT id, findings_count FROM reviews WHERE id IN ({marks})")).map_err(|e| format!("履歴を読めません: {e}"))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as usize)))
+            .map_err(|e| format!("履歴を読めません: {e}"))?;
+        for row in rows {
+            let (id, n) = row.map_err(|e| format!("履歴を読めません: {e}"))?;
+            findings_of.insert(id, n);
+        }
+    }
+    // 渡した順に返す。履歴に無いレビュー（消した）は、返さない（失敗ではない）
+    Ok(ids
+        .iter()
+        .filter_map(|id| {
+            let findings = *findings_of.get(id)?;
+            let (wait, dismiss, done, pending) = by_review.get(id).copied().unwrap_or((0, 0, 0, 0));
+            Some((id.clone(), findings, TriageCounts { open: findings.saturating_sub(wait + dismiss + done + pending), pending, done, wait, dismiss }))
+        })
+        .collect())
+}
+
 /// `repo` を渡すと、そのリポジトリ（記録に残っている根のパスと一致するもの）の履歴だけ。`limit` は、絞ったあとの件数。
 pub fn summaries_in(dir: &Path, repo: Option<&str>, limit: usize) -> Vec<ReviewSummary> {
     let Ok(conn) = db::open(dir) else { return Vec::new() };
     let Ok(mut stmt) = conn.prepare(
         "SELECT id, created_at, repo, recipe_title, provider_label, findings_count, verified_count, \
-         input_tokens, output_tokens, ok, seq FROM reviews WHERE (?2 IS NULL OR repo = ?2) \
+         input_tokens, output_tokens, ok, seq \
+         FROM reviews WHERE (?2 IS NULL OR repo = ?2) \
          ORDER BY created_at DESC, rowid DESC LIMIT ?1",
     ) else {
         return Vec::new();
@@ -513,16 +681,29 @@ pub fn summaries_in(dir: &Path, repo: Option<&str>, limit: usize) -> Vec<ReviewS
             failed: !r.get::<_, bool>(9)?,
             seq: r.get::<_, Option<i64>>(10)?.and_then(|n| u32::try_from(n).ok()),
             counts: None,
+            head: None, // 下で、控えから入れる
+            branch: None,
         })
     }) else {
         return Vec::new();
     };
     let mut out: Vec<ReviewSummary> = rows.flatten().collect();
+    let (mut metas, failures) = meta_for(&conn, &out.iter().map(|s| s.id.as_str()).collect::<Vec<_>>());
+    if !failures.is_empty() {
+        // 一覧は、そのまま出す。理由は、残す（毎回、同じ失敗が続くと、一覧のたびに、記録の本文を読み直すことになる）
+        eprintln!("履歴の控え（コミット・ブランチ）に、失敗がありました: {}", failures.join(" / "));
+    }
+    for s in &mut out {
+        if let Some((head, branch)) = metas.remove(&s.id) {
+            s.head = head;
+            s.branch = branch;
+        }
+    }
     // 仕分けの件数。読み取りに失敗したら、None のまま（0 件に見せない）
     if let Ok(by_review) = triage_counts(&conn, repo) {
         for s in &mut out {
-            let (wait, dismiss, done) = by_review.get(&s.id).copied().unwrap_or((0, 0, 0));
-            s.counts = Some(TriageCounts { open: s.findings.saturating_sub(wait + dismiss + done), done, wait, dismiss });
+            let (wait, dismiss, done, pending) = by_review.get(&s.id).copied().unwrap_or((0, 0, 0, 0));
+            s.counts = Some(TriageCounts { open: s.findings.saturating_sub(wait + dismiss + done + pending), pending, done, wait, dismiss });
         }
     }
     out
@@ -553,7 +734,8 @@ pub fn open_counts(conn: &Connection, repos: &[String]) -> Result<std::collectio
         .map_err(|e| format!("履歴を読めません: {e}"))?;
     for row in rows {
         let (id, repo, findings) = row.map_err(|e| format!("履歴を読めません: {e}"))?;
-        let (wait, dismiss, done) = by_review.get(&id).copied().unwrap_or((0, 0, 0));
+        // リポジトリの「未」の数字は、「手が付いていない」＋「判断待ち」（どちらも、あなたの手が要る）
+        let (wait, dismiss, done, _pending) = by_review.get(&id).copied().unwrap_or((0, 0, 0, 0));
         *out.entry(repo).or_insert(0) += findings.saturating_sub(wait + dismiss + done);
     }
     Ok(out)
@@ -584,7 +766,7 @@ pub fn sample_record(id: &str, at: u64) -> ReviewRecord {
         repo: "/r".into(),
         recipe: Recipe { id: "security".into(), title: "セキュリティ".into(), source: "builtin".into(), prompt: "p".into(), kind: crate::recipe::Kind::Llm, needs_related: false, needs_spec: false },
         provider: ProviderInfo { id: "mock".into(), label: "m".into(), note: "n".into() },
-        snapshot: SnapshotRecord { head: "h".into(), base: Default::default(), diff_hash: "d".into(), diff_bytes: 1, files: vec![], excluded: vec![] },
+        snapshot: SnapshotRecord { head: "h".into(), branch: None, base: Default::default(), diff_hash: "d".into(), diff_bytes: 1, files: vec![], excluded: vec![] },
         prompt: "p".into(),
         model: "mock".into(),
         response_text: "".into(),
@@ -804,8 +986,8 @@ mod tests {
         let counts = |id: &str| summaries_in(&d, None, 10).into_iter().find(|s| s.id == id).unwrap().counts;
 
         // 何も仕分けていない: 全部、未
-        assert_eq!(counts("r1"), Some(TriageCounts { open: 6, done: 0, wait: 0, dismiss: 0 }));
-        assert_eq!(counts("r2"), Some(TriageCounts { open: 0, done: 0, wait: 0, dismiss: 0 }), "指摘が 0 件なら、全部 0");
+        assert_eq!(counts("r1"), Some(TriageCounts { open: 6, pending: 0, done: 0, wait: 0, dismiss: 0 }));
+        assert_eq!(counts("r2"), Some(TriageCounts { open: 0, pending: 0, done: 0, wait: 0, dismiss: 0 }), "指摘が 0 件なら、全部 0");
 
         // 0: 対応（まだ済んでいない）→ 未／1: 対応＋対応済みの印 → 済み／2: 対応＋エージェントが「対応した」→ 済み
         // 3: 待ち／4: 無視／5: 仕分けなし → 未
@@ -815,13 +997,19 @@ mod tests {
         crate::notes::set_done(&d, "r1", 1, 6, true, 200, None).unwrap();
         crate::agent_report::save(&d, "r1", &[(2, crate::agent_report::AgentReport { verdict: "did".into(), text: "x".into(), reported_at: 1, source: "s".into() })]).unwrap();
         let c = counts("r1").unwrap();
-        assert_eq!(c, TriageCounts { open: 2, done: 2, wait: 1, dismiss: 1 });
-        assert_eq!(c.open + c.done + c.wait + c.dismiss, 6, "4 つを足すと、指摘の数になる");
+        assert_eq!(c, TriageCounts { open: 2, pending: 0, done: 2, wait: 1, dismiss: 1 });
+        assert_eq!(c.open + c.pending + c.done + c.wait + c.dismiss, 6, "4 つを足すと、指摘の数になる");
 
         // 「対応しなかった」の申告は、済みにしない。仕分けを「待ち」に変えたら、済みの印があっても、済みに数えない
         crate::agent_report::save(&d, "r1", &[(0, crate::agent_report::AgentReport { verdict: "skipped".into(), text: "x".into(), reported_at: 1, source: "s".into() })]).unwrap();
         crate::triage::set_with(&d, "r1", 1, "wait", 6, 300, None).unwrap();
-        assert_eq!(counts("r1"), Some(TriageCounts { open: 2, done: 1, wait: 2, dismiss: 1 }));
+        // 0 は「対応」のまま「対応しなかった」の申告 → 判断待ち（未から外れる）。1 を「待ち」に変えたので、済みは 1
+        assert_eq!(counts("r1"), Some(TriageCounts { open: 1, pending: 1, done: 1, wait: 2, dismiss: 1 }));
+        // 判断待ちでも、あなたが対応済みの印を付ければ、済み
+        crate::notes::set_done(&d, "r1", 0, 6, true, 400, None).unwrap();
+        let c = counts("r1").unwrap();
+        assert_eq!((c.pending, c.done), (0, 2));
+        assert_eq!(c.open + c.pending + c.done + c.wait + c.dismiss, 6, "5 つを足すと、指摘の数になる");
 
         // 指摘の範囲の外の番号（古い仕分けの残り）は、数えない
         db::open(&d).unwrap().execute("INSERT INTO triage (review_id, idx, state) VALUES ('r1', 99, 'dismiss')", []).unwrap();
@@ -976,7 +1164,167 @@ mod tests {
         let via_record = ReviewSummary::from(&r);
         assert_eq!((via_record.findings, via_record.verified, via_record.total_tokens), (1, 1, Some(12)));
         assert_eq!(summaries(&dir, 1).len(), 1, "limit が効く");
+        // コミット（レビューしたときの HEAD）。列には無いので、記録から取り出す。記録から作った要約と、同じ値
+        assert_eq!(s[1].head, via_record.head);
+        assert_eq!(s[1].head.as_deref(), Some(r.snapshot.head.as_str()).filter(|h| !h.is_empty()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_commit_in_the_summary_is_empty_not_fatal_when_the_record_is_broken() {
+        let dir = scratch("summ-head-broken");
+        let mut a = rec("a", 1);
+        a.snapshot.head = "abc1234def5678".into();
+        append(&dir, &a).unwrap();
+        append(&dir, &rec("b", 2)).unwrap();
+        let conn = db::open(&dir).unwrap();
+        conn.execute("UPDATE reviews SET record = '{broken' WHERE id = 'b'", []).unwrap();
+        let s = summaries(&dir, 10);
+        assert_eq!(s.len(), 2, "壊れた記録が 1 件あっても、一覧は出る");
+        let by = |id: &str| s.iter().find(|x| x.id == id).unwrap().head.clone();
+        assert_eq!(by("a").as_deref(), Some("abc1234def5678"));
+        assert_eq!(by("b"), None, "壊れた記録の分は、コミットだけ空");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_commit_in_the_summary_is_none_when_it_is_empty_or_missing_in_a_valid_record() {
+        let dir = scratch("summ-head-empty");
+        let mut empty = rec("empty", 1);
+        empty.snapshot.head = String::new();
+        append(&dir, &empty).unwrap();
+        append(&dir, &rec("missing", 2)).unwrap();
+        append(&dir, &rec("normal", 3)).unwrap();
+        let conn = db::open(&dir).unwrap();
+        // 記録は、正しい JSON のまま、snapshot から head を取り除く（古い記録・知らない形）
+        conn.execute("UPDATE reviews SET record = json_remove(record, '$.snapshot.head') WHERE id = 'missing'", []).unwrap();
+        assert!(conn.query_row("SELECT json_valid(record) FROM reviews WHERE id = 'missing'", [], |r| r.get::<_, bool>(0)).unwrap());
+        let s = summaries(&dir, 10);
+        let by = |id: &str| s.iter().find(|x| x.id == id).unwrap().head.clone();
+        assert_eq!(by("empty"), None, "空文字は、「あり」にしない");
+        assert_eq!(by("missing"), None, "head が無い記録は、None");
+        assert_eq!(by("normal").as_deref(), Some(rec("normal", 3).snapshot.head.as_str()).filter(|h| !h.is_empty()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_commit_is_read_from_the_record_once_then_kept_in_a_derived_table_without_changing_the_schema_version() {
+        let dir = scratch("summ-head-cache");
+        let mut a = rec("a", 1);
+        a.snapshot.head = "aaaa111".into();
+        append(&dir, &a).unwrap();
+        let version = |dir: &Path| db::open(dir).unwrap().query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap();
+        let v0 = version(&dir);
+        assert_eq!(summaries(&dir, 10)[0].head.as_deref(), Some("aaaa111"));
+        assert_eq!(version(&dir), v0, "古い版のアプリが、同じデータを開けなくならない（版は上げない）");
+        // 控えがあるので、記録の本文を読まなくても、同じ値が出る（本文を壊しても、変わらない）
+        db::open(&dir).unwrap().execute("UPDATE reviews SET record = '{broken' WHERE id = 'a'", []).unwrap();
+        assert_eq!(summaries(&dir, 10)[0].head.as_deref(), Some("aaaa111"), "控えから出る");
+        // あとから増えた記録は、次の一覧で、取り出されて、控えられる
+        let mut b = rec("b", 2);
+        b.snapshot.head = "bbbb222".into();
+        append(&dir, &b).unwrap();
+        let s = summaries(&dir, 10);
+        assert_eq!(s.iter().find(|x| x.id == "b").unwrap().head.as_deref(), Some("bbbb222"));
+        db::open(&dir).unwrap().execute("UPDATE reviews SET record = '{broken' WHERE id = 'b'", []).unwrap();
+        assert_eq!(summaries(&dir, 10).iter().find(|x| x.id == "b").unwrap().head.as_deref(), Some("bbbb222"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_branch_is_in_the_record_and_the_summary_and_old_records_without_it_still_load() {
+        let dir = scratch("summ-branch");
+        let mut a = rec("a", 1);
+        a.snapshot.branch = Some("feature/x".into());
+        let mut empty = rec("empty", 2);
+        empty.snapshot.branch = Some(String::new());
+        append(&dir, &a).unwrap();
+        append(&dir, &empty).unwrap();
+        append(&dir, &rec("none", 3)).unwrap();
+        let s = summaries(&dir, 10);
+        let by = |id: &str| s.iter().find(|x| x.id == id).unwrap().branch.clone();
+        assert_eq!(by("a").as_deref(), Some("feature/x"));
+        assert_eq!(by("empty"), None, "空文字は、「あり」にしない");
+        assert_eq!(by("none"), None);
+        assert_eq!(ReviewSummary::from(&a).branch.as_deref(), Some("feature/x"), "記録から作った要約と、同じ値");
+        // ブランチが無いときは、JSON にも、書かない（古い版のアプリが読む形と、同じ）。あるときは、書く
+        assert!(!serde_json::to_string(&rec("none", 3)).unwrap().contains("\"branch\""));
+        assert!(serde_json::to_string(&a).unwrap().contains("\"branch\":\"feature/x\""));
+        // 古い記録（branch の項目が無い JSON）も、読める
+        let mut v: serde_json::Value = serde_json::to_value(&a).unwrap();
+        v["snapshot"].as_object_mut().unwrap().remove("branch");
+        let old: ReviewRecord = serde_json::from_value(v).unwrap();
+        assert_eq!(old.snapshot.branch, None);
+        // 控えから出る（本文を壊しても、同じ値）
+        db::open(&dir).unwrap().execute("UPDATE reviews SET record = '{broken' WHERE id = 'a'", []).unwrap();
+        assert_eq!(summaries(&dir, 10).iter().find(|x| x.id == "a").unwrap().branch.as_deref(), Some("feature/x"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_read_failure_is_not_cached_as_empty_and_the_next_listing_retries() {
+        // `record` 列が読めない状態（読み取りの失敗）を、列の無い表で作る
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("CREATE TABLE reviews (id TEXT PRIMARY KEY)", []).unwrap();
+        conn.execute("INSERT INTO reviews (id) VALUES ('a')", []).unwrap();
+        let (first, failures) = meta_for(&conn, &["a"]);
+        assert!(!first.contains_key("a"), "読めなかった行は、値を返さない（空として扱う）");
+        assert!(failures.iter().any(|f| f.contains("取り出し")), "失敗の理由を返す（黙って飛ばさない）: {failures:?}");
+        let cached: i64 = conn.query_row("SELECT COUNT(*) FROM review_meta", [], |r| r.get(0)).unwrap();
+        assert_eq!(cached, 0, "読み取りの失敗を、「無い」として控えない");
+        // 読めるようになったら、次の一覧で、取り出して、控える
+        conn.execute("ALTER TABLE reviews ADD COLUMN record TEXT", []).unwrap();
+        conn.execute("UPDATE reviews SET record = '{\"snapshot\":{\"head\":\"abc1234\",\"branch\":\"main\"}}' WHERE id = 'a'", []).unwrap();
+        let (second, failures) = meta_for(&conn, &["a"]);
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(second["a"], (Some("abc1234".into()), Some("main".into())));
+        let cached: i64 = conn.query_row("SELECT COUNT(*) FROM review_meta", [], |r| r.get(0)).unwrap();
+        assert_eq!(cached, 1);
+    }
+
+    #[test]
+    fn a_failure_to_write_the_cache_is_reported_but_the_values_are_still_returned() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("CREATE TABLE reviews (id TEXT PRIMARY KEY, record TEXT)", []).unwrap();
+        conn.execute("INSERT INTO reviews VALUES ('a', '{\"snapshot\":{\"head\":\"abc1234\",\"branch\":\"main\"}}')", []).unwrap();
+        // 控え表を作れない・書けない状態（同じ名前の VIEW が、先にある）
+        conn.execute("CREATE VIEW review_meta AS SELECT id, id AS head, id AS branch FROM reviews WHERE 0", []).unwrap();
+        let (got, failures) = meta_for(&conn, &["a"]);
+        assert_eq!(got["a"], (Some("abc1234".into()), Some("main".into())), "控えを書けなくても、取り出した値は、返す");
+        assert!(failures.iter().any(|f| f.contains("控え")), "書けなかったことを、理由つきで返す: {failures:?}");
+    }
+
+    #[test]
+    fn a_broken_or_empty_record_is_cached_as_having_none_so_it_is_not_read_again() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("CREATE TABLE reviews (id TEXT PRIMARY KEY, record TEXT)", []).unwrap();
+        conn.execute("INSERT INTO reviews VALUES ('broken', '{broken'), ('nohead', '{\"snapshot\":{}}')", []).unwrap();
+        let (got, failures) = meta_for(&conn, &["broken", "nohead"]);
+        assert!(failures.is_empty(), "壊れた記録は、失敗ではなく、「無い」: {failures:?}");
+        assert_eq!(got["broken"], (None, None));
+        assert_eq!(got["nohead"], (None, None));
+        let cached: i64 = conn.query_row("SELECT COUNT(*) FROM review_meta", [], |r| r.get(0)).unwrap();
+        assert_eq!(cached, 2, "本当に無い記録は、控える（毎回、読み直さない）");
+    }
+
+    #[test]
+    fn many_missing_records_are_fetched_in_chunks_not_one_query_each() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("CREATE TABLE reviews (id TEXT PRIMARY KEY, record TEXT)", []).unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        for i in 0..1000 {
+            tx.execute("INSERT INTO reviews VALUES (?1, ?2)", rusqlite::params![format!("r{i}"), format!("{{\"snapshot\":{{\"head\":\"h{i}\",\"branch\":\"b{i}\"}}}}")]).unwrap();
+        }
+        tx.commit().unwrap();
+        let ids: Vec<String> = (0..1000).map(|i| format!("r{i}")).collect();
+        let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let (got, failures) = meta_for(&conn, &refs);
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(got.len(), 1000);
+        assert_eq!(got["r0"], (Some("h0".into()), Some("b0".into())));
+        assert_eq!(got["r999"], (Some("h999".into()), Some("b999".into())));
+        let cached: i64 = conn.query_row("SELECT COUNT(*) FROM review_meta", [], |r| r.get(0)).unwrap();
+        assert_eq!(cached, 1000);
     }
 
     #[test]
@@ -1037,6 +1385,127 @@ mod tests {
         assert_eq!(load_all(&dir).len(), 2);
         assert!(dir.join("reviews.jsonl").exists() && dir.join("triage.json").exists(), "元のファイルは消さない");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 指定したレビューの件数だけを返す（履歴の一覧と、同じ数え方）。無い id は、返さない。
+    #[test]
+    fn counts_for_returns_the_same_counts_as_the_history_rows_and_skips_unknown_ids() {
+        let d = scratch("counts-for");
+        let f = |t: &str| Finding { file: "a.rs".into(), line: Some(1), severity: "high".into(), title: t.into(), detail: "d".into(), evidence: "e".into(), verified: true, rule: None, ..Default::default() };
+        let mut r = rec("r1", 10);
+        r.findings = (0..3).map(|i| f(&format!("f{i}"))).collect();
+        append(&d, &r).unwrap();
+        append(&d, &rec("r2", 20)).unwrap();
+        crate::triage::set_with(&d, "r1", 0, "fix", 3, 100, None).unwrap();
+        crate::triage::set_with(&d, "r1", 1, "dismiss", 3, 100, None).unwrap();
+        crate::agent_report::save(&d, "r1", &[(0, crate::agent_report::AgentReport { verdict: "skipped".into(), text: "x".into(), reported_at: 1, source: "s".into() })]).unwrap();
+        let got = counts_for(&d, &["r1".into(), "r2".into(), "nothing".into()]).unwrap();
+        assert_eq!(got.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), vec!["r1", "r2"], "無い id は、返さない");
+        let hist = summaries_in(&d, None, 10);
+        for (id, findings, counts) in &got {
+            let h = hist.iter().find(|s| &s.id == id).unwrap();
+            assert_eq!((*findings, Some(*counts)), (h.findings, h.counts), "{id}");
+        }
+        assert_eq!(got[0].2, TriageCounts { open: 1, pending: 1, done: 0, wait: 0, dismiss: 1 });
+        // 指定した id だけを集計する（ほかのレビューの仕分けは、混ざらない）
+        let only_r2 = counts_for(&d, &["r2".into()]).unwrap();
+        assert_eq!(only_r2.len(), 1);
+        assert_eq!(only_r2[0].2.open + only_r2[0].2.pending + only_r2[0].2.done + only_r2[0].2.wait + only_r2[0].2.dismiss, 0, "r2 は、指摘 0 件");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 400 件を超える id を渡したときは、問い合わせが複数回に分かれる。2 回目以降の分でも、件数が落ちない。
+    #[test]
+    fn counts_for_handles_more_than_one_chunk_of_ids() {
+        let d = scratch("counts-for-chunks");
+        let f = |t: &str| Finding { file: "a.rs".into(), line: Some(1), severity: "high".into(), title: t.into(), detail: "d".into(), evidence: "e".into(), verified: true, rule: None, ..Default::default() };
+        let mut ids = Vec::new();
+        for i in 0..405 {
+            let id = format!("r{i:04}");
+            let mut r = rec(&id, 10 + i as u64);
+            r.findings = vec![f("a"), f("b")];
+            append(&d, &r).unwrap();
+            ids.push(id);
+        }
+        // 401 件目（2 回目の問い合わせの先頭）と、最後（405 件目）に、仕分けを付ける
+        crate::triage::set_with(&d, &ids[400], 0, "dismiss", 2, 100, None).unwrap();
+        crate::triage::set_with(&d, &ids[404], 0, "wait", 2, 100, None).unwrap();
+        crate::triage::set_with(&d, &ids[404], 1, "wait", 2, 100, None).unwrap();
+        let got = counts_for(&d, &ids).unwrap();
+        assert_eq!(got.len(), 405);
+        assert_eq!(got.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), ids.iter().map(String::as_str).collect::<Vec<_>>(), "渡した順");
+        assert_eq!((got[400].1, got[400].2), (2, TriageCounts { open: 1, pending: 0, done: 0, wait: 0, dismiss: 1 }), "401 件目");
+        assert_eq!(got[404].2, TriageCounts { open: 0, pending: 0, done: 0, wait: 2, dismiss: 0 }, "405 件目");
+        assert_eq!(got[0].2.open, 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 「済み」になる条件は 2 通り（あなたが付けた対応済みの印／エージェントの「did」）。どちらか片方でも、済み。
+    /// 印が付いていれば、「対応しなかった」の申告があっても、済み（判断待ちには、数えない）。
+    #[test]
+    fn counts_for_counts_done_by_the_note_by_the_agent_or_both_with_skipped() {
+        let d = scratch("counts-for-done");
+        let f = |t: &str| Finding { file: "a.rs".into(), line: Some(1), severity: "high".into(), title: t.into(), detail: "d".into(), evidence: "e".into(), verified: true, rule: None, ..Default::default() };
+        let mut r = rec("r1", 10);
+        r.findings = (0..4).map(|i| f(&format!("f{i}"))).collect();
+        append(&d, &r).unwrap();
+        for i in 0..4 {
+            crate::triage::set_with(&d, "r1", i, "fix", 4, 100, None).unwrap();
+        }
+        let rep = |v: &str| crate::agent_report::AgentReport { verdict: v.into(), text: "x".into(), reported_at: 1, source: "s".into() };
+        // 0: 完了の印だけ／1: 「did」の報告だけ／2: 完了の印 ＋ 「skipped」／3: 「skipped」だけ
+        crate::notes::set_done(&d, "r1", 0, 4, true, 200, None).unwrap();
+        crate::agent_report::save(&d, "r1", &[(1, rep("did")), (2, rep("skipped")), (3, rep("skipped"))]).unwrap();
+        crate::notes::set_done(&d, "r1", 2, 4, true, 200, None).unwrap();
+        let got = counts_for(&d, &["r1".into()]).unwrap();
+        assert_eq!(got[0].2, TriageCounts { open: 0, pending: 1, done: 3, wait: 0, dismiss: 0 });
+        let hist = summaries_in(&d, None, 10);
+        assert_eq!(hist[0].counts, Some(got[0].2), "履歴の行と、同じ数え方");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 読み取りに失敗したときは、空の一覧ではなく、Err（「該当なし」と「失敗」を、見分けられる）。無い id は、失敗ではない。
+    #[test]
+    fn counts_for_reports_read_failures_as_errors_not_as_empty() {
+        let d = scratch("counts-for-err");
+        append(&d, &rec("r1", 10)).unwrap();
+        assert_eq!(counts_for(&d, &["nothing".into()]).unwrap().len(), 0, "無い id は、失敗ではない");
+        // 仕分けの表を、列の足りない表に置き換える（開くときに、表が作り直されないよう、表は残す）→ 仕分けを数えられない → Err（件数を 0 に見せない）
+        let conn = db::open(&d).unwrap();
+        conn.execute("DROP TABLE triage", []).unwrap();
+        conn.execute("CREATE TABLE triage (review_id TEXT NOT NULL)", []).unwrap();
+        drop(conn);
+        let err = counts_for(&d, &["r1".into()]).unwrap_err();
+        assert!(err.contains("仕分けを数えられません"), "{err}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// リポジトリの「未」の数字は、「未」＋「判断待ち」（エージェントが対応しなかったと申告した、「対応」の指摘）。判断待ちが外れて、少なく出ない。
+    /// 判断待ちの境界: 「対応」だけ。「無視」「待ち」に、対応しなかった申告があっても、判断待ちに入れない。合計は、いつも、指摘の数と一致する。
+    #[test]
+    fn open_count_includes_pending_and_pending_only_counts_findings_still_marked_fix() {
+        let d = scratch("pending-bounds");
+        let f = |t: &str| Finding { file: "a.rs".into(), line: Some(1), severity: "high".into(), title: t.into(), detail: "d".into(), evidence: "e".into(), verified: true, rule: None, ..Default::default() };
+        let mut r = rec("r1", 10);
+        r.findings = (0..5).map(|i| f(&format!("f{i}"))).collect();
+        append(&d, &r).unwrap();
+        let skipped = || crate::agent_report::AgentReport { verdict: "skipped".into(), text: "x".into(), reported_at: 1, source: "s".into() };
+        // 0: 対応＋対応しなかった → 判断待ち／1: 無視＋対応しなかった → 無視（判断待ちに入れない）／2: 待ち＋対応しなかった → 待ち
+        // 3: 対応＋対応しなかった＋対応済みの印 → 済み／4: 仕分けなし → 未
+        for (i, st) in [(0, "fix"), (1, "dismiss"), (2, "wait"), (3, "fix")] {
+            crate::triage::set_with(&d, "r1", i, st, 5, 100, None).unwrap();
+        }
+        for i in 0..4 {
+            crate::agent_report::save(&d, "r1", &[(i, skipped())]).unwrap();
+        }
+        crate::notes::set_done(&d, "r1", 3, 5, true, 200, None).unwrap();
+        let c = summaries_in(&d, None, 10).into_iter().find(|s| s.id == "r1").unwrap().counts.unwrap();
+        assert_eq!(c, TriageCounts { open: 1, pending: 1, done: 1, wait: 1, dismiss: 1 });
+        assert_eq!(c.open + c.pending + c.done + c.wait + c.dismiss, 5, "合計は、指摘の数");
+        // リポジトリの「未」＝ 未（1）＋ 判断待ち（1）
+        let conn = db::open(&d).unwrap();
+        assert_eq!(open_count(&conn, "/r").unwrap(), 2);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

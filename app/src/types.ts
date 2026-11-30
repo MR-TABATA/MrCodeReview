@@ -3,45 +3,19 @@
 export interface Recipe {
   id: string;
   title: string;
-  /** builtin = 組み込み / repo = このリポジトリのレシピ / user = あなたの linters.json で足した linter */
-  source: 'builtin' | 'repo' | 'user';
+  /** builtin = 組み込み / repo = このリポジトリのレシピ */
+  source: 'builtin' | 'repo';
   prompt: string;
-  /** tool = LLM を使わず linter を実行する */
+  /** tool = LLM を呼ばず、外部の道具で検査する観点（いまは、実行できるものは無い） */
   kind: 'llm' | 'tool';
   /** 基準文書（設計書・仕様書）を参照する観点か */
   needs_spec?: boolean;
 }
 
-/** ボタンにするレシピと、気づいてほしいこと（設定の間違い、読まなかったファイルなど）。 */
+/** ボタンにするレシピと、気づいてほしいこと（設定の間違いなど）。 */
 export interface RecipeList {
   recipes: Recipe[];
   warnings: string[];
-  /** このリポジトリで出番のある linter と、その状態。リポジトリを選ぶ前は null。 */
-  lint: LintPlan | null;
-}
-
-/** 「リンター」ボタンが、実行する（かもしれない）linter 1 つ。 */
-export interface LintItem {
-  id: string;
-  title: string;
-  /** 対象の言語 */
-  lang: string;
-  /** 見るファイルの拡張子 */
-  exts: string[];
-  /** 実行するコマンドの形（入っていないときは空） */
-  command: string;
-  /** そのリポジトリのコードを動かす（許可が要る） */
-  runs_repo_code: boolean;
-  /** ready = 実行できる / needs_trust = 入っているが、許可が要る / missing = 入っていない */
-  state: 'ready' | 'needs_trust' | 'missing';
-  /** 入っていないときの入れ方 */
-  hint: string | null;
-}
-
-export interface LintPlan {
-  items: LintItem[];
-  /** このリポジトリで、コードを動かす linter を許可しているか */
-  trusted: boolean;
 }
 
 export interface ProviderInfo {
@@ -67,6 +41,18 @@ export interface RepoData {
   memos: number;
   /** 「未」の指摘の数（未仕分け ＋ 対応中） */
   open: number;
+  /** いちばん新しいレビューの日時（UNIX ミリ秒）。レビューが無ければ 0 */
+  last_at: number;
+}
+
+/** リポジトリの一覧に出す、Git フックの要約（`repo_hooks`）。 */
+export interface RepoHookBrief {
+  /** 設定の ON/OFF（読めなかったときは false。理由は `error`） */
+  enabled: boolean;
+  /** フックのスクリプトに、管理のブロックが入っているか。**確認できなかったときは null**（「入っていない」と取り違えない） */
+  installed: boolean | null;
+  /** 確認できなかった理由。確認できたときは無い */
+  error?: string | null;
 }
 
 export interface RepoDataRow extends RepoData {
@@ -251,6 +237,8 @@ export interface ReviewRecord {
   provider: ProviderInfo;
   snapshot: {
     head: string;
+    /** レビューしたときのブランチ名。古い記録・detached HEAD・文書レビューには、無い */
+    branch?: string | null;
     /** 古い記録には無い（そのときは、HEAD との比較） */
     base?: Base;
     diff_hash: string;
@@ -361,8 +349,10 @@ export interface AgentFetch {
 
 /** 履歴に出す、仕分けの件数。4 つを足すと、指摘の数になる（`store.rs` の `TriageCounts`） */
 export interface TriageCounts {
-  /** 未: 未仕分けと、「対応」にしたが、まだ済んでいないもの */
+  /** 未: 未仕分けと、「対応」にしたが、まだ済んでいないもの（判断待ちを除く） */
   open: number;
+  /** 判断待ち: 「対応」にしたが、エージェントが「確認して対応しなかった」と申告していて、あなたの判断が残っているもの。古いデータには無い */
+  pending?: number;
   /** 済み: 「対応」で、対応済みの印がある、またはエージェントが「対応した」と申告したもの */
   done: number;
   wait: number;
@@ -383,6 +373,10 @@ export interface ReviewSummary {
   seq?: number | null;
   /** 仕分けの件数。読み取りに失敗したときは null */
   counts: TriageCounts | null;
+  /** レビューしたときの HEAD のコミット（全文）。古い記録・読めない記録は、無い */
+  head?: string | null;
+  /** レビューしたときのブランチ名。古い記録・detached HEAD・文書レビューは、無い */
+  branch?: string | null;
 }
 
 /** 設定項目 1 つぶんの説明（`settings.rs` の `meta()`）。 */

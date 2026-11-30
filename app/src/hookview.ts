@@ -7,7 +7,7 @@
 //   設計書が要る観点なのに設計書が空、などの確認は、Rust 側（`hooks::validate_for_enable`）が、理由つきで断る。
 
 import { h } from './dom';
-import { formatWhen } from './historyview';
+import { formatWhen, shortCommit } from './historyview';
 import { getAppLang, msg, type Lang } from './i18n';
 import { CODE_IDS, DOC_IDS, TERRAFORM_IDS } from './recipescope';
 import type { HookRun, HookStatus, Recipe } from './types';
@@ -41,7 +41,7 @@ export interface HookActions {
   refresh(): void;
 }
 
-/** フックで選べる観点。LLM の観点（linter は、フックでは走らせない）。設計書が要るものも含む（設計書を指定すれば使える）。 */
+/** フックで選べる観点。LLM の観点（LLM を使わない観点は、フックでは走らせない）。設計書が要るものも含む（設計書を指定すれば使える）。 */
 export const selectableRecipes = (recipes: Recipe[]): Recipe[] => recipes.filter((r) => r.kind === 'llm');
 
 /** いま画面で選んでいる観点。 */
@@ -77,10 +77,14 @@ export function groupedRecipes(recipes: Recipe[]): { key: RecipeGroupKey; items:
 }
 
 /** 実行ログの 1 回ぶん（コミット・状態・観点ごとの結果・終了のメッセージ）。 */
-export function runLogView(r: HookRun, lang: Lang = getAppLang()): HTMLElement {
+/**
+ * フックの実行 1 回ぶんの 1 行。ログで、レビューの行（履歴と同じ書式）と、同じ列に並ぶ。
+ * 左から: 先頭の欄（空。履歴の行と、同じ幅）・日時・「フック」と件名（と状態）・コミット・指摘の件数・所要時間。押すと、観点ごとの内訳と終わりのメッセージが、行の下に開く。
+ */
+export function hookRunRow(r: HookRun, lang: Lang = getAppLang(), o: { expanded: boolean; onToggle: () => void } = { expanded: false, onToggle: () => {} }): HTMLElement {
   const m = msg(lang).hookUi;
-  const commit = r.commit ? m.runCommit(r.commit, r.subject ?? '') : m.runNoCommit;
-  const summary = m.runSummary(r.findings, r.ms === null ? null : m.secs(r.ms));
+  // 件名の欄（コミットは、別の列）。コミットの記録が無い従来の 1 行は、その旨を出す
+  const subject = r.commit ? (r.subject ?? '') : m.runNoCommit;
   const rows = r.steps.map((st) =>
     h(
       'div',
@@ -104,19 +108,35 @@ export function runLogView(r: HookRun, lang: Lang = getAppLang()): HTMLElement {
       ),
     );
   }
+  const detail = o.expanded
+    ? h(
+        'div',
+        { class: 'hookrun-detail', onclick: (e: Event) => e.stopPropagation() },
+        ...rows,
+        r.message ? h('div', { class: r.state === 'failed' ? 'err hookrun-msg' : 'muted hookrun-msg' }, `→ ${r.message}`) : null,
+      )
+    : null;
   return h(
-    'div',
-    { class: `hookrun hookrun-${r.state}` },
+    'li',
+    { class: `hookrun hookrun-${r.state}${o.expanded ? ' expanded' : ''}`, onclick: o.onToggle },
+    h('span', { class: 'hlead' }),
+    h('span', { class: 'hwhen' }, formatWhen(r.started_at_ms, lang)),
     h(
-      'div',
-      { class: 'hookrun-head' },
-      h('span', { class: 'muted' }, formatWhen(r.started_at_ms, lang)),
-      h('strong', { class: 'hookrun-commit' }, commit),
-      h('span', { class: `hookrun-state hookrun-state-${r.state}` }, m.runState(r.state)),
-      summary ? h('span', { class: 'muted' }, summary) : null,
+      'span',
+      { class: 'h1' },
+      h('span', { class: 'badge' }, m.runKind),
+      h('span', { class: 'ht hookrun-commit', title: subject }, subject),
     ),
-    ...rows,
-    r.message ? h('div', { class: r.state === 'failed' ? 'err hookrun-msg' : 'muted hookrun-msg' }, `→ ${r.message}`) : null,
+    h('span', { class: 'hcommit', title: r.commit ?? '' }, shortCommit(r.commit)),
+    h('span', { class: 'hfind' }, r.findings === null ? '' : msg(lang).historyView.findingsCount(r.findings)),
+    // 右端の欄: 状態の印（幅をそろえる）と、所要時間。レビューの行の、仕分けの件数と、同じ幅
+    h(
+      'span',
+      { class: 'hcounts-empty hdur' },
+      h('span', { class: `hookrun-state hookrun-state-${r.state}` }, m.runState(r.state)),
+      h('span', { class: 'hdur-t' }, r.ms === null ? '' : m.secs(r.ms)),
+    ),
+    detail,
   );
 }
 

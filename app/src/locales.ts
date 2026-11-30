@@ -3,7 +3,7 @@
 // 2. `MESSAGES` に同じ型のエントリを足す（TypeScript が不足キーをすべて検出する）
 // これだけで UI コンポーネント側のコードには一切手を触れずに言語を増やせる。
 
-import type { LintItem, SettingMeta, TriageState } from './types';
+import type { SettingMeta, TriageState } from './types';
 
 export const SUPPORTED_LANGS = [
   { code: 'ja', nativeName: '日本語', englishName: 'Japanese', bcp47: 'ja-JP' },
@@ -181,6 +181,7 @@ export interface Messages {
     logUnreadable: (n: number) => string;
     runCommit: (commit: string, subject: string) => string;
     runNoCommit: string;
+    runKind: string;
     runState: (state: string) => string;
     runSummary: (findings: number | null, secs: string | null) => string;
     stepOk: (findings: number) => string;
@@ -199,6 +200,21 @@ export interface Messages {
     setNameTitle: string;
     unlinkTitle: string;
     openCountTitle: (n: number) => string;
+    branchTitle: string;
+    colRepo: string;
+    colBranch: string;
+    colLast: string;
+    colHook: string;
+    colOpen: string;
+    noReview: string;
+    hookOn: string;
+    hookOff: string;
+    hookCheck: string;
+    hookUnknown: string;
+    hookUnknownTitle: (reason: string) => string;
+    hookOnTitle: string;
+    hookOffTitle: string;
+    hookCheckTitle: string;
     heading: string;
     addTitle: string;
     addBtn: string;
@@ -207,6 +223,7 @@ export interface Messages {
   // recipebar.ts
   recipeBar: {
     groupDocs: string;
+    sectionAspects: string;
     runningLabel: (progress: string) => string;
     selectAngles: string;
     runSingle: (title: string) => string;
@@ -265,9 +282,13 @@ export interface Messages {
   builtinRecipeTitles: Record<string, string>;
   historyView: {
     formatDay: (d: Date) => string;
+    /** 日付のピルの文字（短い日付）。年が違うときも、区別できるように、年が変わる日だけ、年を添える */
+    dayShort: (d: Date, withYear: boolean) => string;
+    daysLabel: string;
     countUnit: (label: string, n: number) => string;
     countsTitle: string;
     countOpen: string;
+    countPending: string;
     countDone: string;
     countWait: string;
     countDismiss: string;
@@ -276,6 +297,7 @@ export interface Messages {
     detailTitle: string;
     detailBtn: string;
     findingsCount: (n: number) => string;
+    showMore: (n: number) => string;
     groupCount: (n: number) => string;
     expandHistory: string;
     collapseHistory: string;
@@ -392,14 +414,53 @@ export interface Messages {
     baseFormHint: string;
     baseFormSetBtn: string;
     baseFormCancelBtn: string;
-    toggleLeftTitle: string;
+    pageTabsLabel: string;
+    pageTabRepos: string;
+    pageTabHistory: string;
+    pageTabAspects: string;
+    aspects: {
+      cardAspects: string;
+      cardRuns: string;
+      cardFindings: string;
+      cardIgnore: string;
+      colAspect: string;
+      colRuns: string;
+      colFindings: string;
+      colBreakdown: string;
+      legendOpen: string;
+      legendPending: string;
+      legendDone: string;
+      legendWait: string;
+      legendDismiss: string;
+      colIgnore: string;
+      historyBtn: string;
+      historyBtnTitle: (title: string) => string;
+      empty: string;
+      scope: (n: number) => string;
+      unreadable: (n: number) => string;
+      toolBadge: string;
+      ignoreTitle: string;
+      breakdownTitle: (open: number, pending: number, done: number, wait: number, dismiss: number) => string;
+    };
+    hookRunsHeading: string;
+    repoSwitchFailed: (err: string) => string;
+    repoBranchesFailed: (err: string) => string;
+    historyLoadFailed: (err: string) => string;
+    repoHooksFailed: (err: string) => string;
+    branchTitle: string;
+    historySearchPlaceholder: string;
+    historySearchLabel: string;
+    historySearchCount: (shown: number, total: number) => string;
+    historySearchClear: string;
+    historySearchNoMatch: string;
+    runRecordSummary: string;
+    pageTabNewReview: string;
     usageTitle: string;
     usageBtn: string;
     reportTitle: string;
     reportBtn: string;
     settingsTitle: string;
     settingsBtn: string;
-    toggleRightTitle: string;
     llmHeading: string;
     llmSubtitle: string;
     byokKeyPlaceholder: string;
@@ -421,22 +482,6 @@ export interface Messages {
     recipeInfoToolTitle: (title: string) => string;
     recipeInfoRepoSource: string;
     recipeInfoSummary: (count: number) => string;
-    lintStateText: Record<LintItem['state'], string>;
-    lintItemTitle: (title: string, lang: string) => string;
-    lintTargetInDiff: string;
-    lintNoTargetInDiff: string;
-    lintInstallHint: (hint: string) => string;
-    lintConfirmBody: (items: { title: string; lang: string }[]) => string;
-    lintConfirmRemember: string;
-    lintAllowAndRunBtn: string;
-    lintRunOthersBtn: string;
-    lintRunningNote: string;
-    lintAllowedNote: string;
-    lintRevokeBtn: string;
-    lintNotAllowedNote: string;
-    lintAllowRepoBtn: string;
-    lintNoneFound: string;
-    lintSelectRepo: string;
     sendBoxTitleTool: string;
     sendBoxTitleLlm: string;
     sendBoxCannotRead: string;
@@ -453,6 +498,46 @@ export interface Messages {
     rightPanelEmptyRepo: string;
     rightPanelEmptyAll: string;
     triageLabels: [TriageState, string][];
+    batchResults: {
+      heading: (n: number) => string;
+      totalFindings: (n: number) => string;
+      findingsCount: (n: number) => string;
+      findingsUnknown: string;
+      remaining: string;
+      updateFailed: (err: string) => string;
+      todo: (n: number) => string;
+      todoTitle: string;
+      failed: string;
+      stopped: string;
+      removed: string;
+      openHistory: string;
+      openHistoryTitle: string;
+      dismiss: string;
+      dismissTitle: string;
+      listLabel: string;
+      notesSummary: (n: number) => string;
+    };
+    findingTable: {
+      tableLabel: string;
+      colStatus: string;
+      colSeverity: string;
+      colFinding: string;
+      colWhere: string;
+      cardTotal: string;
+      infoStatus: string;
+      infoStatusDone: string;
+      infoStatusFailed: string;
+      infoModel: string;
+      infoAspect: string;
+      infoTokens: string;
+      infoDuration: string;
+      openPageBtn: string;
+      openPageTitle: string;
+      backToHistory: string;
+      backToHistoryTitle: string;
+      summaryLine: (total: number, high: number, medium: number, low: number) => string;
+      untriaged: string;
+    };
     triageResetTitle: string;
     chipEvidenceMismatch: string;
     chipEvidenceMismatchTitle: (groundingNote: string) => string;
@@ -517,7 +602,35 @@ export interface Messages {
     tabRecord: string;
     reportThisReviewTitle: string;
     reportThisReviewBtn: string;
-    backToLog: string;
+    closeResult: string;
+    runLogDetail: {
+      groupRun: string;
+      groupInput: string;
+      recipe: string;
+      provider: string;
+      duration: string;
+      tokens: string;
+      tokensValue: (input: number | null, output: number | null) => string;
+      cost: string;
+      failure: string;
+      branch: string;
+      base: string;
+      baseWorking: string;
+      baseCommit: (spec: string, subject: string) => string;
+      diff: string;
+      diffValue: (files: number, bytes: number) => string;
+      specs: string;
+      none: string;
+      related: string;
+      relatedValue: (snippets: number) => string;
+      prompt: string;
+      promptValue: (chars: number) => string;
+      loading: string;
+      loadFailed: string;
+      notFound: string;
+      diffSummary: string;
+      diffMissing: string;
+    };
     viewDetailBtn: string;
     closeDetailBtn: string;
     recordSubDetail: string;
@@ -536,6 +649,9 @@ export interface Messages {
     noQuote: string;
     memoPlaceholder: string;
     markDoneBtn: string;
+    falsePositiveBtn: string;
+    falsePositiveTitle: string;
+    falsePositiveMemo: string;
     doneRevertBtn: string;
     triageNoTimestamp: string;
     triageCarrySource: string;
@@ -622,7 +738,6 @@ export const MESSAGES: Record<Lang, Messages> = {
       tests: 'テストが足りない所・弱い検証を探す',
       consistency: '変えた所と、変えていない他の場所の食い違いを探す',
       spec: '設計書・仕様書と差分を見比べ、矛盾や要求への逆行を探す',
-      lint: '差分に合う linter を、全部まとめて実行（LLM なし）',
     },
     recipeGroupLlm: 'LLM でレビュー',
     recipeGroupTool: 'LLM を使わない',
@@ -744,6 +859,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       logUnreadable: (n) => `実行ログに、読めない行が ${n} 行あります（ほかのリポジトリの分を含みます）。`,
       runCommit: (commit, subject) => `コミット ${commit}「${subject}」`,
       runNoCommit: '（コミットの記録なし）',
+      runKind: 'フック',
       runState: (state) => (state === 'running' ? '実行中' : state === 'done' ? '完了' : state === 'failed' ? '失敗' : '中断'),
       runSummary: (findings, secs) => [findings === null ? '' : `指摘 ${findings} 件`, secs ?? ''].filter(Boolean).join('・'),
       stepOk: (findings) => `指摘 ${findings} 件`,
@@ -760,14 +876,30 @@ export const MESSAGES: Record<Lang, Messages> = {
       renameTitle: '表示名を変更',
       setNameTitle: '表示名をつける',
       unlinkTitle: '登録を解除',
-      openCountTitle: (n) => `未対応の指摘 ${n} 件（未仕分けと、対応中。待ち・無視・済みは含みません）`,
+      openCountTitle: (n) => `未対応・判断待ちの指摘 ${n} 件（未仕分けと、対応中と、エージェントが対応しなかった指摘。待ち・無視・済みは含みません）`,
+      branchTitle: 'いま、チェックアウトしているブランチ',
+      colRepo: 'リポジトリ',
+      colBranch: 'ブランチ',
+      colLast: '最後のレビュー',
+      colHook: 'Git フック',
+      colOpen: '未対応',
+      noReview: 'レビューはまだありません',
+      hookOn: 'フック ON',
+      hookOff: 'フック OFF',
+      hookCheck: 'フック 要確認',
+      hookUnknown: 'フック 確認できません',
+      hookUnknownTitle: (reason) => `Git フックの状態を確認できませんでした: ${reason}`,
+      hookOnTitle: 'コミットのあとに、自動でレビューします（Git フック）',
+      hookOffTitle: 'Git フックは、使っていません（設定から入れられます）',
+      hookCheckTitle: '設定は ON ですが、フックが入っていません。設定の「Git フック」で、入れ直してください',
       heading: 'リポジトリ',
       addTitle: 'リポジトリを追加',
-      addBtn: '+ 追加',
+      addBtn: '追加',
     },
 
     recipeBar: {
       groupDocs: '文書',
+      sectionAspects: '観点',
       runningLabel: (progress) => `実行中…${progress}`,
       selectAngles: '観点を選択してください',
       runSingle: (title) => `「${title}」を実行`,
@@ -820,9 +952,12 @@ export const MESSAGES: Record<Lang, Messages> = {
     builtinRecipeTitles: {},
     historyView: {
       formatDay: (d) => `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`,
+      dayShort: (d, withYear) => `${withYear ? `${d.getFullYear()}/` : ''}${d.getMonth() + 1}/${d.getDate()}`,
+      daysLabel: '日付ごと（押すと、その日の行が開く）',
       countUnit: (label, n) => `${label} ${n} 件`,
-      countsTitle: '未＝未仕分けと、対応中（まだ済んでいない）／済み＝対応済み、またはエージェントが「対応した」と申告',
+      countsTitle: '未＝未仕分けと、対応中（まだ済んでいない）／判断待ち＝エージェントが「確認して対応しなかった」と申告し、あなたの判断が残っているもの／済み＝対応済み、またはエージェントが「対応した」と申告',
       countOpen: '未',
+      countPending: '判断待ち',
       countDone: '済み',
       countWait: '待ち',
       countDismiss: '無視',
@@ -831,6 +966,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       detailTitle: 'このレビューの詳細（所要時間・トークン・見る範囲など）を開く',
       detailBtn: '詳細',
       findingsCount: (n) => `指摘 ${n} 件`,
+      showMore: (n) => `さらに表示（残り ${n} 件）`,
       groupCount: (n) => `（${n} 件）`,
       expandHistory: '履歴を展開する',
       collapseHistory: '履歴を折り畳む',
@@ -871,7 +1007,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       byRepo: 'リポジトリ別',
       byModel: 'LLM・モデル別',
       footnote:
-        'リンターは LLM を呼ばないので、トークンは 0 です（測っての 0 で、報告なしではありません）。提供元が値を返さなかった項目は、推定で埋めていません。',
+        'LLM を使わない観点（過去のリンターなど）は LLM を呼ばないので、トークンは 0 です（測っての 0 で、報告なしではありません）。提供元が値を返さなかった項目は、推定で埋めていません。',
     },
 
     reportView: {
@@ -953,14 +1089,53 @@ export const MESSAGES: Record<Lang, Messages> = {
       baseFormHint: 'ここから、いまの状態までの変更を見ます',
       baseFormSetBtn: '決める',
       baseFormCancelBtn: 'やめる',
-      toggleLeftTitle: '左のパネルを開閉',
+      pageTabsLabel: 'ページ',
+      pageTabRepos: 'リポジトリ',
+      pageTabHistory: '履歴・ログ',
+      pageTabAspects: '観点',
+      aspects: {
+        cardAspects: '観点',
+        cardRuns: '実行（合計）',
+        cardFindings: '指摘（合計）',
+        cardIgnore: '無視の割合（全体）',
+        colAspect: '観点',
+        colRuns: '実行',
+        colFindings: '指摘',
+        colBreakdown: '判断の内訳',
+        legendOpen: '未',
+        legendPending: '判断待ち',
+        legendDone: '済み',
+        legendWait: '待ち',
+        legendDismiss: '無視',
+        colIgnore: '無視の割合',
+        historyBtn: '履歴',
+        historyBtnTitle: (t) => `「履歴・ログ」で、「${t}」に絞り込む`,
+        empty: 'まだレビューがありません。',
+        scope: (n) => `集計の対象は、${n} 件のレビューです（設定の「履歴の件数」が上限。それより古い記録は、入っていません）。`,
+        unreadable: (n) => `仕分けの内訳を読めなかった記録が ${n} 件あります（指摘の件数には入れ、内訳と無視の割合には入れていません）。`,
+        toolBadge: 'Tool',
+        ignoreTitle: '無視 ÷（済み＋待ち＋無視）。「未」は、まだ判断していないので、入れません。',
+        breakdownTitle: (o, p, d, w, i) => `未 ${o}${p ? `・判断待ち ${p}` : ''}・済み ${d}・待ち ${w}・無視 ${i}`,
+      },
+      hookRunsHeading: 'フックの実行',
+      repoSwitchFailed: (err) => `リポジトリを切り替えられませんでした（ページは、そのままです）: ${err}`,
+      historyLoadFailed: (err) => `履歴を読めませんでした（「履歴が無い」のではありません）: ${err}`,
+      repoBranchesFailed: (err) => `ブランチ名を読めませんでした（前の表示のままです）: ${err}`,
+      repoHooksFailed: (err) => `Git フックの状態を読めませんでした（前の表示のままです）: ${err}`,
+      branchTitle: 'いま、チェックアウトしているブランチ',
+      historySearchPlaceholder: '絞り込み（スペースで区切ると、すべてを満たすもの。例: 潜在バグ 昨日 未対応）',
+      historySearchLabel: '履歴・ログを絞り込む',
+      historySearchCount: (shown, total) => `${shown} 件 / 全 ${total} 件`,
+      historySearchClear: '絞り込みを解除',
+      historySearchNoMatch: '当てはまるものがありません。語を減らすか、解除してください。',
+      runRecordSummary: '実行の記録（モデル・トークン・所要時間・入力・差分）',
+      pageTabNewReview: '新規レビュー',
       usageTitle: 'トークン使用量',
       usageBtn: '使用量',
       reportTitle: 'レポート（成果物にできるレビューの記録）',
       reportBtn: 'レポート',
       settingsTitle: '設定（⌘,）',
       settingsBtn: '設定',
-      toggleRightTitle: '右のパネル（履歴）を開閉',
       llmHeading: 'LLM プロバイダ（BYOK / ローカル設定）',
       llmSubtitle: 'レビュー実行時に使用する LLM モデル・CLI プロバイダを指定します。',
       byokKeyPlaceholder: 'sk-ant-…（Anthropic API キー）',
@@ -980,30 +1155,9 @@ export const MESSAGES: Record<Lang, Messages> = {
       byokModelLabel: 'モデル名 ',
       byokMaxTokensLabel: '最大出力トークン ',
       byokInvalidConfig: (err) => `byok.json が正しくありません（いまは初期値を表示）: ${err}`,
-      recipeInfoToolTitle: (title) => `${title}（リンターの状態）`,
+      recipeInfoToolTitle: (title) => `${title}（LLM を使わない観点）`,
       recipeInfoRepoSource: '（設定）',
       recipeInfoSummary: (count) => `観点の中身を見る（${count} 件。LLM へ送る文章）`,
-      lintStateText: {
-        ready: '実行できます',
-        needs_trust: '許可が要ります（このリポジトリのコードを動かします）',
-        missing: '入っていません',
-      },
-      lintItemTitle: (title, lang) => `${title}（${lang}）`,
-      lintTargetInDiff: '今回の差分に、対象のファイルがあります',
-      lintNoTargetInDiff: '今回の差分に、対象のファイルはありません',
-      lintInstallHint: (hint) => `入れると、ここで使えます: ${hint}`,
-      lintConfirmBody: (items) =>
-        `${items.map((i) => `${i.title}（${i.lang}）`).join('・')} は、このリポジトリのコードを動かします（ESLint は設定ファイル、Clippy は build.rs）。信頼できるリポジトリでだけ、許可してください。`,
-      lintConfirmRemember: '許可すると、このリポジトリでは覚えておきます（あとで取り消せます）。',
-      lintAllowAndRunBtn: '許可して実行',
-      lintRunOthersBtn: '許可せず、ほかだけ実行',
-      lintRunningNote: '実行すると、今回の差分に合う linter を、全部実行します。',
-      lintAllowedNote: 'このリポジトリでは、コードを動かす linter（ESLint・Clippy）を許可しています。',
-      lintRevokeBtn: '許可を取り消す',
-      lintNotAllowedNote: 'このリポジトリでは、コードを動かす linter（ESLint・Clippy）をまだ許可していません。',
-      lintAllowRepoBtn: 'このリポジトリで許可する',
-      lintNoneFound: 'このリポジトリで使える linter は見つかりませんでした（ESLint・Ruff・Clippy・SwiftLint・ShellCheck のほか、linters.json で足せます）。',
-      lintSelectRepo: 'リポジトリを選ぶと、使える linter が出ます。',
       sendBoxTitleTool: '対象の差分',
       sendBoxTitleLlm: '送る内容',
       sendBoxCannotRead: '読めません',
@@ -1020,6 +1174,46 @@ export const MESSAGES: Record<Lang, Messages> = {
       rightPanelAllRepos: 'すべてのリポジトリ',
       rightPanelEmptyRepo: 'このリポジトリの履歴は、まだありません。',
       rightPanelEmptyAll: 'まだありません。',
+      batchResults: {
+        heading: (n) => `${n} 観点の実行が、終わりました`,
+        totalFindings: (n) => `指摘は、合わせて ${n} 件`,
+        findingsCount: (n) => `指摘 ${n} 件`,
+        findingsUnknown: '指摘 —',
+        remaining: '全体の状況',
+        updateFailed: (err) => `件数を更新できません（前の数字のままです）: ${err}`,
+        todo: (n) => `未 ${n}`,
+        todoTitle: 'まだ手が付いていない指摘（未仕分け・対応中・判断待ち）',
+        failed: '失敗',
+        stopped: '中止',
+        removed: '履歴から消えました',
+        openHistory: '履歴・ログで見る',
+        openHistoryTitle: 'この実行の結果は、履歴・ログに、全部載っています',
+        dismiss: '閉じる',
+        dismissTitle: 'この一覧を閉じる（結果は、履歴・ログに、残っています）',
+        listLabel: '観点ごとの結果（押すと、下に、その結果を出す）',
+        notesSummary: (n) => `注記 ${n} 件（関連コードから除いたものなど。押すと開く）`,
+      },
+      findingTable: {
+        tableLabel: '指摘の一覧',
+        colStatus: '判断',
+        colSeverity: '重大度',
+        colFinding: '指摘',
+        colWhere: '場所',
+        cardTotal: '指摘',
+        infoStatus: '状態',
+        infoStatusDone: '完了',
+        infoStatusFailed: '失敗',
+        infoModel: 'モデル',
+        infoAspect: '観点',
+        infoTokens: '入力トークン',
+        infoDuration: '所要時間',
+        openPageBtn: 'ページで開く',
+        openPageTitle: 'この結果を、ページいっぱいに開きます（戻ると、履歴・ログの、この行が開いたままです）',
+        backToHistory: '履歴・ログ',
+        backToHistoryTitle: '← 履歴・ログ',
+        summaryLine: (total, high, medium, low) => `指摘 ${total} 件 ・ high ${high} ・ medium ${medium} ・ low ${low}`,
+        untriaged: '未仕分け',
+      },
       triageLabels: [
         ['fix', '対応'],
         ['wait', '待ち'],
@@ -1035,7 +1229,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       specQuoteLabel: '設計書の要求（原文引用）',
       specQuoteSource: (name) => `出典: ${name}`,
       chipAgentDid: '対応した',
-      chipAgentSkipped: '対応しなかった',
+      chipAgentSkipped: '確認して対応しなかった',
       chipAgentTitle: 'エージェントの申告・判断です。MCR が、コードを確かめたものではありません',
       chipMemo: '📝 メモ',
       chipCarried: '↺ 引き継ぎ',
@@ -1092,7 +1286,35 @@ export const MESSAGES: Record<Lang, Messages> = {
       tabRecord: '記録',
       reportThisReviewTitle: 'このレビューだけを、レポートにします',
       reportThisReviewBtn: 'このレビューをレポートに',
-      backToLog: '← 実行ログ一覧',
+      closeResult: '✕ 結果を閉じる',
+      runLogDetail: {
+        groupRun: '実行',
+        groupInput: '入力',
+        recipe: '観点',
+        provider: 'プロバイダ・モデル',
+        duration: '所要時間',
+        tokens: 'トークン',
+        tokensValue: (i, o) => `入力 ${i === null ? '報告なし' : i.toLocaleString()} / 出力 ${o === null ? '報告なし' : o.toLocaleString()}`,
+        cost: '費用（提供元の報告）',
+        failure: '失敗の理由',
+        branch: 'ブランチ',
+        base: '比較元',
+        baseWorking: '未コミットの変更（HEAD との差）',
+        baseCommit: (spec, subject) => (subject ? `${spec}（${subject}）から、いまの状態まで` : `${spec} から、いまの状態まで`),
+        diff: '差分',
+        diffValue: (files, bytes) => `${files.toLocaleString()} ファイル・${bytes.toLocaleString()} バイト`,
+        specs: '設計書',
+        none: 'なし',
+        related: '関連コード',
+        relatedValue: (n) => `${n.toLocaleString()} 件の断片を送りました`,
+        prompt: 'プロンプト',
+        promptValue: (chars) => `${chars.toLocaleString()} 文字`,
+        loading: '読み込み中…',
+        loadFailed: 'レビューの詳細を取得できませんでした。',
+        notFound: 'レビューの記録が見つかりません。',
+        diffSummary: 'レビューに送った差分',
+        diffMissing: '差分を、記録から取り出せませんでした。',
+      },
       viewDetailBtn: '詳細を開く',
       closeDetailBtn: '詳細を閉じる',
       recordSubDetail: '詳細',
@@ -1111,6 +1333,9 @@ export const MESSAGES: Record<Lang, Messages> = {
       noQuote: '(引用なし)',
       memoPlaceholder: '対応メモ（何をしたか・なぜ無視か。レポートに載ります）',
       markDoneBtn: '対応済みにする',
+      falsePositiveBtn: '誤検知',
+      falsePositiveTitle: 'この指摘は、誤検知です。仕分けを「無視」にして、メモに「誤検知」と残します',
+      falsePositiveMemo: '誤検知',
       doneRevertBtn: '✓ 対応済み（押すと戻す）',
       triageNoTimestamp: '仕分けた時刻: 記録なし（この機能より前の記録）',
       triageCarrySource: '前回のレビューから引き継ぎ',
@@ -1133,7 +1358,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       agentStateAll: (reported, total) => `対応内容: 保存済み（${reported}/${total}）`,
       agentStatePartial: (reported, total, missing) => `対応内容: 保存済み ${reported}/${total} ・未報告 ${missing} 件`,
       agentStateNone: (missing) => `対応内容: 未報告 ${missing} 件`,
-      agentStateDecide: (skipped) => `対応しなかった ${skipped} 件（理由を読んで、仕分けるか、対応済みにしてください）`,
+      agentStateDecide: (skipped) => `確認して対応しなかった ${skipped} 件（理由を読んで、仕分けるか、対応済みにしてください）`,
     },
   },
 
@@ -1191,7 +1416,6 @@ export const MESSAGES: Record<Lang, Messages> = {
       tests: 'Find missing test coverage and weak assertions',
       consistency: 'Find inconsistencies between changed parts and untouched code',
       spec: 'Check the diff against a specification or requirements doc for contradictions',
-      lint: 'Run all matching linters for the diff at once (no LLM)',
     },
     recipeGroupLlm: 'Review with LLM',
     recipeGroupTool: 'Without LLM',
@@ -1259,27 +1483,6 @@ export const MESSAGES: Record<Lang, Messages> = {
         why: 'Prevents infinite UI hangs on network issues or slow provider responses.',
         when: 'Increase if reviews on large diffs frequently time out.',
         unit: 's',
-      },
-      tool_timeout_secs: {
-        label: 'Linter timeout',
-        description: 'Timeout for running local linters (ESLint, Clippy, Ruff, etc.).',
-        why: 'Initial compilations (like Clippy) may take time, but hangs must be stopped.',
-        when: 'Increase if linter runs on large projects time out.',
-        unit: 's',
-      },
-      max_tool_files: {
-        label: 'Max files passed to linter at once',
-        description: 'Maximum number of file arguments passed in a single linter command.',
-        why: 'Prevents command line length limits from failing execution.',
-        when: 'Adjust if your shell or linter has specific argument limitations.',
-        unit: ' files',
-      },
-      max_raw_bytes: {
-        label: 'Max raw linter output stored',
-        description: 'Size limit for storing raw stdout/stderr output in history.',
-        why: 'Prevents gigantic compiler logs from bloating database storage.',
-        when: 'Increase if compiler outputs are truncated.',
-        unit: ' bytes',
       },
       related_max_bytes: {
         label: 'Max related code context size',
@@ -1444,6 +1647,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       logUnreadable: (n) => `The run log has ${n} unreadable line(s) (including other repositories').`,
       runCommit: (commit, subject) => `Commit ${commit} "${subject}"`,
       runNoCommit: '(no commit recorded)',
+      runKind: 'Hook',
       runState: (state) => (state === 'running' ? 'Running' : state === 'done' ? 'Done' : state === 'failed' ? 'Failed' : 'Aborted'),
       runSummary: (findings, secs) => [findings === null ? '' : `${findings} findings`, secs ?? ''].filter(Boolean).join(' · '),
       stepOk: (findings) => `${findings} findings`,
@@ -1460,14 +1664,30 @@ export const MESSAGES: Record<Lang, Messages> = {
       renameTitle: 'Rename',
       setNameTitle: 'Set display name',
       unlinkTitle: 'Unlink registration',
-      openCountTitle: (n) => `${n} open finding(s) (untriaged or in progress; not counting Wait, Ignore or Done)`,
+      openCountTitle: (n) => `${n} open finding(s) (untriaged, in progress, or checked by the agent and awaiting your decision; not counting Wait, Ignore or Done)`,
+      branchTitle: 'The branch checked out now',
+      colRepo: 'Repository',
+      colBranch: 'Branch',
+      colLast: 'Last review',
+      colHook: 'Git hook',
+      colOpen: 'Open',
+      noReview: 'No review yet',
+      hookOn: 'Hook ON',
+      hookOff: 'Hook OFF',
+      hookCheck: 'Hook: check',
+      hookUnknown: 'Hook: unknown',
+      hookUnknownTitle: (reason) => `Could not check the Git hook: ${reason}`,
+      hookOnTitle: 'Reviews run automatically after each commit (Git hook)',
+      hookOffTitle: 'The Git hook is not used (you can install it from Settings)',
+      hookCheckTitle: 'The setting is ON but the hook is not installed. Reinstall it under Settings > Git hook',
       heading: 'Repositories',
       addTitle: 'Add repository',
-      addBtn: '+ Add',
+      addBtn: 'Add',
     },
 
     recipeBar: {
       groupDocs: 'Documents',
+      sectionAspects: 'Aspects',
       runningLabel: (progress) => `Running…${progress}`,
       selectAngles: 'Select review angles',
       runSingle: (title) => `Run "${title}"`,
@@ -1579,9 +1799,12 @@ export const MESSAGES: Record<Lang, Messages> = {
     },
     historyView: {
       formatDay: (d) => d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }),
+      dayShort: (d, withYear) => d.toLocaleDateString('en-US', withYear ? { year: 'numeric', month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric' }),
+      daysLabel: 'By day (press to open that day)',
       countUnit: (label, n) => `${label} ${n}`,
-      countsTitle: 'Open = Untriaged / Fix, Done = Fixed / Agent reported done, Wait = Waiting, Dismiss = Dismissed',
+      countsTitle: 'Open = Untriaged / Fix, To decide = the agent checked and did not change it, your decision is pending, Done = Fixed / Agent reported done, Wait = Waiting, Dismiss = Dismissed',
       countOpen: 'Open',
+      countPending: 'To decide',
       countDone: 'Done',
       countWait: 'Wait',
       countDismiss: 'Dismiss',
@@ -1590,6 +1813,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       detailTitle: 'Open review details (duration, tokens, diff range, etc.)',
       detailBtn: 'Details',
       findingsCount: (n) => `${n} finding(s)`,
+      showMore: (n) => `Show more (${n} left)`,
       groupCount: (n) => ` (${n})`,
       expandHistory: 'Expand history',
       collapseHistory: 'Collapse history',
@@ -1629,7 +1853,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       byRepo: 'By Repository',
       byModel: 'By LLM & Model',
       footnote:
-        'Linters do not call LLMs, so their token count is 0 (measured 0, not unreported). Missing values from providers are not filled with estimates.',
+        'Reviews that do not use an LLM (such as past Linter runs) do not call one, so their token count is 0 (measured 0, not unreported). Missing values from providers are not filled with estimates.',
     },
 
     reportView: {
@@ -1713,14 +1937,53 @@ export const MESSAGES: Record<Lang, Messages> = {
       baseFormHint: 'Shows changes from here to the working tree',
       baseFormSetBtn: 'Set',
       baseFormCancelBtn: 'Cancel',
-      toggleLeftTitle: 'Toggle left panel',
+      pageTabsLabel: 'Pages',
+      pageTabRepos: 'Repositories',
+      pageTabHistory: 'History & log',
+      pageTabAspects: 'Aspects',
+      aspects: {
+        cardAspects: 'Aspects',
+        cardRuns: 'Runs (total)',
+        cardFindings: 'Findings (total)',
+        cardIgnore: 'Dismissed (overall)',
+        colAspect: 'Aspect',
+        colRuns: 'Runs',
+        colFindings: 'Findings',
+        colBreakdown: 'How they were handled',
+        legendOpen: 'Open',
+        legendPending: 'To decide',
+        legendDone: 'Done',
+        legendWait: 'Waiting',
+        legendDismiss: 'Dismissed',
+        colIgnore: 'Dismissed',
+        historyBtn: 'History',
+        historyBtnTitle: (t) => `Filter "History & log" by "${t}"`,
+        empty: 'No reviews yet.',
+        scope: (n) => `Totals cover ${n} review(s) (capped by the "history size" setting; older records are not included).`,
+        unreadable: (n) => `${n} review(s) had an unreadable triage breakdown (counted in findings, left out of the breakdown and the dismissed share).`,
+        toolBadge: 'Tool',
+        ignoreTitle: 'Dismissed ÷ (done + waiting + dismissed). "Open" is left out: not decided yet.',
+        breakdownTitle: (o, p, d, w, i) => `open ${o}${p ? ` · to decide ${p}` : ''} · done ${d} · waiting ${w} · dismissed ${i}`,
+      },
+      hookRunsHeading: 'Hook runs',
+      repoSwitchFailed: (err) => `Could not switch the repository (the page stays as it is): ${err}`,
+      historyLoadFailed: (err) => `Could not read the history (this is not "no history"): ${err}`,
+      repoBranchesFailed: (err) => `Could not read the branch names (showing the previous values): ${err}`,
+      repoHooksFailed: (err) => `Could not read the Git hook status (showing the previous values): ${err}`,
+      branchTitle: 'The branch checked out now',
+      historySearchPlaceholder: 'Filter (space-separated words must all match. e.g. bugs yesterday open)',
+      historySearchLabel: 'Filter history and log',
+      historySearchCount: (shown, total) => `${shown} of ${total}`,
+      historySearchClear: 'Clear the filter',
+      historySearchNoMatch: 'Nothing matches. Remove a word or clear the filter.',
+      runRecordSummary: 'Run record (model, tokens, duration, input, diff)',
+      pageTabNewReview: 'New review',
       usageTitle: 'Token usage',
       usageBtn: 'Usage',
       reportTitle: 'Review report',
       reportBtn: 'Report',
       settingsTitle: 'Settings (⌘,)',
       settingsBtn: 'Settings',
-      toggleRightTitle: 'Toggle history panel',
       llmHeading: 'LLM Provider (BYOK / Local Settings)',
       llmSubtitle: 'Select the LLM model or CLI provider used for reviews.',
       byokKeyPlaceholder: 'sk-ant-… (Anthropic API Key)',
@@ -1740,31 +2003,9 @@ export const MESSAGES: Record<Lang, Messages> = {
       byokModelLabel: 'Model ',
       byokMaxTokensLabel: 'Max output tokens ',
       byokInvalidConfig: (err) => `Invalid byok.json (showing defaults): ${err}`,
-      recipeInfoToolTitle: (title) => `${title} (Linter status)`,
+      recipeInfoToolTitle: (title) => `${title} (no LLM)`,
       recipeInfoRepoSource: ' (repo setting)',
       recipeInfoSummary: (count) => `View angle prompts (${count} prompt${count > 1 ? 's' : ''} to LLM)`,
-      lintStateText: {
-        ready: 'Ready',
-        needs_trust: 'Needs permission (runs code in this repository)',
-        missing: 'Not installed',
-      },
-      lintItemTitle: (title, lang) => `${title} (${lang})`,
-      lintTargetInDiff: 'Target files exist in current diff',
-      lintNoTargetInDiff: 'No target files in current diff',
-      lintInstallHint: (hint) => `Install to use here: ${hint}`,
-      lintConfirmBody: (items) =>
-        `${items.map((i) => `${i.title} (${i.lang})`).join(', ')} will execute code in this repository (ESLint config files, Clippy build.rs). Allow only for trusted repositories.`,
-      lintConfirmRemember: 'Once allowed, this repository will be remembered (you can revoke it later).',
-      lintAllowAndRunBtn: 'Allow and Run',
-      lintRunOthersBtn: 'Run others without allowing',
-      lintRunningNote: 'Running will execute all linters matching the current diff.',
-      lintAllowedNote: 'Linters that execute repository code (ESLint, Clippy) are allowed for this repository.',
-      lintRevokeBtn: 'Revoke permission',
-      lintNotAllowedNote: 'Linters that execute repository code (ESLint, Clippy) are not yet allowed for this repository.',
-      lintAllowRepoBtn: 'Allow for this repository',
-      lintNoneFound:
-        'No usable linters found for this repository (ESLint, Ruff, Clippy, SwiftLint, ShellCheck, or custom linters in linters.json).',
-      lintSelectRepo: 'Select a repository to see available linters.',
       sendBoxTitleTool: 'Target Diff',
       sendBoxTitleLlm: 'Diff to send',
       sendBoxCannotRead: 'Cannot read',
@@ -1781,6 +2022,46 @@ export const MESSAGES: Record<Lang, Messages> = {
       rightPanelAllRepos: 'All repositories',
       rightPanelEmptyRepo: 'No review history for this repository.',
       rightPanelEmptyAll: 'No history yet.',
+      batchResults: {
+        heading: (n) => `${n} aspects finished`,
+        totalFindings: (n) => `${n} findings in total`,
+        findingsCount: (n) => `${n} findings`,
+        findingsUnknown: 'findings —',
+        remaining: 'Overall',
+        updateFailed: (err) => `Could not update the counts (showing the previous numbers): ${err}`,
+        todo: (n) => `open ${n}`,
+        todoTitle: 'Findings nobody has handled yet (untriaged, in progress, or awaiting your decision)',
+        failed: 'Failed',
+        stopped: 'Stopped',
+        removed: 'Removed from history',
+        openHistory: 'See in History & log',
+        openHistoryTitle: 'All results of this run are in History & log',
+        dismiss: 'Close',
+        dismissTitle: 'Close this list (the results stay in History & log)',
+        listLabel: 'Results by aspect (press to show it below)',
+        notesSummary: (n) => `${n} notes (e.g. related code left out; press to open)`,
+      },
+      findingTable: {
+        tableLabel: 'Findings',
+        colStatus: 'Status',
+        colSeverity: 'Severity',
+        colFinding: 'Finding',
+        colWhere: 'Where',
+        cardTotal: 'Findings',
+        infoStatus: 'Status',
+        infoStatusDone: 'Done',
+        infoStatusFailed: 'Failed',
+        infoModel: 'Model',
+        infoAspect: 'Aspect',
+        infoTokens: 'Input tokens',
+        infoDuration: 'Duration',
+        openPageBtn: 'Open as page',
+        openPageTitle: 'Open this result full page (going back leaves this row open in History & log)',
+        backToHistory: 'History & log',
+        backToHistoryTitle: '← History & log',
+        summaryLine: (total, high, medium, low) => `${total} findings · high ${high} · medium ${medium} · low ${low}`,
+        untriaged: 'Untriaged',
+      },
       triageLabels: [
         ['fix', 'Fix'],
         ['wait', 'Wait'],
@@ -1796,7 +2077,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       specQuoteLabel: '📋 Specification Quote',
       specQuoteSource: (name) => `Source: ${name}`,
       chipAgentDid: 'Agent: Did',
-      chipAgentSkipped: 'Agent: Skipped',
+      chipAgentSkipped: 'Agent: checked, not changed',
       chipAgentTitle: 'Reported by coding agent',
       chipMemo: '📝 Memo',
       chipCarried: '↺ Carried',
@@ -1854,7 +2135,35 @@ export const MESSAGES: Record<Lang, Messages> = {
       tabRecord: 'Record',
       reportThisReviewTitle: 'Create report for this review',
       reportThisReviewBtn: 'Report this review',
-      backToLog: '← Run log',
+      closeResult: '✕ Close the result',
+      runLogDetail: {
+        groupRun: 'Run',
+        groupInput: 'Input',
+        recipe: 'Recipe',
+        provider: 'Provider / model',
+        duration: 'Duration',
+        tokens: 'Tokens',
+        tokensValue: (i, o) => `in ${i === null ? 'not reported' : i.toLocaleString()} / out ${o === null ? 'not reported' : o.toLocaleString()}`,
+        cost: 'Cost (as reported)',
+        failure: 'Why it failed',
+        branch: 'Branch',
+        base: 'Compared from',
+        baseWorking: 'Uncommitted changes (against HEAD)',
+        baseCommit: (spec, subject) => (subject ? `${spec} (${subject}) to the current state` : `${spec} to the current state`),
+        diff: 'Diff',
+        diffValue: (files, bytes) => `${files.toLocaleString()} files · ${bytes.toLocaleString()} bytes`,
+        specs: 'Design docs',
+        none: 'None',
+        related: 'Related code',
+        relatedValue: (n) => `${n.toLocaleString()} snippets sent`,
+        prompt: 'Prompt',
+        promptValue: (chars) => `${chars.toLocaleString()} chars`,
+        loading: 'Loading…',
+        loadFailed: 'Could not load the review details.',
+        notFound: 'The review record was not found.',
+        diffSummary: 'The diff sent for review',
+        diffMissing: 'The diff could not be read from the record.',
+      },
       viewDetailBtn: 'View details',
       closeDetailBtn: 'Close details',
       recordSubDetail: 'Detail',
@@ -1873,6 +2182,9 @@ export const MESSAGES: Record<Lang, Messages> = {
       noQuote: '(no quote)',
       memoPlaceholder: 'Note (what you fixed or why ignored — included in reports)',
       markDoneBtn: 'Mark as done',
+      falsePositiveBtn: 'False positive',
+      falsePositiveTitle: 'This finding is a false positive. Sets the triage to "Ignore" and leaves "False positive" in the memo',
+      falsePositiveMemo: 'False positive',
       doneRevertBtn: '✓ Done (click to undo)',
       triageNoTimestamp: 'Triaged at: Not recorded (created before this feature)',
       triageCarrySource: 'carried from previous review',

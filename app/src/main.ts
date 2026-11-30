@@ -15,15 +15,15 @@ import { combo, closeCombo } from './combo';
 import type { DurationStats } from './duration';
 import { h } from './dom';
 import { agentConsentSection, newAgentConsent } from './agentconsent';
-import { hookSection, newHookUi, runLogView } from './hookview';
+import { hookRunRow, hookSection, newHookUi } from './hookview';
 import { DOC_IDS, recipesForDiff } from './recipescope';
-import { batchEstimate, newBatchUi, pickedRecipes, STOPPED, type BatchResult } from './batch';
+import { batchEstimate, batchSummary, newBatchUi, pickedRecipes, STOPPED, type BatchResult } from './batch';
 import { detailPanel } from './detailview';
 import { findingOrder, isDoneFinding } from './findingorder';
 import { agentBox, agentDone, agentNotice, agentStatus, agentStatusBar, foldedRow, newAgentUi, refreshAgentReportsOnFocus, type AgentActions } from './agentview';
 import { handoffPreview, handoffResult, handoffSendButton, handoffTop, newHandoffUi, type HandoffActions, type HandoffTarget } from './handoffview';
-import type { AgentDef } from './types';
-import { countsLine, dayKey, dayLabel, displayRecipeTitle, formatWhen, historyPanel, prunePicks, reviewName } from './historyview';
+import type { AgentDef, HookRun, RepoHookBrief, TriageCounts } from './types';
+import { dayKey, displayRecipeTitle, formatWhen, historyPanel, prunePicks, reviewName } from './historyview';
 import { providerLabel, providerNote } from './providertext';
 import { ut } from './uitext';
 import { continuityOf, filteredFates, flowOf, shownByContinuity, type ContinuityKind } from './continuity';
@@ -64,7 +64,15 @@ import { SpecView } from './specview';
 import { fixAllBySeverity as runFixAllBySeverity, fixAllSeverityButtons } from './fixall';
 import { newReportState, reportFileName, reportOptions, reportPanel, reportRange, htmlNodes, type ReportState } from './reportview';
 import { periodSince, usagePanel, type Period, type UsageState } from './usageview';
-import { canTrustRerun } from './lintrerun';
+import { DEFAULT_PAGE, pageTabs, type Page } from './pages';
+import { aggregateAspects, type AspectStats } from './aspectstats';
+import { findingStats } from './findingstats';
+import { batchResultsBar, type BatchItem } from './batchresults';
+import { findingsSummary, findingsTable, runInfoCards, type FindingRow } from './findingtable';
+import { fmtSeconds } from './duration';
+import { aspectsPanel } from './aspectsview';
+import { createHistoryView, type HistoryView } from './historyfilter';
+import { runLogDetail } from './runlogdetail';
 import type {
   HookStatus,
   AgentFetch,
@@ -84,8 +92,6 @@ import type {
   RepoDataRow,
   Recipe,
   ReportPreview,
-  LintItem,
-  LintPlan,
   RecipeList,
   Related,
   ReviewSummary,
@@ -103,17 +109,6 @@ const REPO_KEY = 'mrcr.repo';
 const PROVIDER_KEY = 'mrcr.provider';
 const RECIPE_KEY = 'mrcr.recipe';
 const CHECKED_RECIPES_KEY = 'mrcr.checked_recipes';
-const LEFT_KEY = 'mrcr.left';
-const RIGHT_KEY = 'mrcr.right';
-const LEFTW_KEY = 'mrcr.leftw';
-const RIGHTW_KEY = 'mrcr.rightw';
-/** 左右のサイドバーの幅（px）。標準は狭めにして、ドラッグで変えられる */
-const SIDE_W = { left: { def: 220, min: 150, max: 500 }, right: { def: 200, min: 150, max: 500 } } as const;
-function loadSideW(key: string, side: keyof typeof SIDE_W): number {
-  const n = Number(lsGet(key));
-  const { def, min, max } = SIDE_W[side];
-  return Number.isFinite(n) && n >= min && n <= max ? Math.round(n) : def;
-}
 
 function parseCheckedRecipes(raw: string): Set<string> {
   try {
@@ -158,20 +153,23 @@ const state = {
   providerId: lsGet(PROVIDER_KEY),
   /** 左のコンボで選んでいるレビューの種類（レシピの id） */
   recipeId: lsGet(RECIPE_KEY),
-  leftOpen: lsGet(LEFT_KEY) !== '0',
-  rightOpen: lsGet(RIGHT_KEY) !== '0',
-  leftW: loadSideW(LEFTW_KEY, 'left'),
-  rightW: loadSideW(RIGHTW_KEY, 'right'),
+  /** 結果を開いたとき、来た場所。履歴・ログからは、結果のページ（戻るで、そこへ戻る）。実行した直後（と、そこからの移動）は、新規レビューの実行バーの下 */
+  /** いま開いているページ（上部タブ）。設定・レポート・使用量は、ページではなく、ページ領域を使う「モード」 */
+  page: DEFAULT_PAGE as Page,
   /** 各リポジトリのアプリアイコン（base64 data URL、無ければ null）のキャッシュ */
   repoIcons: {} as Record<string, string | null>,
-  /** 実行ログタイムラインでインライン展開されているレビューID */
-  expandedRunLogs: new Set<string>(),
   /** 実行ログ内でインライン展開されている指摘の識別子（"reviewId:findingIndex"） */
   expandedFindings: new Set<string>(),
+  /** 「履歴・ログ」の絞り込みの入力（スペース区切りの複数語。保存しない） */
+  historyQuery: '',
+  /** 履歴を読めなかった理由。読めたら空。空の履歴と「読めなかった」を、区別するため */
+  historyError: '',
+  /** 絞り込み中に、一度に出す行の数（「さらに表示」で増やす。入力を変えたら、戻す） */
+  historyLimit: 100,
+  /** 履歴・ログのページで、内訳を開いているフックの実行の ID */
+  expandedHookRuns: new Set<string>(),
   /** 実行ログのインライン展開用のキャッシュ（レビュー詳細） */
   runLogReviewCache: new Map<string, ReviewView>(),
-  /** 実行ログのインライン展開でローディング中のレビューID */
-  loadingRunLogs: new Set<string>(),
   /** 右サイドバー: 履歴パネルを折り畳んでいるか */
   historyCollapsed: false,
   /** 結果先頭の「前回 → 今回」の帯で選んだ絞り込み。レビューを切り替えたら外す */
@@ -205,12 +203,8 @@ const state = {
   nowDiff: null as { id: string; loading: boolean; error: string; data: CurrentDiff | null; view: DiffView | null } | null,
   providers: [] as ProviderInfo[],
   recipes: [] as Recipe[],
-  /** レシピの一覧に添えて返される警告（linters.json の間違い、読まなかったファイルなど） */
+  /** レシピの一覧に添えて返される警告 */
   recipeWarnings: [] as string[],
-  /** このリポジトリで出番のある linter と、その状態 */
-  lintPlan: null as LintPlan | null,
-  /** 「許可して実行しますか」の確認を出しているか */
-  lintConfirm: false,
   preview: null as SnapshotInfo | null,
   previewError: '',
   history: [] as ReviewSummary[],
@@ -226,6 +220,12 @@ const state = {
   byokConfirmDelete: false,
   /** 設定の「リポジトリ」タブ: 各リポジトリの状態（パス → 状態）・確認中の解除・通知 */
   repoStatus: {} as Record<string, RepoStatus>,
+  /** 登録リポジトリごとの、いまのブランチ名（detached HEAD・Git ではないときは null）。窓に戻ったときも、読み直す */
+  repoBranches: {} as Record<string, string | null>,
+  /** 登録リポジトリごとの、Git フックの要約（一覧に出す）。分からないものは null */
+  repoHooks: {} as Record<string, RepoHookBrief | null>,
+  /** ブランチ・フックの状態を読めなかった理由（リポジトリのページに出す。前の値は、残す） */
+  repoAuxErrors: [] as string[],
   /** 「データを削除して枠を空ける」の確認中のリポジトリ（パス） */
   repoConfirmDelete: '',
   /** 各リポジトリのデータの量（履歴など）。解除の可否と、削除の確認に使う */
@@ -259,6 +259,14 @@ const state = {
   recordSub: 'detail' as RecordSub,
   running: '' as string, // 実行中のレシピ id。空なら実行していない
   runError: '',
+  /** まとめて実行のあとの帯の、観点ごとの件数（自動で更新する）。履歴の一覧を作り直さずに、報告・仕分けの進みに追いつく */
+  batchCounts: {} as Record<string, { findings: number; counts: TriageCounts | null }>,
+  /** 帯の件数を、一度でも読めた（読めたあとの、消えたレビューの判定に使う。実行を始めたら、戻す） */
+  batchCountsReady: false,
+  /** 帯の件数を、更新できなかった理由。更新できたら、空。画面（帯）に出す（前の数字のままであることを、黙っていない） */
+  batchCountsError: '',
+  /** 仕分け・メモ・対応済みの保存に失敗した理由。実行のエラー（runError）とは、分ける。次に保存できたら、消す */
+  handlingError: '',
   /** 「まとめて実行」の状態と、選んだ観点の過去の実績（観点の id → 実績。まだ読んでいなければ、無い） */
   batch: newBatchUi(),
   batchStats: {} as Record<string, DurationStats | undefined>,
@@ -340,8 +348,6 @@ async function loadRecipes(repo: string | null): Promise<void> {
   state.recipes = list.recipes;
   if (!list.recipes.some((r) => r.id === state.recipeId)) state.recipeId = list.recipes[0]?.id ?? '';
   state.recipeWarnings = list.warnings;
-  state.lintPlan = list.lint;
-  if (!list.lint?.items.some((i) => i.state === 'needs_trust')) state.lintConfirm = false;
 }
 
 /** 見る範囲の候補を読む。読めなかったら、候補は空にして（別のリポジトリの候補を残さない）、理由を返す（読めたら空文字）。 */
@@ -470,12 +476,108 @@ async function continueFromPrevious(): Promise<void> {
   runCheckedRecipes();
 }
 
+/** 開いているレビューの、報告だけを読む（レビュー本体を、取り直さない）。 */
+function loadAgentReports(id: string): Promise<(AgentReport | null)[] | null> {
+  const r = state.selected;
+  return invoke<(AgentReport | null)[]>('get_agent_reports', { id, count: r && r.id === id ? r.findings.length : 0 });
+}
+
+/**
+ * 開いているレビューの、エージェントの報告を読み直す。履歴の件数は、同じデータベースの報告から数えるので、
+ * 履歴を読み直したときに、カードも追いつかせる（窓に戻ったときの読み直しだけに頼らない。実行中に飛ばされても、終わったときに追いつく）。
+ * エージェントの取り込み中は、触らない。
+ */
+const openReportsGate = { at: 0 };
+function refreshOpenReviewReports(): Promise<boolean> {
+  return refreshAgentReportsOnFocus({
+    current: () => state.selected,
+    busy: () => state.agentUi.busy,
+    now: () => Date.now(),
+    gate: openReportsGate,
+    minIntervalMs: 0,
+    load: (id) => loadAgentReports(id),
+    apply: (id, next) => {
+      const r = state.selected;
+      if (!r || r.id !== id) return;
+      r.agent_reports = next;
+      void refreshHandoff().then(() => render());
+    },
+  });
+}
+
+/** 並びに依存しない、比較用の文字列（キーの順に並べて、JSON にする）。 */
+const stableKey = (o: Record<string, unknown>): string => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
+
+/**
+ * まとめて実行のあとの帯の件数を、読み直す（報告・仕分けの進みに、追いつく）。軽い命令（review_counts）で、その実行の結果だけを読む。
+ * 帯が出ていて（新規レビューのページ・実行中でない）、窓が見えているときだけ。変わったときだけ描き直す。入力欄に、フォーカスがあるときは、飛ばす。
+ */
+export async function pollBatchCounts(): Promise<boolean> {
+  const last = state.batch.last;
+  if (!last || last.length < 2 || state.batch.run || state.running || state.page !== 'newreview' || document.hidden) return false;
+  const ae = document.activeElement;
+  if (ae instanceof HTMLInputElement || ae instanceof HTMLTextAreaElement) return false;
+  const ids = last.map((x) => x.reviewId).filter((x): x is string => !!x);
+  if (ids.length === 0) return false;
+  let rows: { id: string; findings: number; counts: TriageCounts | null }[];
+  try {
+    rows = await invoke('review_counts', { ids });
+  } catch (e) {
+    // いまの表示（前の数字）は、残す。ただし、黙らない: コンソールに記録して、帯に、更新できない理由を出す
+    console.error('review_counts に失敗しました', e);
+    const text = String(e);
+    if (state.batchCountsError === text) return false;
+    state.batchCountsError = text;
+    render();
+    return false;
+  }
+  const hadError = state.batchCountsError !== '';
+  state.batchCountsError = '';
+  const next = Object.fromEntries(rows.map((r) => [r.id, { findings: r.findings, counts: r.counts }]));
+  // 同じ内容なら、描き直さない。並び（id の順）には、依存しない
+  const wasReady = state.batchCountsReady;
+  state.batchCountsReady = true;
+  if (stableKey(next) === stableKey(state.batchCounts)) {
+    if (hadError || !wasReady) render(); // 更新できるようになった（失敗の表示を消す）・初めて読めた（消えたレビューを、判定できるようになった）
+    return hadError || !wasReady;
+  }
+  state.batchCounts = next;
+  render();
+  return true;
+}
+
+/** 開いているレビューの報告を、読み直す間隔。エージェントは、窓の外（端末）で報告を書く。窓を見つめたままでも、カードが追いつくように。 */
+export const REPORT_POLL_MS = 5000;
+
+/**
+ * 開いているレビューがあり、窓が見えている（隠れても、最小化されてもいない）ときだけ、報告を読み直す。
+ * 窓にフォーカスが無くても（端末を前にしていても）読む。読むのは報告だけ（軽い）。変わったときだけ描き直す。
+ * 入力欄にフォーカスがあるあいだは、読まない。
+ */
+export function pollOpenReviewReports(): Promise<boolean> {
+  if (!state.selected || document.hidden) return Promise.resolve(false);
+  // メモなどを入力している最中は、読み直さない（描き直すと、入力途中の文字が消える）。次の回に、追いつく
+  const ae = document.activeElement;
+  if (ae instanceof HTMLInputElement || ae instanceof HTMLTextAreaElement) return Promise.resolve(false);
+  return refreshOpenReviewReports();
+}
+
 async function refreshHistory(): Promise<void> {
   // 選んでいるリポジトリの履歴だけ。選んでいなければ、すべて
-  state.history = await invoke<ReviewSummary[]>('list_reviews', { repo: state.repo || null });
+  try {
+    state.history = await invoke<ReviewSummary[]>('list_reviews', { repo: state.repo || null });
+    state.historyError = '';
+  } catch (e) {
+    // 空の履歴と区別できるよう、理由を残して、画面に出す（呼び出し元にも、そのまま投げる）
+    state.historyError = msg(getAppLang()).mainUi.historyLoadFailed(String(e));
+    render();
+    throw e;
+  }
   state.picked = prunePicks(state.picked, state.history);
   render();
   void refreshRepoCounts(); // 左の一覧の「未」の件数も、履歴と同じ頃に読み直す
+  void pollBatchCounts(); // 帯の件数も、同じ時点にする
+  void refreshOpenReviewReports(); // 履歴の件数と同じ時点のデータにする（件数は新しいのに、開いているカードだけ古い、を防ぐ）
   void loadContinue(true); // 前回は、履歴が変わると変わる（走っている読み込みがあっても、読み直す）
 }
 
@@ -539,13 +641,18 @@ let hookPollTimer: ReturnType<typeof setTimeout> | undefined;
 /** 操作（ON/OFF・保存）のたびに進める。操作より前に始めた読み取りの結果で、操作の結果を上書きしないため。 */
 let hookEpoch = 0;
 
-/** 設定を開いている間、Git フックの状態と実行ログを読み直す（実行中は 2 秒ごと、それ以外は 8 秒ごと）。閉じたら止まる。 */
+/** Git フックの状態と実行ログを、いま読む必要があるか。設定を開いているとき、または、「履歴・ログ」のページを開いているとき。 */
+function wantsHook(): boolean {
+  return !!state.settings || (state.page === 'history' && !state.report && !state.usage);
+}
+
+/** 設定かログを開いている間、Git フックの状態と実行ログを読み直す（実行中は 2 秒ごと、それ以外は 8 秒ごと）。閉じたら止まる。 */
 function scheduleHookPoll(): void {
   if (hookPollTimer !== undefined) {
     clearTimeout(hookPollTimer);
     hookPollTimer = undefined;
   }
-  if (!state.settings || !state.repo) return;
+  if (!wantsHook() || !state.repo) return;
   const running = state.hook.status?.recent?.some((r) => r.state === 'running') ?? false;
   hookPollTimer = setTimeout(() => {
     hookPollTimer = undefined;
@@ -553,10 +660,10 @@ function scheduleHookPoll(): void {
   }, running ? 2000 : 8000);
 }
 
-/** Git フック（post-commit）の状態と実行ログを読む。リポジトリが選ばれていない・設定を閉じたときは、何もしない。 */
+/** Git フック（post-commit）の状態と実行ログを読む。リポジトリが選ばれていない・設定もログも開いていないときは、何もしない。 */
 async function loadHook(): Promise<void> {
   const repo = state.repo;
-  if (!repo || !state.settings) return;
+  if (!repo || !wantsHook()) return;
   const epoch = hookEpoch;
   const before = JSON.stringify([state.hook.status, state.hook.loadError]);
   let status: HookStatus | null = null;
@@ -566,7 +673,7 @@ async function loadHook(): Promise<void> {
   } catch (e) {
     error = String(e);
   }
-  if (epoch !== hookEpoch || !state.settings) {
+  if (epoch !== hookEpoch || !wantsHook()) {
     scheduleHookPoll(); // 読んでいる間に、操作があった・閉じた。古い結果は、捨てる
     return;
   }
@@ -719,6 +826,7 @@ async function refreshHandoff(): Promise<void> {
 
 async function select(id: string): Promise<void> {
   if (!canLeaveSettings()) return;
+  // 開くのは、いまのページの中（履歴・ログでは、行の下。新規レビューでは、実行バーの下）。ページは、変えない
   state.handoffUi = newHandoffUi();
   state.agentUi = newAgentUi();
   state.openCards = new Set();
@@ -731,7 +839,11 @@ async function select(id: string): Promise<void> {
   state.usage = null;
   state.continuity = null;
   closeReport();
+  state.handlingError = '';
   state.selected = (await invoke<ReviewView | null>('get_review', { id })) ?? null;
+  // 「前回」へ移ったとき、その行が折りたたまれた日付の中にあっても、見えるようにする
+  const opened = state.history.find((x) => x.id === id);
+  if (opened && state.page === 'history') state.historyDays.add(dayKey(opened.created_at));
   state.tab = 'findings';
   await refreshHandoff();
   render();
@@ -744,7 +856,7 @@ async function fixAllBySeverity(sev: string, status: TriageState = 'fix'): Promi
   await runFixAllBySeverity(r, sev, {
     setTriage: (index, st) => invoke<Handling>('set_triage', { id: r.id, index, status: st }),
     applyHandling: (handling) => applyHandling(r, handling),
-    onError: (error) => { state.runError = error; },
+    onError: (error) => { state.handlingError = error; },
     refreshHistory: () => refreshHistoryLater.call(),
     refreshHandoff,
     render,
@@ -763,17 +875,22 @@ export function findReviewTarget(
   return selected;
 }
 
-async function setTriage(index: number, status: TriageState, reviewId?: string): Promise<void> {
+/** 仕分けを変える。成功したら true（失敗は、`state.handlingError` に入れて、false。成功したら、前の失敗の理由を消す）。 */
+async function setTriage(index: number, status: TriageState, reviewId?: string): Promise<boolean> {
   const r = findReviewTarget(reviewId);
-  if (!r) return;
+  if (!r) return false;
+  let ok = true;
   try {
     applyHandling(r, await invoke<Handling>('set_triage', { id: r.id, index, status }));
+    state.handlingError = '';
     refreshHistoryLater.call(); // 履歴の件数（未・済み・待ち・無視）は、サーバー側で数える。変えたら、まとめて読み直す
   } catch (e) {
-    state.runError = String(e);
+    state.handlingError = String(e);
+    ok = false;
   }
   await refreshHandoff();
   render();
+  return ok;
 }
 
 export function applyHandling(r: ReviewView, h: Handling, cache: Map<string, ReviewView> = state.runLogReviewCache): void {
@@ -786,17 +903,40 @@ export function applyHandling(r: ReviewView, h: Handling, cache: Map<string, Rev
   }
 }
 
-/** 対応メモを保存する（入力欄を離れたとき・Enter）。 */
-async function saveMemo(index: number, memo: string, reviewId?: string): Promise<void> {
+/** 対応メモを保存する（入力欄を離れたとき・Enter）。保存できた（または、変える必要が無かった）なら true。 */
+async function saveMemo(index: number, memo: string, reviewId?: string): Promise<boolean> {
   const r = findReviewTarget(reviewId);
-  if (!r || (r.finding_notes[index]?.memo ?? '') === memo.trim()) return;
+  if (!r) return false;
+  if ((r.finding_notes[index]?.memo ?? '') === memo.trim()) return true;
+  let ok = true;
   try {
     applyHandling(r, await invoke<Handling>('set_memo', { id: r.id, index, memo }));
-    state.runError = '';
+    state.handlingError = '';
   } catch (e) {
-    state.runError = String(e);
+    state.handlingError = String(e);
+    ok = false;
   }
   render();
+  return ok;
+}
+
+/**
+ * 誤検知にする: 仕分けを「無視」にして、メモに「誤検知」と残す（すでにメモがあれば、消さずに、あとに足す）。
+ * 新しい仕分けの種類は作らない（古い版のアプリが、知らない種類を読めなくなるため）。仕分けは、あなたの操作でだけ変わる。
+ */
+async function markFalsePositive(index: number, memo: string, reviewId?: string): Promise<void> {
+  const label = msg(getAppLang()).mainUi.falsePositiveMemo;
+  const cur = memo.trim();
+  // 仕分けに失敗したら、メモも書かない（仕分けは「対応」のままなのに、「誤検知」と残らないように）
+  if (!(await setTriage(index, 'dismiss', reviewId))) return;
+  if (cur.includes(label)) return; // すでに「誤検知」と書いてある（二重に足さない）
+  // メモに失敗したら、仕分けも元の「対応」に戻す（理由のない「無視」を、残さない）。理由は、画面に出る
+  if (!(await saveMemo(index, cur ? `${cur} ／ ${label}` : label, reviewId))) {
+    const memoError = state.handlingError;
+    const reverted = await setTriage(index, 'fix', reviewId); // 成功すると、失敗の理由を消すので、メモの失敗の理由を、戻す
+    state.handlingError = reverted ? memoError : `${memoError} ／ ${state.handlingError}`;
+    render();
+  }
 }
 
 /** 「対応済み」を付ける／外す。 */
@@ -805,10 +945,10 @@ async function toggleDone(index: number, done: boolean, reviewId?: string): Prom
   if (!r) return;
   try {
     applyHandling(r, await invoke<Handling>('set_done', { id: r.id, index, done }));
-    state.runError = '';
+    state.handlingError = '';
     refreshHistoryLater.call(); // 「済み」の数が変わる
   } catch (e) {
-    state.runError = String(e);
+    state.handlingError = String(e);
   }
   render();
 }
@@ -938,12 +1078,6 @@ const handoffActs = (): HandoffActions => ({
   close: closeHandoff,
 });
 
-/** この linter が、今回の差分のファイルを見るか。 */
-const itemHitsDiff = (i: LintItem): boolean => !!state.preview?.files.some((f) => i.exts.includes(f.path.split('.').pop() ?? ''));
-
-/** 今回の差分に対象があるのに、許可が無くて走らせられない linter（ESLint・Clippy）。 */
-const needsTrustNow = (): LintItem[] => (state.lintPlan?.items ?? []).filter((i) => i.state === 'needs_trust' && itemHitsDiff(i));
-
 const isDocFile = (path: string): boolean => /\.(md|markdown|txt)$/i.test(path);
 
 /** 観点バーに出している観点。文書ファイルの場合は文書レビュー観点のみ、通常は差分に向くものだけ。 */
@@ -960,7 +1094,7 @@ function activeChecked(): Set<string> {
   return new Set([...state.checkedRecipeIds].filter((id) => shown.has(id)));
 }
 
-/** 「リンター」を含む実行。許可が要る linter が今回の対象にあれば、先に確認する。 */
+/** 選んでいる観点を実行する。 */
 function startCheckedRecipes(): void {
   // 実行できない観点は外す（設計書が未指定の「設計書・仕様書との一致」など）。外したものは、画面に理由を出している。
   // 何を始めるかは、`launchOf` の結果だけに従う（外した観点は、1 つの実行にも、まとめての実行にも入らない）
@@ -975,47 +1109,7 @@ function startCheckedRecipes(): void {
   void runBatch();
 }
 
-async function trustRepoOnly(): Promise<boolean> {
-  try {
-    await invoke('trust_repo', { repo: state.repo });
-    await loadRecipes(state.preview?.repo ?? state.repo);
-    state.runError = '';
-    render();
-    return true;
-  } catch (e) {
-    state.runError = String(e);
-    render();
-    return false;
-  }
-}
-
-async function trustAndRun(): Promise<void> {
-  state.lintConfirm = false;
-  if (!(await trustRepoOnly())) return;
-  if (state.checkedRecipeIds.has('lint')) {
-    startCheckedRecipes();
-  } else {
-    await runRecipe('lint');
-  }
-}
-
-async function trustAndRerunLint(): Promise<void> {
-  state.lintConfirm = false;
-  if (!(await trustRepoOnly())) return;
-  await runRecipe('lint');
-}
-
-async function untrust(): Promise<void> {
-  try {
-    await invoke('untrust_repo', { repo: state.repo });
-    await loadRecipes(state.preview?.repo ?? state.repo);
-  } catch (e) {
-    state.runError = String(e);
-  }
-  render();
-}
-
-/** 実績を引く相手: リンターは LLM を使わないので、プロバイダは `tool`。 */
+/** 実績を引く相手: LLM を使わない観点（tool 型）は、プロバイダが `tool`。 */
 function statsTarget(): { providerId: string; recipeId: string } | null {
   const r = currentRecipe();
   if (!r) return null;
@@ -1044,6 +1138,8 @@ async function refreshStats(): Promise<void> {
 
 async function runRecipe(recipeId: string): Promise<void> {
   if (state.running) return;
+  // まとめて実行の外（1 観点の実行）を始めたら、前のまとめて実行の一覧（帯）は、消す（古い一覧が、新しい結果の上に残らない）
+  if (!state.batch.run) state.batch.last = null;
   state.recipeBarExpanded = false;
   state.running = recipeId;
   state.runError = '';
@@ -1062,7 +1158,9 @@ async function runRecipe(recipeId: string): Promise<void> {
     state.usage = null;
     closeReport();
     state.topOpen = null;
+    state.page = 'newreview';
     state.selected = rec;
+    scrollToResultNext = true;
     state.expanded = new Set();
     state.diffWhen = 'then';
     state.nowDiff = null;
@@ -1083,6 +1181,9 @@ async function changeRepo(repo: string): Promise<void> {
   state.repo = repo;
   lsSet(REPO_KEY, repo);
   state.picked = new Set(); // 履歴は、リポジトリごと。選んだものは、外す
+  // 前のリポジトリの履歴を、新しいリポジトリの名前で出さない（読み込みに失敗しても、そのまま残らない）
+  state.history = [];
+  void loadBranchOf(repo);
   state.base = HEAD; // 比較元は、リポジトリごとのもの。切り替えたら、未コミットの変更に戻す
   state.bases = [];
   state.baseCustom = false;
@@ -1234,19 +1335,61 @@ async function chooseAndAddFile(): Promise<void> {
 // 枠を空けるのは、「データを削除して枠を空ける」だけ。
 
 /** 登録リポジトリの、いまの状態（見つかるか・git か）と、データの量（履歴など）を読む。 */
-async function loadRepoStatus(icons = true): Promise<void> {
-  const paths = state.registeredRepos.map((r) => r.path);
-  const before = JSON.stringify([state.repoStatus, state.repoData]);
+/** ブランチ・フックの状態を、最後に読んだ時刻（窓に戻るたびの読み直しを、間引くため）。 */
+let auxLoadedAt = 0;
+/** 窓に戻ったときの、ブランチ・フックの読み直しの最短の間隔（登録が多いと、git の起動が、全リポジトリぶん走る）。 */
+const AUX_FOCUS_INTERVAL_MS = 15000;
+
+/** 切り替えたリポジトリ 1 つの、ブランチ名を読む（ページ変更・窓復帰を待たない）。失敗しても、切り替えは止めない。 */
+async function loadBranchOf(repo: string): Promise<void> {
+  if (!state.registeredRepos.some((r) => r.path === repo)) return;
   try {
-    const [list, data] = await Promise.all([invoke<RepoStatus[]>('repo_status', { paths }), invoke<RepoDataRow[]>('repo_data', { paths })]);
-    state.repoStatus = Object.fromEntries(list.map((x) => [x.path, x]));
-    state.repoData = Object.fromEntries(data.map((x) => [x.path, x]));
+    const b = await invoke<Record<string, string | null>>('repo_branches', { paths: [repo] });
+    state.repoBranches = { ...state.repoBranches, ...b };
+    render();
   } catch (e) {
-    state.repoMsg = { text: ut().app.repoStatusFailed(String(e)), kind: 'err' };
+    // 切り替えが続いて、もう別のリポジトリを見ているときの失敗は、いまの表示に出さない
+    if (state.repo === repo) state.repoAuxErrors = [msg(getAppLang()).mainUi.repoBranchesFailed(String(e))];
+    render();
   }
+}
+
+async function loadRepoStatus(icons = true, onFocus = false): Promise<void> {
+  const all = state.registeredRepos.map((r) => r.path);
+  const now = Date.now();
+  // 窓に戻っただけのときは、ブランチ・フックを、15 秒以内に読んでいれば、読み直さない（状態・データ量は、これまでどおり読む）
+  // 時計が戻ったとき（差が負）は、間引かない（追いつくまで、ずっと読まなくなるのを防ぐ）
+  const sinceAux = now - auxLoadedAt;
+  const skipAux = onFocus && sinceAux >= 0 && sinceAux < AUX_FOCUS_INTERVAL_MS;
+  if (!skipAux) auxLoadedAt = now;
+  // ブランチは、ヘッダーに出す、選んだ 1 つ（リポジトリのページでは、全部）。フックの状態は、リポジトリのページだけ（全部）。
+  // 窓に戻るたびに、登録した全リポジトリで、git を起動し、フックのファイルを読むことは、しない。
+  const onRepos = state.page === 'repos';
+  const branchPaths = skipAux ? [] : onRepos ? all : state.repo && all.includes(state.repo) ? [state.repo] : [];
+  const hookPaths = skipAux || !onRepos ? [] : all;
+  const before = JSON.stringify([state.repoStatus, state.repoData, state.repoBranches, state.repoHooks, state.repoAuxErrors]);
+  // 4 つの読み込みを、別々に扱う。補助（ブランチ・フック）の失敗が、主要（状態・データ量）の更新を、止めない。
+  const [status, data, branches, hooks] = await Promise.allSettled([
+    invoke<RepoStatus[]>('repo_status', { paths: all }),
+    invoke<RepoDataRow[]>('repo_data', { paths: all }),
+    branchPaths.length ? invoke<Record<string, string | null>>('repo_branches', { paths: branchPaths }) : Promise.resolve({} as Record<string, string | null>),
+    hookPaths.length ? invoke<Record<string, RepoHookBrief | null>>('repo_hooks', { paths: hookPaths }) : Promise.resolve({} as Record<string, RepoHookBrief | null>),
+  ]);
+  const mainFailed = [status, data].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
+  if (status.status === 'fulfilled') state.repoStatus = Object.fromEntries(status.value.map((x) => [x.path, x]));
+  if (data.status === 'fulfilled') state.repoData = Object.fromEntries(data.value.map((x) => [x.path, x]));
+  if (mainFailed) state.repoMsg = { text: ut().app.repoStatusFailed(String(mainFailed.reason)), kind: 'err' };
+  // 補助: 成功したら、読んだ分だけ入れ替える（読まなかったリポジトリの値は、残す）。失敗したら、前の値を残して、理由を出す
+  const m = msg(getAppLang()).mainUi;
+  const aux: string[] = [];
+  if (branches.status === 'fulfilled') state.repoBranches = { ...state.repoBranches, ...branches.value };
+  else aux.push(m.repoBranchesFailed(String(branches.reason)));
+  if (hooks.status === 'fulfilled') state.repoHooks = { ...state.repoHooks, ...hooks.value };
+  else aux.push(m.repoHooksFailed(String(hooks.reason)));
+  if (!skipAux) state.repoAuxErrors = aux; // 読み直しを間引いたときは、前の理由を、消さない
   if (icons) for (const r of state.registeredRepos) void loadRepoIcon(r.path);
   // 窓に戻ったときの読み直しは、変わったときだけ描き直す（「追加」の押せる・押せないが、フォルダの移動に追いつくように）
-  if (icons || state.settings || JSON.stringify([state.repoStatus, state.repoData]) !== before) render();
+  if (icons || state.settings || JSON.stringify([state.repoStatus, state.repoData, state.repoBranches, state.repoHooks, state.repoAuxErrors]) !== before) render();
 }
 
 /** Rust が返した登録の一覧を、画面の写しに入れる。 */
@@ -1524,6 +1667,19 @@ function handleRenameRepo(repo: RegisteredRepo): void {
   void renameRepoTo(repo.id, inputName);
 }
 
+/** リポジトリのページで、行を押したとき。切り替えが終わってから、「履歴・ログ」へ移る。**切り替えに失敗したら、ページは変えず、理由を出す**（前のリポジトリの履歴が、新しいリポジトリの名前で出ない）。 */
+async function selectRepoAndOpenHistory(path: string): Promise<void> {
+  try {
+    await changeRepo(path);
+  } catch (e) {
+    state.repoMsg = { text: msg(getAppLang()).mainUi.repoSwitchFailed(String(e)), kind: 'err' };
+    render();
+    return;
+  }
+  state.repoMsg = { text: '', kind: '' };
+  goPage('history');
+}
+
 async function chooseRepo(): Promise<void> {
   await chooseAndAddRepo();
 }
@@ -1532,59 +1688,17 @@ async function chooseRepo(): Promise<void> {
 const currentRecipe = (): Recipe | undefined => state.recipes.find((r) => r.id === state.recipeId) ?? state.recipes[0];
 
 // ── ヘッダ ────────────────────────────────────────────────────────────────────
-function toggleLeft(): void {
-  state.leftOpen = !state.leftOpen;
-  lsSet(LEFT_KEY, state.leftOpen ? '1' : '0');
+/** 上部タブを押したとき。設定・レポート・使用量を開いていれば閉じて（設定は、未保存の変更があれば、移らずに聞く）、そのページへ移る。 */
+function goPage(page: Page): void {
+  if (!canLeaveSettings()) return;
+  state.settings = null;
+  state.usage = null;
+  closeReport();
   closeCombo();
+  // ページを変えたら、開いている結果は閉じる（履歴・ログの行の下と、新規レビューの下の結果は、別の入口。持ち越さない）
+  if (page !== state.page) state.selected = null;
+  state.page = page;
   render();
-}
-
-function toggleRight(): void {
-  state.rightOpen = !state.rightOpen;
-  lsSet(RIGHT_KEY, state.rightOpen ? '1' : '0');
-  render();
-}
-
-/** サイドバーの境目（つかんで動かすと幅が変わる。ダブルクリックで標準に戻す）。動かしている間は、作り直さず、列幅の変数だけを書き換える。 */
-function sideResizer(side: 'left' | 'right'): HTMLElement {
-  const cfg = SIDE_W[side];
-  const cssVar = side === 'left' ? '--lw' : '--rw';
-  const key = side === 'left' ? LEFTW_KEY : RIGHTW_KEY;
-  const apply = (el: HTMLElement, w: number): void => {
-    state[side === 'left' ? 'leftW' : 'rightW'] = w;
-    el.closest<HTMLElement>('.app')?.style.setProperty(cssVar, `${w}px`);
-  };
-  const el = h('div', {
-    class: `resizer ${side === 'left' ? 'l' : 'r'}`,
-    title: ut().app.dragResizeTitle,
-    role: 'separator',
-    'aria-orientation': 'vertical',
-  });
-  el.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    el.setPointerCapture(e.pointerId);
-    el.classList.add('drag');
-    const body = el.parentElement!.getBoundingClientRect();
-    const move = (ev: PointerEvent): void => {
-      const raw = side === 'left' ? ev.clientX - body.left : body.right - ev.clientX;
-      apply(el, Math.round(Math.min(cfg.max, Math.max(cfg.min, raw))));
-    };
-    const up = (): void => {
-      el.classList.remove('drag');
-      el.removeEventListener('pointermove', move);
-      el.removeEventListener('pointerup', up);
-      el.removeEventListener('pointercancel', up);
-      lsSet(key, String(state[side === 'left' ? 'leftW' : 'rightW']));
-    };
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', up);
-  });
-  el.addEventListener('dblclick', () => {
-    apply(el, cfg.def);
-    lsSet(key, String(cfg.def));
-  });
-  return el;
 }
 
 /** 設定を開いたまま、ほかの画面へ移ろうとしたとき。未保存の変更があれば、移らず、設定の中で、保存するかを聞く。 */
@@ -1713,8 +1827,57 @@ function togglePick(id: string): void {
   render();
 }
 
+const HISTORY_LIMIT = 100;
+const NO_RUNS: HookRun[] = [];
+const historyViewOf = createHistoryView();
+
+/** 「履歴・ログ」の絞り込みの結果。1 回の描き直しで、何度呼んでも、絞り込みは 1 回だけ（同じ入力なら、同じものを返す）。 */
+function historyView(): HistoryView {
+  return historyViewOf(state.history, state.hook.status?.recent ?? NO_RUNS, state.historyQuery, getAppLang());
+}
+
+/** 「履歴・ログ」の絞り込みの語（空なら、絞り込まない）。 */
+const historyTerms = (): string[] => historyView().terms;
+
+/** いま画面に出しているレビューの行。絞り込んでいなければ、全部。絞り込み中は、当てはまる行の、最初の historyLimit 件まで（数千行を、一度に描かない）。 */
+function displayedHistory(): ReviewSummary[] {
+  const v = historyView();
+  return v.terms.length ? v.reviews.slice(0, state.historyLimit) : state.history;
+}
+
+/** 「すべて選ぶ」: **いま画面に出している行だけ**が対象（隠れている行・まだ出していない行を、選ばない・消さない）。出している行が、全部選ばれていれば、その分を外す。 */
 function togglePickAll(): void {
-  state.picked = state.history.length > 0 && state.history.every((s) => state.picked.has(s.id)) ? new Set() : new Set(state.history.map((s) => s.id));
+  const shown = displayedHistory();
+  const allPicked = shown.length > 0 && shown.every((s) => state.picked.has(s.id));
+  const next = new Set(state.picked);
+  for (const s of shown) {
+    if (allPicked) next.delete(s.id);
+    else next.add(s.id);
+  }
+  state.picked = next;
+  render();
+}
+
+/** 観点のページの集計。履歴の配列が替わったときだけ、数え直す。 */
+let aspectStatsMemo: { src: ReviewSummary[]; stats: AspectStats } | null = null;
+function aspectStats(): AspectStats {
+  if (!aspectStatsMemo || aspectStatsMemo.src !== state.history) aspectStatsMemo = { src: state.history, stats: aggregateAspects(state.history) };
+  return aspectStatsMemo.stats;
+}
+
+/** 観点のページの「履歴」: 履歴・ログへ移り、絞り込みの入力欄に、観点名を入れる。 */
+function openHistoryOfAspect(name: string): void {
+  state.historyQuery = name;
+  state.historyLimit = HISTORY_LIMIT;
+  state.picked = prunePicks(state.picked, displayedHistory());
+  goPage('history');
+}
+
+/** 絞り込みを変えたとき。見えなくなった行の選択は、外す（見えない行を、レポートや削除に入れない）。 */
+function setHistoryQuery(q: string): void {
+  state.historyQuery = q;
+  state.historyLimit = HISTORY_LIMIT;
+  state.picked = prunePicks(state.picked, displayedHistory());
   render();
 }
 
@@ -1843,7 +2006,16 @@ function baseForm(): HTMLElement | null {
   );
 }
 
-function headerView(): HTMLElement {
+/**
+ * 見る範囲（比較元）の選択。レビューを走らせるときだけ効く設定で、このページ全体にかかるので、ページの見出しの**すぐ右**に置く
+ * （右端だと、目線の移動が大きく、選択肢の一覧が、窓の外へはみ出す）。「名前で入力」の入力欄（baseForm）は、見出しの行の下に、1 行で出る。
+ */
+function runTargetChip(): HTMLElement | null {
+  return baseChip();
+}
+
+/** ヘッダー: 左＝リポジトリとブランチ（文脈）／中＝タブ（どこを見るか）／右＝設定。使用量は観点のページ、レポートは履歴・ログのページへ移した。狭い窓では、タブが、次の行に回る（CSS）。 */
+function headerView(tabs: HTMLElement): HTMLElement {
   const active = state.registeredRepos.find((r) => r.path === state.repo);
   const activeName = active ? repoDisplayName(active) : (state.repo ? repoDisplayName({ path: state.repo }) : '');
 
@@ -1861,6 +2033,10 @@ function headerView(): HTMLElement {
       state.repo
         ? h('span', { class: 'repo-name-badge' }, renderAppIcon(activeName, state.repoIcons[state.repo], isDocPath(state.repo)), activeName)
         : h('span', { class: 'muted' }, ut().app.selectRepoLeft),
+      // いまのブランチ名（detached HEAD・Git ではないときは、出さない）
+      state.repo && state.repoBranches[state.repo]
+        ? h('span', { class: 'repo-branch', title: msg(getAppLang()).mainUi.branchTitle }, `⎇ ${state.repoBranches[state.repo]}`)
+        : null,
     ),
   );
 
@@ -1868,14 +2044,10 @@ function headerView(): HTMLElement {
   return h(
     'header',
     { class: 'topbar' },
-    iconButton('panel-left', m.toggleLeftTitle, state.leftOpen, toggleLeft),
     repoDisplay,
-    baseChip(),
+    tabs,
     h('span', { class: 'spacer' }),
-    iconButton('chart', m.usageTitle, !!state.usage, () => void toggleUsage(), m.usageBtn),
-    iconButton('report', m.reportTitle, !!state.report, () => void toggleReport(), m.reportBtn),
     iconButton('gear', m.settingsTitle, !!state.settings, toggleSettings, m.settingsBtn),
-    iconButton('panel-right', m.toggleRightTitle, state.rightOpen, toggleRight),
   );
 }
 
@@ -1922,16 +2094,25 @@ async function runBatch(): Promise<void> {
   if (!chosen.length) return;
   b.confirming = false;
   b.last = null;
+  state.batchCounts = {};
+  state.batchCountsReady = false;
+  state.batchCountsError = '';
   const run = { ids: chosen.map((r) => r.id), index: 0, stop: false, results: [] as BatchResult[] };
   b.run = run;
   render();
   for (const [i, r] of chosen.entries()) {
     if (run.stop) break;
     run.index = i;
+    const beforeId = state.selected?.id ?? null; // 実行の前に開いていた結果（前の結果と、今回の結果を、取り違えないため）
     await runRecipe(r.id);
     const rec = state.selected;
-    const reason = state.runError || (rec?.recipe.id === r.id ? rec.error || (rec.parse_error ? ut().app.runParseFailed(rec.parse_error) : '') : ut().app.runNoResult);
-    run.results.push({ id: r.id, title: r.title, ok: !reason, note: reason ?? '' });
+    // 今回、新しく保存した結果（実行の前に開いていた結果と、id が違う）だけを、今回の結果とする。
+    // 実行が失敗した（例外）・結果が保存されなかったときに、画面に残っている前の結果（同じ観点でも）を、今回のものにしない。
+    // 成功か失敗かの数え方と、結果の帯の id は、同じ判定を使う（「N 件成功」と、観点ごとの「失敗」が、食い違わない）
+    const fresh = !state.runError && !!rec && rec.recipe.id === r.id && rec.id !== beforeId;
+    const reason = state.runError || (fresh && rec ? rec.error || (rec.parse_error ? ut().app.runParseFailed(rec.parse_error) : '') : ut().app.runNoResult);
+    const reviewId = fresh && rec ? rec.id : undefined;
+    run.results.push({ id: r.id, reviewId, title: r.title, ok: !reason, note: reason ?? '' });
   }
   // 中止で、実行しなかった観点は、そう残す（黙って、無かったことにしない）
   for (const r of chosen.slice(run.results.length)) run.results.push({ id: r.id, title: r.title, ok: false, note: STOPPED });
@@ -1970,15 +2151,10 @@ function clearAllRecipes(): void {
 function runCheckedRecipes(): void {
   const plan = currentRunPlan();
   if (plan.block || plan.run.length === 0) return;
-  if (plan.run.some((r) => r.id === 'lint') && needsTrustNow().length > 0) {
-    state.lintConfirm = true;
-    render();
-    return;
-  }
   startCheckedRecipes();
 }
 
-function recipeBarSection(): HTMLElement {
+function recipeBarSection(tool: boolean): HTMLElement {
   const p = state.preview;
   const busy = !!state.running || !!state.batch.run;
   // 実行中は、観点を出したまま（何が走っているか見える）。終わって結果が履歴に載ったら、畳む
@@ -2042,6 +2218,9 @@ function recipeBarSection(): HTMLElement {
       estimatedTimeText: est.timeText,
       runError: state.runError,
       specSlot,
+      // 「LLM に送る内容」のカードは、なくした: 観点の指示文は、観点の区画へ、送る内容の要約は、下の操作バーの左へ
+      infoSlot: collapsed ? null : recipeInfoSection(),
+      sendSlot: collapsed ? null : sendBox(tool),
       // 比較元がすでに前回の続きなら、実行ボタンと同じなので、出さない。前回の指摘が 0 件なら、続ける相手がいないので、出さない
       ...(state.continueInfo && state.continueInfo.findings > 0 && state.continueInfo.recipeId === [...active][0] && state.base !== state.continueInfo.base && !busy
         ? {
@@ -2160,14 +2339,12 @@ function byokSection(lang: Lang = getAppLang()): HTMLElement {
   );
 }
 
-/** 実行バーの下: 選んでいる観点の中身（LLM へ送る文章・リンターの状態）。ふだんはたたむ。開閉は、画面を作り直しても残す。 */
+/** 実行バーの下: 選んでいる観点の中身（LLM へ送る文章）。ふだんはたたむ。開閉は、画面を作り直しても残す。 */
 function recipeInfoSection(): HTMLElement | null {
   const chosen = pickedRecipes(state.recipes, activeChecked());
   if (!chosen.length) return null;
   const lang = getAppLang();
   const m = msg(lang).mainUi;
-  // リンターの許可の確認（「許可して実行」）は、ここに出る。たたんだままだと、止まって見えるので、開く
-  const forceLint = state.lintConfirm && chosen.some((r) => r.kind === 'tool');
   const track = (id: string, el: HTMLDetailsElement): HTMLDetailsElement => {
     el.addEventListener('toggle', () => {
       if (el.open) state.infoOpen.add(id);
@@ -2177,7 +2354,7 @@ function recipeInfoSection(): HTMLElement | null {
   };
   const item = (r: Recipe): HTMLElement => {
     const tool = r.kind === 'tool';
-    const open = state.infoOpen.has(r.id) || (tool && forceLint);
+    const open = state.infoOpen.has(r.id);
     const recipeTitle = displayRecipeTitle(r.title, lang);
     const title = tool ? m.recipeInfoToolTitle(recipeTitle) : recipeTitle;
     const source = r.source === 'repo' ? m.recipeInfoRepoSource : '';
@@ -2188,7 +2365,7 @@ function recipeInfoSection(): HTMLElement | null {
         { class: 'recipe-info-item', ...(open ? { open: true } : {}) },
         h('summary', {}, title, source),
         h('p', { class: 'muted' }, recipeSummary(r, lang)),
-        tool ? lintBody() : h('pre', { class: 'prompt' }, r.prompt),
+        tool ? null : h('pre', { class: 'prompt' }, r.prompt),
       ),
     );
   };
@@ -2196,7 +2373,7 @@ function recipeInfoSection(): HTMLElement | null {
     '*',
     h(
       'details',
-      { class: 'recipe-info', ...(state.infoOpen.has('*') || forceLint ? { open: true } : {}) },
+      { class: 'recipe-info', ...(state.infoOpen.has('*') ? { open: true } : {}) },
       h('summary', {}, m.recipeInfoSummary(chosen.length)),
       ...chosen.map(item),
       ...state.recipeWarnings.map((w) => h('p', { class: 'note-line' }, w)),
@@ -2207,8 +2384,9 @@ function recipeInfoSection(): HTMLElement | null {
 function leftPanel(): HTMLElement {
   const lang = getAppLang();
   const acts = {
+    // リポジトリを押すと、そのリポジトリを選んで、「履歴・ログ」へ移る（そのリポジトリの、履歴と、フックの実行）
     onSelect: (repo: RegisteredRepo) => {
-      void changeRepo(repo.path);
+      void selectRepoAndOpenHistory(repo.path);
     },
     onAdd: () => {
       void chooseAndAddRepo();
@@ -2227,62 +2405,14 @@ function leftPanel(): HTMLElement {
   return h(
     'aside',
     { class: 'left' },
-    repoListPanel(visibleRepos(state.registeredRepos), state.repo, acts, state.repoIcons, addBlockedNow(), lang, Object.fromEntries(Object.entries(state.repoData).map(([path, d]) => [path, d.open]))),
+    repoListPanel(visibleRepos(state.registeredRepos), state.repo, acts, state.repoIcons, addBlockedNow(), lang, Object.fromEntries(Object.entries(state.repoData).map(([path, d]) => [path, d.open])), state.repoBranches, {
+      lastAt: Object.fromEntries(Object.entries(state.repoData).map(([path, d]) => [path, d.last_at])),
+      hooks: state.repoHooks,
+    }),
   );
 }
 
 // ── メイン上部: 観点の中身と、送る内容 ────────────────────────────────────────────────
-/** 「リンター」を選んだときの、観点の中身: どの linter が、どの状態か。名前だけでは何の linter か分からないので、言語と、今回の差分に対象があるかも出す。 */
-function lintBody(): HTMLElement {
-  const plan = state.lintPlan;
-  const m = msg(getAppLang()).mainUi;
-  const stateMap = m.lintStateText;
-  const lintItem = (i: LintItem): HTMLElement =>
-    h(
-      'li',
-      { class: `lintitem ${i.state}` },
-      h('div', {}, h('strong', {}, m.lintItemTitle(i.title, i.lang)), h('span', { class: `badge ${i.state === 'ready' ? 'okb' : 'warnb'}` }, stateMap[i.state])),
-      h('div', { class: 'muted' }, itemHitsDiff(i) ? m.lintTargetInDiff : m.lintNoTargetInDiff),
-      i.command ? h('div', { class: 'muted' }, h('code', {}, i.command)) : null,
-      i.state === 'missing' && i.hint ? h('div', { class: 'note-line' }, m.lintInstallHint(i.hint)) : null,
-    );
-  const hasCodeRunners = !!plan?.items.some((i) => i.runs_repo_code);
-  const trustNow = needsTrustNow();
-  const confirmBox = state.lintConfirm
-    ? h(
-        'div',
-        { class: 'confirm' },
-        h('p', {}, m.lintConfirmBody(trustNow)),
-        h('p', { class: 'muted' }, m.lintConfirmRemember),
-        h(
-          'div',
-          { class: 'row' },
-          h('button', { class: 'run', onclick: () => void trustAndRun() }, m.lintAllowAndRunBtn),
-          h('button', { onclick: () => void ((state.lintConfirm = false), startCheckedRecipes()) }, m.lintRunOthersBtn),
-          h('button', { onclick: () => void ((state.lintConfirm = false), render()) }, m.cancelBtn),
-        ),
-      )
-    : null;
-  return h(
-    'div',
-    {},
-    confirmBox,
-    plan && plan.items.length
-      ? h(
-          'div',
-          {},
-          h('p', { class: 'muted' }, m.lintRunningNote),
-          h('ul', { class: 'lintlist' }, ...plan.items.map(lintItem)),
-          hasCodeRunners
-            ? plan.trusted
-              ? h('p', { class: 'muted lint-trust-row' }, h('span', {}, m.lintAllowedNote), h('button', { class: 'small', onclick: () => void untrust() }, m.lintRevokeBtn))
-              : h('p', { class: 'muted lint-trust-row' }, h('span', {}, m.lintNotAllowedNote), h('button', { class: 'small run', onclick: () => void trustRepoOnly() }, m.lintAllowRepoBtn))
-            : null,
-        )
-      : h('p', { class: 'muted' }, state.preview ? m.lintNoneFound : m.lintSelectRepo),
-  );
-}
-
 /** 送る内容（見えること）。ふだんは 1 行にたたんでおく。 */
 function sendBox(isTool: boolean): HTMLElement {
   const p = state.preview;
@@ -2334,56 +2464,37 @@ function noteBox(note: string): HTMLElement {
 }
 
 // ── 右: 履歴 ──────────────────────────────────────────────────────────────────
-let pendingScrollTarget: string | null = null;
-
-function scrollToReviewCard(id: string): void {
-  if (state.selected) {
-    state.selected = null;
-  }
-  if (!state.expandedRunLogs.has(id)) {
-    state.expandedRunLogs.add(id);
-  }
-  pendingScrollTarget = `review-${id}`;
-
-  if (!state.runLogReviewCache.has(id)) {
-    state.loadingRunLogs.add(id);
-    render();
-    void (async () => {
-      try {
-        const rev = await invoke<ReviewView | null>('get_review', { id });
-        if (rev) state.runLogReviewCache.set(id, rev);
-      } finally {
-        state.loadingRunLogs.delete(id);
-        render();
-      }
-    })();
-  } else {
-    render();
-  }
-}
 
 function rightPanel(): HTMLElement {
   const lang = getAppLang();
   const m = msg(lang).mainUi;
   const scope = state.repo ? shortRepo(state.preview?.repo ?? state.repo) : m.rightPanelAllRepos;
-  const emptyText = state.repo ? m.rightPanelEmptyRepo : m.rightPanelEmptyAll;
+  const filtering = historyTerms().length > 0;
+  const emptyText = filtering ? m.historySearchNoMatch : state.repo ? m.rightPanelEmptyRepo : m.rightPanelEmptyAll;
   return h(
     'aside',
     { class: 'right' },
     historyPanel(
-      state.history,
+      displayedHistory(),
       state.selected?.id ?? null,
       state.picked,
       scope,
       state.preview?.repo ?? state.repo,
       emptyText,
       {
-        open: (id) => scrollToReviewCard(id),
-        detail: (id) => scrollToReviewCard(id),
+        open: (id) => {
+          // 開いている行をもう一度押すと、閉じる（同時に開くのは、1 件だけ）
+          if (state.selected?.id === id) {
+            state.selected = null;
+            render();
+          } else void select(id);
+        },
         toggle: togglePick,
         toggleDay: (key) => {
-          if (state.historyDays.has(key)) state.historyDays.delete(key);
-          else state.historyDays.add(key);
+          // 同時に開くのは、1 日だけ（別の日を押すと、前の日が閉じる。開いている日を押すと、閉じる）
+          const wasOpen = state.historyDays.has(key);
+          state.historyDays.clear();
+          if (!wasOpen) state.historyDays.add(key);
           render();
         },
         toggleAll: togglePickAll,
@@ -2391,12 +2502,24 @@ function rightPanel(): HTMLElement {
         remove: () => void removePicked(),
       },
       state.historyDays,
-      state.historyCollapsed,
+      false,
       () => {
         state.historyCollapsed = !state.historyCollapsed;
         render();
       },
       lang,
+      filtering,
+      filtering && historyView().reviews.length > state.historyLimit
+        ? {
+            count: historyView().reviews.length - state.historyLimit,
+            onMore: () => {
+              state.historyLimit += HISTORY_LIMIT;
+              render();
+            },
+          }
+        : undefined,
+      // 開いている行の下に、結果（アコーディオン）
+      () => (state.selected ? resultView() : null),
     ),
   );
 }
@@ -2541,6 +2664,9 @@ function triageLabels(lang: Lang): [TriageState, string][] {
 }
 
 /** `resolved` は、直し済み（対応済みの印、または、エージェントの「対応した」の申告）。直し済みの指摘には、「CLI に渡す」を出さない。 */
+/** 仕分けのボタンのアイコン。 */
+const TRIAGE_ICON: Partial<Record<TriageState, IconName>> = { fix: 'check', wait: 'clock', dismiss: 'x' };
+
 function triageControls(index: number, status: TriageState, hand: boolean, cls = 'triage', resolved = false, reviewId?: string): HTMLElement {
   const lang = getAppLang();
   const m = msg(lang).mainUi;
@@ -2548,18 +2674,15 @@ function triageControls(index: number, status: TriageState, hand: boolean, cls =
     'div',
     { class: cls },
     ...triageLabels(lang).map(([k, label]) =>
-      h(
-        'button',
-        {
-          class: `t-${k} ${status === k ? 'on' : ''}`,
-          title: status === k ? m.triageResetTitle : '',
-          // 同じ状態をもう一度押すと、未仕分けに戻す
-          onclick: (e: Event) => {
-            e.stopPropagation();
-            void setTriage(index, status === k ? 'new' : k, reviewId);
-          },
-        },
+      pillButton(
+        TRIAGE_ICON[k] ?? 'check',
         label,
+        // 同じ状態をもう一度押すと、未仕分けに戻す
+        (e: Event) => {
+          e.stopPropagation();
+          void setTriage(index, status === k ? 'new' : k, reviewId);
+        },
+        { cls: `t-${k} ${status === k ? 'on' : ''}`, title: status === k ? m.triageResetTitle : '' },
       ),
     ),
     // 直し済みの指摘は、もう渡さない
@@ -2595,7 +2718,10 @@ function findingChips(f: Finding, status: TriageState, carry: Carry | null | und
     out.push(chip(agent.verdict === 'did' ? 'did' : 'skipped', `🤖 ${verdictText}`, m.chipAgentTitle));
   }
   // 「対応」にした指摘は、まだ直していないか（未対応）、直し済みか（対応済み）を、閉じたままでも見えるようにする
-  const st = fixStateChip(status, isDoneFinding(status, note, agent), lang);
+  // エージェントが「確認して対応しなかった」と申告した指摘には、「未対応」を出さない（これから直す指摘に読めてしまう。判断は、あなたの手にある）。
+  // ただし、あなたが「対応済みにする」を付けたあとは、「対応済み」の印を出す（印が無いと、一覧の「済み」と食い違う）
+  const resolved = isDoneFinding(status, note, agent);
+  const st = agent?.verdict === 'skipped' && !resolved ? null : fixStateChip(status, resolved, lang);
   if (st) out.push(chip(st.cls, st.text, st.title));
   if (note?.memo) out.push(chip('memo', m.chipMemo, note.memo));
   // 未仕分けの指摘に付いた Carry は、「同じ指摘だ」という判定だけ（引き継ぐ仕分けは無い）。「引き継ぎ」の印は、仕分け済みのときだけ
@@ -2641,7 +2767,6 @@ function richFindingCard(reviewId: string, f: Finding, index: number, status: Tr
     }
     render();
   };
-  const loc = `${f.file || ut().app.noFile}${f.line === null ? '' : `:${f.line}`}`;
   const chips = findingChips(f, status, carry, note, agent);
   const cont = continuityChip(reviewId, carry);
   if (cont) chips.unshift(cont);
@@ -2683,43 +2808,113 @@ function richFindingCard(reviewId: string, f: Finding, index: number, status: Tr
     h('div', { class: 'fc-sub' }, open ? null : h('span', { class: 'fc-peek' }, f.detail), ...chips),
     // 「CLI に渡す」を押した直後の案内は、閉じていても、見える所に出す（押した結果が見えなくならないように）
     hand && !done ? handoffResult(index, state.handoffUi, handoffActs()) : null,
-    open
+    open ? findingBody(reviewId, f, index, status, carry, note, hand, agent, byAgent) : null,
+  );
+}
+
+/** 開いた指摘の中身（全文・引用・申告の欄・メモ・仕分けの記録）。カード（richFindingCard）と、指摘の表の、開いた行で、同じものを使う。 */
+function findingBody(reviewId: string, f: Finding, index: number, status: TriageState, carry: Carry | null | undefined, note: Note | undefined, hand: boolean, agent: AgentReport | null | undefined, byAgent: boolean): HTMLElement {
+  const loc = `${f.file || ut().app.noFile}${f.line === null ? '' : `:${f.line}`}`;
+  return h(
+    'div',
+    { class: 'fc-body' },
+    tagLine(findingTag(reviewId, index), copyText),
+    h('p', { class: 'fc-detail' }, f.detail),
+    // 引用の出どころ（パス:行）は、見出しではなく、ここ。長いパスも、切らずに折り返して全部見せる
+    h(
+      'div',
+      { class: 'fc-evrow' },
+      h('div', { class: 'f-ev-label', title: ut().detail.groundingNote }, f.verified ? msg(getAppLang()).mainUi.quoteVerified : msg(getAppLang()).mainUi.quoteNotVerified),
+      h('code', { class: 'fc-loc' }, loc),
+    ),
+    h('pre', { class: 'evidence' }, f.evidence || msg(getAppLang()).mainUi.noQuote),
+    f.spec_quote
       ? h(
           'div',
-          { class: 'fc-body' },
-          tagLine(findingTag(reviewId, index), copyText),
-          h('p', { class: 'fc-detail' }, f.detail),
-          // 引用の出どころ（パス:行）は、見出しではなく、ここ。長いパスも、切らずに折り返して全部見せる
+          { class: 'fc-spec-box' },
           h(
             'div',
-            { class: 'fc-evrow' },
-            h('div', { class: 'f-ev-label', title: ut().detail.groundingNote }, f.verified ? msg(getAppLang()).mainUi.quoteVerified : msg(getAppLang()).mainUi.quoteNotVerified),
-            h('code', { class: 'fc-loc' }, loc),
+            { class: 'f-ev-label' },
+            f.spec_verified === true
+              ? msg(getAppLang()).mainUi.specQuoteVerified
+              : f.spec_verified === false
+                ? msg(getAppLang()).mainUi.specQuoteMismatch
+                : msg(getAppLang()).mainUi.specQuoteLabel,
           ),
-          h('pre', { class: 'evidence' }, f.evidence || msg(getAppLang()).mainUi.noQuote),
-          f.spec_quote
-            ? h(
-                'div',
-                { class: 'fc-spec-box' },
-                h(
-                  'div',
-                  { class: 'f-ev-label' },
-                  f.spec_verified === true
-                    ? msg(getAppLang()).mainUi.specQuoteVerified
-                    : f.spec_verified === false
-                      ? msg(getAppLang()).mainUi.specQuoteMismatch
-                      : msg(getAppLang()).mainUi.specQuoteLabel,
-                ),
-                h('pre', { class: 'spec-quote' }, f.spec_quote),
-                f.spec_source ? h('div', { class: 'f-ev-label spec-source' }, msg(getAppLang()).mainUi.specQuoteSource(f.spec_source)) : null,
-              )
-            : null,
-          carryNote(carry),
-          hand ? agentBox(agent, when, showNowDiff) : null,
-          handlingBox(index, status, note, byAgent, reviewId),
+          h('pre', { class: 'spec-quote' }, f.spec_quote),
+          f.spec_source ? h('div', { class: 'f-ev-label spec-source' }, msg(getAppLang()).mainUi.specQuoteSource(f.spec_source)) : null,
         )
       : null,
-  );
+    carryNote(carry),
+    hand ? agentBox(agent, when, showNowDiff) : null,
+    handlingBox(index, status, note, byAgent, reviewId, agent),
+        );
+}
+
+/** 指摘の表の、行を開閉する。同時に開くのは 1 件だけ（別の行を押すと、前の行が閉じる。開いている行を押すと、閉じる）。 */
+function toggleFindingOpen(reviewId: string, index: number): void {
+  const key = `${reviewId}:${index}`;
+  const wasOpen = state.expandedFindings.has(key) || (state.selected?.id === reviewId && state.expanded.has(index));
+  for (const k of [...state.expandedFindings]) if (k.startsWith(`${reviewId}:`)) state.expandedFindings.delete(k);
+  if (state.selected?.id === reviewId) state.expanded.clear();
+  state.openCards.clear();
+  if (!wasOpen) {
+    state.expandedFindings.add(key);
+    if (state.selected?.id === reviewId) state.expanded.add(index);
+  }
+  render();
+}
+
+/** 結果の指摘を、表にする。並びは、対応済みを下・重大度の高い順。行の下に開く詳細は、カードと同じ部品。 */
+function findingsTableFor(r: ReviewView): HTMLElement {
+  const lang = getAppLang();
+  const labels = new Map(triageLabels(lang));
+  const rows: FindingRow[] = findingOrder(r.findings.length, (i) => isDoneFinding(r.triage[i] ?? 'new', r.finding_notes?.[i], r.agent_reports?.[i]), (i) => r.findings[i].severity)
+    .filter((i) => shownByContinuity(continuityOf(r), state.continuity, i))
+    .map((i) => {
+      const f = r.findings[i];
+      const status = r.triage[i] ?? 'new';
+      const note = r.finding_notes?.[i];
+      const agent = r.agent_reports?.[i];
+      const carry = r.carries?.[i];
+      const byAgent = agentDone(agent, status);
+      const done = isDoneFinding(status, note, byAgent ? agent : null);
+      const key = `${r.id}:${i}`;
+      const open = state.expandedFindings.has(key) || (state.selected?.id === r.id && state.expanded.has(i));
+      const chips = findingChips(f, status, carry, note, agent);
+      const cont = continuityChip(r.id, carry);
+      if (cont) chips.unshift(cont);
+      // 判断の列には、申告・対応済み・未対応・メモの印。それ以外（根拠不一致・規則・引き継ぎ）は、見出しの下
+      const isStatusChip = (c: HTMLElement): boolean => ['did', 'skipped', 'open', 'memo'].some((k) => c.classList.contains(k));
+      return {
+        index: i,
+        severity: f.severity,
+        status,
+        verified: f.verified,
+        done,
+        open,
+        no: findingNo(i, findingTag(r.id, i)),
+        sev: h('span', { class: `badge fc-sev sev-${f.severity}`, title: ut().app.severityTitle(f.severity), 'aria-label': ut().app.severityAria(f.severity) }, `${SEV_ICON[f.severity] ?? '●'} ${f.severity}`),
+        statusPill: h('span', { class: `fpill fp-${status}` }, labels.get(status) ?? msg(lang).mainUi.findingTable.untriaged),
+        statusChips: chips.filter(isStatusChip),
+        title: f.title || ut().app.noTitle,
+        peek: f.detail,
+        subChips: chips.filter((c) => !isStatusChip(c)),
+        loc: `${f.file || ut().app.noFile}${f.line === null ? '' : `:${f.line}`}`,
+        onToggle: () => toggleFindingOpen(r.id, i),
+        detail: open
+          ? h(
+              'div',
+              { class: 'fdetail-in' },
+              // 仕分けのボタンは、表の行ではなく、開いた詳細の中（一覧で、押し間違えて、仕分けが変わらないように）。「対応した」と申告された指摘は、読むだけ
+              done ? null : triageControls(i, status, true, 'triage fc-triage', false, r.id),
+              !done ? handoffResult(i, state.handoffUi, handoffActs()) : null,
+              findingBody(r.id, f, i, status, carry, note, true, agent, byAgent),
+            )
+          : null,
+      } satisfies FindingRow;
+    });
+  return findingsTable(rows, lang);
 }
 
 function findingCard(reviewId: string, f: Finding, index: number, status: TriageState, carry?: Carry | null, compact = false, note?: Note, hand = false, agent?: AgentReport | null): HTMLElement {
@@ -2778,7 +2973,7 @@ function findingCard(reviewId: string, f: Finding, index: number, status: Triage
     done ? null : triage,
     hand && !done ? handoffResult(index, state.handoffUi, handoffActs()) : null,
     hand ? agentBox(agent, when, showNowDiff) : null,
-    compact ? null : handlingBox(index, status, note, done),
+    compact ? null : handlingBox(index, status, note, done, undefined, agent),
   );
 }
 
@@ -2792,7 +2987,7 @@ function triageStamp(status: TriageState, note?: Note): string {
 }
 
 /** 対応メモと、「対応済み」。成果物のレポートに載る、「いつ・どう対応したか」の記録。 */
-function handlingBox(index: number, status: TriageState, note?: Note, agentDone = false, reviewId?: string): HTMLElement {
+function handlingBox(index: number, status: TriageState, note?: Note, agentDone = false, reviewId?: string, agent?: AgentReport | null): HTMLElement {
   const m = msg(getAppLang()).mainUi;
   // エージェントが「対応した」と申告したものは、申告が、その記録になる。メモの入力と「対応済みにする」は、出さない
   // （すでに書いたメモと、対応済みの時刻は、読むだけで残す）
@@ -2825,13 +3020,28 @@ function handlingBox(index: number, status: TriageState, note?: Note, agentDone 
       ? h(
           'div',
           { class: 'row done-row' },
-          h('button', {
-            class: `small done ${done !== null ? 'on' : ''}`,
-            onclick: (e: Event) => {
+          pillButton(
+            'check',
+            done !== null ? m.doneRevertBtn : m.markDoneBtn,
+            (e: Event) => {
               e.stopPropagation();
               void toggleDone(index, done === null, reviewId);
             },
-          }, done !== null ? m.doneRevertBtn : m.markDoneBtn),
+            { cls: `done ${done !== null ? 'on' : ''}` },
+          ),
+          // エージェントが「対応しなかった」と申告した、まだ「対応」の指摘にだけ。押すと「無視」にして、メモに「誤検知」と残す（押すのは、あなた）。
+          // 「対応済みにする」のすぐ隣に置く
+          agent?.verdict === 'skipped'
+            ? pillButton(
+                'ban',
+                m.falsePositiveBtn,
+                (e: Event) => {
+                  e.stopPropagation();
+                  void markFalsePositive(index, note?.memo ?? '', reviewId);
+                },
+                { title: m.falsePositiveTitle, cls: 'false-positive' },
+              )
+            : null,
           done !== null ? h('span', { class: 'muted' }, ut().app.doneStamp(when(done), note?.done_head ? note.done_head.slice(0, 7) : '')) : null,
         )
       : null,
@@ -3119,198 +3329,149 @@ function relatedSection(rel: Related | null): HTMLElement | null {
   );
 }
 
-function runLogReviewCard(s: ReviewSummary, lang: Lang): HTMLElement {
-  const m = msg(lang).mainUi;
-  const chip = (cls: string, label: string) => h('span', { class: `badge ${cls}` }, label);
-  const isExpanded = state.expandedRunLogs.has(s.id);
-  const isLoading = state.loadingRunLogs.has(s.id);
-  const cachedReview = state.runLogReviewCache.get(s.id);
-
-  const handleToggle = (e?: Event) => {
-    if (e) e.stopPropagation();
-    if (state.expandedRunLogs.has(s.id)) {
-      state.expandedRunLogs.delete(s.id);
-      render();
-    } else {
-      state.expandedRunLogs.add(s.id);
-      const hasCache = state.runLogReviewCache.has(s.id);
-      if (!hasCache) {
-        state.loadingRunLogs.add(s.id);
-        render();
-      }
-      void (async () => {
-        try {
-          const rev = await invoke<ReviewView | null>('get_review', { id: s.id });
-          if (rev) state.runLogReviewCache.set(s.id, rev);
-        } finally {
-          if (!hasCache) state.loadingRunLogs.delete(s.id);
-          render();
-        }
-      })();
-    }
-  };
-
-  // 展開時の詳細コンテンツ（指摘一覧）
-  let expandedContent: HTMLElement | null = null;
-  if (isExpanded) {
-    if (isLoading) {
-      expandedContent = h('div', { class: 'runlog-card-detail loading' }, h('span', { class: 'muted' }, '読み込み中…'));
-    } else if (cachedReview) {
-      const findingsList = cachedReview.findings.length
-        ? cachedReview.findings.map((f, i) =>
-            findingCard(
-              cachedReview.id,
-              f,
-              i,
-              cachedReview.triage[i] ?? 'new',
-              cachedReview.carries?.[i],
-              false,
-              cachedReview.finding_notes?.[i],
-              true,
-              cachedReview.agent_reports?.[i],
-            ),
-          )
-        : [h('p', { class: 'muted runlog-no-findings' }, '指摘はありませんでした')];
-
-      expandedContent = h(
-        'div',
-        { class: 'runlog-card-detail', onclick: (e: Event) => e.stopPropagation() },
-        h('div', { class: 'runlog-detail-findings findings' }, ...findingsList),
-      );
-    } else {
-      expandedContent = h(
-        'div',
-        { class: 'runlog-card-detail error', onclick: (e: Event) => e.stopPropagation() },
-        h('p', { class: 'muted runlog-load-error' }, 'レビュー詳細を取得できませんでした。'),
-      );
-    }
-  }
-
+/** 4 つのページの先頭に付ける、共通の見出し（タイトル・補足・右側の操作）。 */
+function pageHeader(title: string | Node, opts: { note?: string; actions?: Node | null; inline?: Node | null } = {}): HTMLElement {
   return h(
-    'div',
-    {
-      class: `runlog-card ${isExpanded ? 'expanded' : ''}`,
-      id: `review-${s.id}`,
-      onclick: () => handleToggle(),
-    },
-    h(
-      'div',
-      { class: 'runlog-card-head' },
-      h(
-        'div',
-        { class: 'runlog-card-meta' },
-        h('span', { class: 'muted runlog-time' }, formatWhen(s.created_at, lang)),
-        h('strong', { class: 'runlog-title' }, reviewName(s.recipe_title, s.seq, lang)),
-        s.failed ? chip('bad', msg(lang).historyView.failedBadge) : chip('ok', '完了'),
-        h('span', { class: 'muted' }, s.provider_label),
-      ),
-      h(
-        'div',
-        { class: 'runlog-card-actions' },
-        h(
-          'span',
-          { class: `runlog-findings-badge ${s.findings > 0 ? 'has-findings' : ''}` },
-          msg(lang).historyView.findingsCount(s.findings),
-        ),
-        h(
-          'button',
-          { class: 'small primary', onclick: (e: Event) => handleToggle(e) },
-          isExpanded ? m.closeDetailBtn : m.viewDetailBtn,
-        ),
-      ),
-    ),
-    s.counts ? countsLine(s.counts, lang) : null,
-    expandedContent,
+    'header',
+    { class: 'page-head' },
+    h('h2', { class: 'page-title' }, title),
+    // 見出しのすぐ右（目線が、移らない位置）。右端の操作（actions）とは、別
+    opts.inline ? h('div', { class: 'page-inline' }, opts.inline) : null,
+    opts.note ? h('span', { class: 'muted page-note' }, opts.note) : null,
+    h('span', { class: 'spacer' }),
+    opts.actions ?? null,
   );
 }
 
-function runLogFeedView(): HTMLElement {
+/** 「履歴・ログ」の「更新」「すべて選ぶ」と同じ、丸いボタン（左に、丸いアイコン）。カードの操作も、これにそろえる。 */
+function pillButton(ic: IconName, label: string, onclick: (e: Event) => void, o: { title?: string; cls?: string } = {}): HTMLElement {
+  return h('button', { class: `hbtn ${o.cls ?? ''}`.trim(), type: 'button', title: o.title ?? '', onclick }, h('span', { class: 'hbtn-ic' }, icon(ic, 12)), label);
+}
+
+function runLogRefreshButton(): HTMLElement {
+  const hm = msg(getAppLang()).hookUi;
+  return h(
+    'button',
+    {
+      class: 'hbtn spin',
+      disabled: state.hook.busy,
+      onclick: () => {
+        void loadHook();
+        void refreshHistory();
+      },
+    },
+    h('span', { class: 'hbtn-ic' }, icon('refresh', 12)),
+    hm.refresh,
+  );
+}
+
+/**
+ * 「履歴・ログ」の絞り込みの入力欄（1 つ）。スペース区切りの複数語を、すべて満たす行だけを残す。
+ * 日本語入力の変換中は、絞り込まない（確定してから）。再描画で、欄の中身・カーソルが飛ばないよう、render() が、フォーカスを戻す。
+ */
+function historySearchBox(): HTMLElement {
+  const lang = getAppLang();
+  const m = msg(lang).mainUi;
+  const view = historyView();
+  const terms = view.terms;
+  const total = state.history.length + (state.hook.status?.recent?.length ?? 0);
+  const shown = view.reviews.length + view.hooks.length;
+  const input = h('input', {
+    id: 'history-query',
+    class: 'hsearch-input',
+    type: 'text',
+    value: state.historyQuery,
+    placeholder: m.historySearchPlaceholder,
+    'aria-label': m.historySearchLabel,
+    autocomplete: 'off',
+    spellcheck: 'false',
+    oninput: (e: Event) => {
+      if ((e as InputEvent).isComposing) return;
+      setHistoryQuery((e.target as HTMLInputElement).value);
+    },
+    oncompositionend: (e: Event) => setHistoryQuery((e.target as HTMLInputElement).value),
+  }) as HTMLInputElement;
+  return h(
+    'div',
+    { class: 'hsearch' },
+    h(
+      'div',
+      { class: 'hsearch-box' },
+      input,
+      state.historyQuery
+        ? h('button', { class: 'hsearch-clear', type: 'button', title: m.historySearchClear, 'aria-label': m.historySearchClear, onclick: () => setHistoryQuery('') }, '✕')
+        : null,
+    ),
+    terms.length ? h('span', { class: 'hsearch-count muted' }, m.historySearchCount(shown, total)) : null,
+  );
+}
+
+/**
+ * 「履歴・ログ」のページの上に出す、フックの実行（新しい順）。レビューの履歴と、同じ書式の行。
+ * 押すと、観点ごとの内訳と終わりのメッセージが、行の下に開く。フックの実行も、読めない行の知らせも無ければ、出さない。
+ */
+function hookRunsSection(): HTMLElement | null {
   const lang = getAppLang();
   const m = msg(lang).mainUi;
   const hm = msg(lang).hookUi;
-
-  const hookRuns = state.hook.status?.recent ?? [];
-  const historyItems = state.history;
-
-  const head = h(
-    'div',
-    { class: 'runlog-head' },
-    h('h3', {}, hm.lastRunTitle),
-    h('span', { class: 'spacer' }),
-    h(
-      'button',
-      {
-        class: 'small',
-        disabled: state.hook.busy,
-        onclick: () => {
-          void loadHook();
-          void refreshHistory();
-        },
-      },
-      hm.refresh,
-    ),
-  );
-
-  const unreadableNote = state.hook.status?.log_unreadable && state.hook.status.log_unreadable > 0
-    ? h('p', { class: 'err hooklog-unreadable' }, hm.logUnreadable(state.hook.status.log_unreadable))
-    : null;
-
-  const empty = !hookRuns.length && !historyItems.length;
-  if (empty) {
-    return h(
-      'div',
-      { class: 'result runlog-feed' },
-      head,
-      unreadableNote,
-      h('p', { class: 'muted' }, m.resultEmpty),
-    );
-  }
-
-  const hookCards = hookRuns.map((r) => runLogView(r, lang));
-
-  // 履歴レビューを日付ごとにグルーピング
-  const groups: { key: string; label: string; items: ReviewSummary[] }[] = [];
-  for (const s of historyItems) {
-    const key = dayKey(s.created_at);
-    const last = groups[groups.length - 1];
-    if (last && last.key === key) {
-      last.items.push(s);
-    } else {
-      groups.push({ key, label: dayLabel(s.created_at, lang), items: [s] });
-    }
-  }
-
-  const reviewGroupSections = groups.map((g) =>
-    h(
-      'div',
-      { class: 'runlog-day-group' },
-      h(
-        'div',
-        { class: 'runlog-day-header' },
-        h('span', { class: 'runlog-day-label' }, g.label),
-        h('span', { class: 'muted runlog-day-count' }, `(${g.items.length})`),
-      ),
-      h('div', { class: 'runlog-day-cards' }, ...g.items.map((s) => runLogReviewCard(s, lang))),
-    ),
-  );
-
+  const runs = historyView().hooks;
+  const unreadable = state.hook.status?.log_unreadable ?? 0;
+  // 読み取りに失敗したとき（記録の読み取りエラーなど）。「実行なし」と見分けがつくように、欄を出して、理由を見せる
+  const loadError = state.hook.loadError;
+  if (!runs.length && unreadable <= 0 && !loadError) return null;
   return h(
     'div',
-    { class: 'result runlog-feed' },
-    head,
-    unreadableNote,
-    ...hookCards,
-    ...reviewGroupSections,
+    { class: 'hday hookruns-section' },
+    h('div', { class: 'hday-h static' }, `${m.hookRunsHeading} (${runs.length})`),
+    loadError ? h('p', { class: 'err hooklog-load-error' }, hm.refreshFailed(loadError)) : null,
+    unreadable > 0 ? h('p', { class: 'err hooklog-unreadable' }, hm.logUnreadable(unreadable)) : null,
+    runs.length
+      ? h(
+          'ul',
+          { class: 'history' },
+          ...runs.map((r) =>
+            hookRunRow(r, lang, {
+              expanded: state.expandedHookRuns.has(r.run),
+              onToggle: () => {
+                if (state.expandedHookRuns.has(r.run)) state.expandedHookRuns.delete(r.run);
+                else state.expandedHookRuns.add(r.run);
+                render();
+              },
+            }),
+          ),
+        )
+      : null,
   );
 }
 
 /** 結果（指摘・差分・送った内容・応答・詳細）。 */
+/** 結果のページの下の、折りたたみ「実行の記録」。開いたときにだけ、中身を作る（差分も、その中で、開いたときにだけ取り出す）。 */
+function runRecord(r: ReviewView, lang: Lang): HTMLElement {
+  const m = msg(lang).mainUi;
+  const det = h('details', { class: 'rld-record' }, h('summary', {}, m.runRecordSummary)) as HTMLDetailsElement;
+  const fill = (): void => {
+    if (!det.querySelector('.rld')) det.append(runLogDetail(r, lang));
+  };
+  det.addEventListener('toggle', () => {
+    if (det.open) fill();
+  });
+  return det;
+}
+
+/** 結果の注記（関連コードから除いたもの など）。2 件以上は、1 行に畳む（結果が、画面の外へ押し出されないように）。 */
+function notesBlock(notes: readonly string[], lang: Lang): HTMLElement | null {
+  if (notes.length === 0) return null;
+  if (notes.length === 1) return h('p', { class: 'note-line' }, notes[0]);
+  return h('details', { class: 'note-fold' }, h('summary', {}, msg(lang).mainUi.batchResults.notesSummary(notes.length)), ...notes.map((n) => h('p', { class: 'note-line' }, n)));
+}
+
 function resultView(): HTMLElement {
   const r: ReviewView | null = state.selected;
   const lang = getAppLang();
   const m = msg(lang).mainUi;
   if (!r) {
-    return runLogFeedView();
+    // 結果のページは、結果を開いているときだけ（render が、来たページへ戻す）。ここへは来ない
+    return h('div', { class: 'result empty' });
   }
   if (isRecordTab(state.tab)) state.recordSub = state.tab;
   const tabs: [Tab, string, boolean][] = [
@@ -3318,31 +3479,54 @@ function resultView(): HTMLElement {
     ['diff', m.tabDiff, state.tab === 'diff'],
     [state.recordSub, m.tabRecord, isRecordTab(state.tab)],
   ];
-  const backBtn = h(
-    'button',
-    {
-      class: 'small linkish back-to-log-btn',
-      title: m.backToLog,
-      onclick: () => {
-        state.selected = null;
-        render();
-      },
-    },
-    m.backToLog,
-  );
+  // 3 つの出し方: 履歴・ログの行の下（簡易版・行を押すと閉じる）／結果のページ（フル版・「← 履歴・ログ」で戻る）／新規レビューの下（フル版・「✕ 結果を閉じる」）
+  const compact = state.page === 'history';
+  const onResultPage = state.page === 'result';
+  const ft = m.findingTable;
+  const closeBtn = compact
+    ? null
+    : onResultPage
+      ? pillButton(
+          'arrow-left',
+          ft.backToHistory,
+          backToHistoryList, // 開いている結果（state.selected）は、そのまま。履歴・ログの、この行が、開いたまま
+          { title: ft.backToHistoryTitle, cls: 'back-to-log-btn' },
+        )
+      : pillButton(
+          'x',
+          m.closeResult.replace(/^[←✕]\s*/, ''),
+          () => {
+            state.selected = null;
+            render();
+          },
+          { title: m.closeResult, cls: 'back-to-log-btn' },
+        );
   const head = h(
     'div',
     { class: 'd-head' },
     h(
       'div',
       { class: 'row dhead-row' },
-      backBtn,
-      h('h2', {}, `${reviewName(r.recipe.title, r.seq)} — ${shortRepo(r.repo)}`),
+      closeBtn,
+      // 履歴・ログの行の下では、行に名前が出ているので、見出しは出さない
+      compact ? null : h('h2', {}, `${reviewName(r.recipe.title, r.seq)} — ${shortRepo(r.repo)}`),
       h('span', { class: 'spacer' }),
-      h('button', { class: 'small', title: m.reportThisReviewTitle, onclick: () => void openReportFor([r.id]) }, m.reportThisReviewBtn),
+      compact
+        ? pillButton(
+            'expand',
+            ft.openPageBtn,
+            openResultPage,
+            { title: ft.openPageTitle, cls: 'open-page-btn' },
+          )
+        : null,
+      pillButton('report', m.reportThisReviewBtn, () => void openReportFor([r.id]), { title: m.reportThisReviewTitle, cls: 'report-this-btn' }),
     ),
     // 見出しは、観点とリポジトリだけ。日時・LLM・モデル・所要時間・HEAD・差分・比較元は、履歴の行と、「詳細」タブにある
   );
+  // 結果のページだけ、上に、実行の情報（状態・モデル・観点・入力トークン・所要時間）
+  const info = onResultPage
+    ? runInfoCards({ failed: !!(r.error || r.parse_error), model: r.model, aspect: reviewName(r.recipe.title, r.seq, lang), inputTokens: r.usage.input_tokens, durationText: fmtSeconds(r.duration_ms, lang) }, lang)
+    : null;
   const nav = h(
     'nav',
     { class: 'tabs' },
@@ -3362,32 +3546,56 @@ function resultView(): HTMLElement {
       )
     : null;
 
+  // 指摘の表（対応済みは、下に置く。「対応済みにする」を押した直後に、下へ移る）と、その上の集計の帯
+  // 集計の帯（指摘・high・medium・low のカードと、判断の内訳）→ 一括の操作の行（フル版だけ）→ 表。一括の操作は、カードの下
+  const findingsBlock = (summaryCompact: boolean): (HTMLElement | null)[] => [
+    findingsSummary(findingStats(r), summaryCompact, lang),
+    !summaryCompact && r.findings.length ? handoffBar(r, true) : null,
+    r.findings.length ? findingsTableFor(r) : null,
+  ];
+  const prevTitle = previousSeq(r) ? msg(getAppLang()).mainUi.continuity.panelTitle(reviewName(r.recipe.title, previousSeq(r))) : undefined;
+
+  // 履歴・ログから開いた結果: タイトルの下に指摘のカード、その下に「前回」（タブ・「すべて開く」「取り込む」の行・まとめて CLI に渡す欄は無い。差分・送った内容は、ログで見る）
+  if (compact) {
+    return h(
+      'div',
+      { class: 'result result-compact' },
+      head,
+      r.error ? h('p', { class: 'err' }, h('span', {}, m.execFailed(r.error))) : null,
+      notesBlock(r.notes ?? [], lang),
+      r.parse_error ? h('p', { class: 'err' }, m.parseFailed(r.parse_error)) : null,
+      // 仕分け・メモの保存に失敗した理由（履歴・ログには、ほかに出す場所が無い）
+      state.handlingError ? h('p', { class: 'err handling-error' }, state.handlingError) : null,
+      !r.error && !r.parse_error && !r.findings.length ? h('p', { class: 'summary' }, m.noFindings) : null,
+      ...findingsBlock(true),
+      // 「前回」の帯と変化は、指摘の表の下（説明が長いので、指摘を先に見せる）
+      continuityBand(r),
+      fatesPanel(filteredFates(r, continuityOf(r), state.continuity), prevTitle),
+      // 実行の記録（モデル・トークン・所要時間・入力・差分）。折りたたみ。開いたときにだけ、中身を作る
+      runRecord(r, lang),
+    );
+  }
+
   let body: HTMLElement;
   if (state.tab === 'findings') {
-    const canRerun = canTrustRerun(r.recipe.id, r.error, state.lintPlan);
     body = h(
       'div',
       {},
       r.error
         ? h(
             'p',
-            { class: canRerun ? 'err err-row' : 'err' },
+            { class: 'err' },
             h('span', {}, m.execFailed(r.error)),
-            canRerun
-              ? h('button', { class: 'small run', onclick: () => void trustAndRerunLint() }, m.allowAndRerunBtn)
-              : null,
           )
         : null,
-      ...(r.notes ?? []).map((n) => h('p', { class: 'note-line' }, n)),
+      notesBlock(r.notes ?? [], lang),
       r.parse_error ? h('p', { class: 'err' }, m.parseFailed(r.parse_error)) : null,
       !r.error && !r.parse_error && !r.findings.length ? h('p', { class: 'summary' }, m.noFindings) : null,
-      r.findings.length ? handoffBar(r, true) : null,
+      state.handlingError ? h('p', { class: 'err handling-error' }, state.handlingError) : null,
+      ...findingsBlock(false),
+      // 「前回」の帯と変化は、指摘の表の下（履歴・ログから開いた結果と同じ並び）
       continuityBand(r),
-      fatesPanel(filteredFates(r, continuityOf(r), state.continuity), previousSeq(r) ? msg(getAppLang()).mainUi.continuity.panelTitle(reviewName(r.recipe.title, previousSeq(r))) : undefined),
-      // 対応済みは、下に置く（「対応済みにする」を押した直後に、下へ移る）
-      ...findingOrder(r.findings.length, (i) => isDoneFinding(r.triage[i] ?? 'new', r.finding_notes?.[i], r.agent_reports?.[i]), (i) => r.findings[i].severity)
-        .filter((i) => shownByContinuity(continuityOf(r), state.continuity, i))
-        .map((i) => findingCard(r.id, r.findings[i], i, r.triage[i] ?? 'new', r.carries?.[i], false, r.finding_notes?.[i], true, r.agent_reports?.[i])),
+      fatesPanel(filteredFates(r, continuityOf(r), state.continuity), prevTitle),
       r.findings.length ? handoffPreview(handoffInfo(r), state.handoffUi, handoffActs(), state.agents) : null,
     );
   } else if (state.tab === 'diff') {
@@ -3420,7 +3628,7 @@ function resultView(): HTMLElement {
     body = detailPanel(r, { when, dur, num, base: baseLabel(r.snapshot.base) });
   }
 
-  return h('div', { class: 'result' }, head, nav, subnav, body);
+  return h('div', { class: 'result' }, head, info, nav, subnav, body);
 }
 
 function detailView(): HTMLElement {
@@ -3484,62 +3692,192 @@ function detailView(): HTMLElement {
   if (state.usage) {
     return h('main', { class: 'detail' }, usagePanel(state.usage, { setPeriod: setUsagePeriod, close: () => ((state.usage = null), render()) }, lang));
   }
+  // 設定・レポート・使用量を開いていないときは、上部タブで選んだページ
+  const pm = msg(lang).mainUi;
+  if (state.page === 'repos') {
+    // 切り替えの失敗・ブランチやフックを読めなかった理由は、見出しの下に出す（前の値は、残っている）
+    const problems = [state.repoMsg.kind === 'err' ? state.repoMsg.text : '', ...state.repoAuxErrors].filter(Boolean);
+    return h(
+      'main',
+      { class: 'detail page page-aside' },
+      pageHeader(pm.pageTabRepos),
+      ...problems.map((p) => h('p', { class: 'err repo-page-error' }, p)),
+      leftPanel(),
+    );
+  }
+  if (state.page === 'aspects') {
+    const tools = new Set(state.recipes.filter((r) => r.kind === 'tool').map((r) => r.title));
+    return h(
+      'main',
+      { class: 'detail page page-aside' },
+      pageHeader(pm.pageTabAspects, { actions: pillButton('chart', msg(lang).mainUi.usageBtn, () => void toggleUsage(), { title: msg(lang).mainUi.usageTitle, cls: 'usage-open-btn' }) }),
+      state.historyError ? h('p', { class: 'err history-load-error' }, state.historyError) : null,
+      aspectsPanel(aspectStats(), state.history.length, lang, tools, openHistoryOfAspect),
+    );
+  }
+  if (state.page === 'history') {
+    const n = state.history.length;
+    return h(
+      'main',
+      { class: 'detail page page-aside' },
+      pageHeader(n ? `${pm.pageTabHistory} (${n})` : pm.pageTabHistory, {
+        actions: h('div', { class: 'page-actions' }, pillButton('report', msg(lang).mainUi.reportBtn, () => void toggleReport(), { title: msg(lang).mainUi.reportTitle, cls: 'report-open-btn' }), runLogRefreshButton()),
+      }),
+      state.historyError ? h('p', { class: 'err history-load-error' }, state.historyError) : null,
+      historySearchBox(),
+      hookRunsSection(),
+      rightPanel(),
+    );
+  }
+  if (state.page === 'result') {
+    // 見出しは、パンくず（履歴・ログ › 観点名 ①）。「履歴・ログ」を押すと、戻る。深い階層に入ったことが、見えるように
+    const sel = state.selected;
+    const crumb = h(
+      'span',
+      { class: 'crumb' },
+      h('button', { class: 'crumb-link', type: 'button', onclick: backToHistoryList }, pm.pageTabHistory),
+      h('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '›'),
+      h('span', { class: 'crumb-here' }, sel ? reviewName(sel.recipe.title, sel.seq, lang) : ''),
+    );
+    return h('main', { class: 'detail page' }, pageHeader(crumb), resultView());
+  }
   const r = currentRecipe();
   const tool = r ? r.kind === 'tool' : false;
-  // 実行バーと「送る内容」は、1 枚のカードにまとめる（指摘を、できるだけ上から始める）
-  const bar = recipeBarSection();
-  if (!bar.classList.contains('recipe-bar-folded')) {
-    bar.append(h('div', { class: 'bar-foot' }, recipeInfoSection(), sendBox(tool)));
-  }
-  return h('main', { class: 'detail' }, bar, resultView());
+  // 実行バーと「送る内容」は、1 枚のカードにまとめる
+  const bar = recipeBarSection(tool);
+  // 実行した直後の結果は、実行バーの下に出す（そこへスクロールする）。履歴・ログで開いた結果は、行の下
+  // 実行中（1 観点でも、まとめてでも）は、結果を見せない（終わった観点の結果が、次々と下に出て、切り替わるのを避ける）。終わったら、最後の結果を出す
+  const busy = !!state.running || !!state.batch.run;
+  const below = state.selected && !busy ? h('div', { class: 'result-anchor' }, resultView()) : null;
+  return h('main', { class: 'detail page' }, pageHeader(pm.pageTabNewReview, { inline: runTargetChip() }), baseForm(), bar, batchResultsFor(), below);
 }
+
+/** まとめて実行（2 観点以上）が終わったあとの、結果の帯。いま開いている結果が、その実行の 1 つのときだけ出す（結果を閉じたら、消える）。 */
+function batchResultsFor(): HTMLElement | null {
+  const last = state.batch.last;
+  const sel = state.selected;
+  // 実行中は、出さない。終わったあとは、結果を閉じても、次の実行か、「✕」で消すまで、残す（終わった一覧へ、いつでも戻れる）
+  if (!last || last.length < 2 || state.batch.run || state.running) return null;
+  const lang = getAppLang();
+  const items: BatchItem[] = last.map((x) => {
+    const s = x.reviewId ? state.history.find((h) => h.id === x.reviewId) : undefined;
+    const live = x.reviewId ? state.batchCounts[x.reviewId] : undefined; // 自動で更新している件数があれば、それを使う
+    // 一度、件数を読めたあとで、返ってこなかったレビューは、履歴から消えた（履歴の古い値に、黙って戻さない）
+    const removed = !!x.reviewId && state.batchCountsReady && !live;
+    const counts = removed ? null : live ? live.counts : (s?.counts ?? null);
+    return {
+      reviewId: removed ? undefined : x.reviewId,
+      removed,
+      name: reviewName(s?.recipe_title ?? x.title, s?.seq ?? null, lang),
+      findings: removed ? null : live ? live.findings : s ? s.findings : null,
+      todo: counts ? counts.open + (counts.pending ?? 0) : null,
+      counts,
+      ok: x.ok,
+      stopped: !x.ok && x.note === STOPPED,
+    };
+  });
+  return batchResultsBar(
+    items,
+    batchSummary(last, lang),
+    sel?.id ?? null,
+    state.batchCountsError,
+    {
+      select: (id) => void select(id),
+      openHistory: () => goPage('history'),
+      dismiss: () => {
+        state.batch.last = null;
+        render();
+      },
+    },
+    lang,
+  );
+}
+
+/** 前回の描画で開いていたページ。ページが変わったときは、スクロール位置を引き継がない。 */
+let lastRenderedPage: Page | null = null;
+/** 「ページで開く」の直前の、履歴・ログのスクロール位置。戻ったときに、戻す。 */
+let historyScroll = 0;
+/** 結果のページから戻った直後の描画で、さっきの行へスクロールして、光らせる。 */
+let returnToRow = false;
+
+/** 履歴・ログから、結果のページへ（現在のスクロール位置を、覚える）。 */
+function openResultPage(): void {
+  historyScroll = document.querySelector('.detail')?.scrollTop ?? 0;
+  state.page = 'result';
+  render();
+}
+
+/** 結果のページから、履歴・ログへ戻る。開いている結果（state.selected）は、そのまま。さっきの行へ、スクロールして、光らせる。 */
+function backToHistoryList(): void {
+  state.page = 'history';
+  returnToRow = true;
+  render();
+}
+/** 実行が終わったとき、次の描画で、実行バーの下の結果へスクロールする。 */
+let scrollToResultNext = false;
 
 function render(): void {
   const root = getRoot();
   if (!root) return;
-  const keep = ['.left', '.detail', '.right'].map((sel) => root.querySelector(sel)?.scrollTop ?? 0);
+  // 結果を閉じた（消した・リポジトリを替えた）ときは、履歴・ログへ戻す
+  if (state.page === 'result' && !state.selected) state.page = 'history';
+  const pageChanged = lastRenderedPage !== state.page;
+  const prevPage = lastRenderedPage;
+  lastRenderedPage = state.page;
+  // 履歴・ログと結果のページの行き来だけ、動きでつなぐ（進む＝右から、戻る＝左から。ほかのタブの切り替えは、動かさない）
+  const enter = pageChanged ? (prevPage === 'history' && state.page === 'result' ? 'forward' : prevPage === 'result' && state.page === 'history' ? 'back' : null) : null;
+  const goingBack = enter === 'back' && returnToRow;
+  // 「履歴・ログ」のページは、フックの実行を出す。ページが変わって、これになったとき（タブでも、結果からの戻りでも）、読む
+  if (pageChanged && state.page === 'history') queueMicrotask(() => void loadHook());
+  // リポジトリのページは、全リポジトリのブランチ・フックの状態を出す。ページが変わって、これになったとき、読む
+  if (pageChanged && state.page === 'repos') queueMicrotask(() => void loadRepoStatus(false));
+  const keepTop = goingBack ? historyScroll : pageChanged ? 0 : (root.querySelector('.detail')?.scrollTop ?? 0);
+  const m = msg(getAppLang()).mainUi;
+  // 設定・レポート・使用量を開いているあいだは、どのタブも「いま」にしない
+  const inMode = !!(state.settings || state.report || state.usage);
+  // 絞り込みの入力欄に、入力中なら、描き直したあとも、フォーカスとカーソルを戻す
+  const ae = document.activeElement as HTMLInputElement | null;
+  const keepSearch = ae && ae.id === 'history-query' ? { start: ae.selectionStart, end: ae.selectionEnd } : null;
   root.replaceChildren(
     h(
       'div',
-      { class: `app ${state.leftOpen ? '' : 'no-left'} ${state.rightOpen ? '' : 'no-right'}`, style: `--lw: ${state.leftW}px; --rw: ${state.rightW}px` },
-      h('div', { class: 'top' }, headerView(), baseForm()),
+      { class: 'app' },
       h(
         'div',
-        { class: 'body' },
-        state.leftOpen ? leftPanel() : null,
-        detailView(),
-        state.rightOpen ? rightPanel() : null,
-        state.leftOpen ? sideResizer('left') : null,
-        state.rightOpen ? sideResizer('right') : null,
+        { class: 'top' },
+        headerView(
+          pageTabs(
+            inMode ? null : state.page === 'result' ? 'history' : state.page,
+            { nav: m.pageTabsLabel, repos: m.pageTabRepos, aspects: m.pageTabAspects, history: m.pageTabHistory, newreview: m.pageTabNewReview },
+            goPage,
+          ),
+        ),
       ),
+      h('div', { class: 'body' }, detailView()),
     ),
   );
-  ['.left', '.detail', '.right'].forEach((sel, i) => {
-    const el = root.querySelector(sel);
-    if (el) {
-      if (sel === '.detail' && pendingScrollTarget) {
-        // アンカー移動対象があるときは前回の位置に復元しない
-      } else {
-        el.scrollTop = keep[i] ?? 0;
-      }
+  const detailEl = root.querySelector('.detail');
+  if (detailEl) detailEl.scrollTop = keepTop;
+  if (detailEl && enter) detailEl.setAttribute('data-enter', enter); // この描画だけ（次の描き直しでは、付けない＝動かない）
+  if (goingBack) {
+    returnToRow = false;
+    // さっきの行が、見える位置になければ、スクロールして、一瞬、光らせる
+    const row = root.querySelector<HTMLElement>('.history li.on');
+    if (row) {
+      row.classList.add('flash');
+      if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
     }
-  });
-
-  if (pendingScrollTarget) {
-    const targetId = pendingScrollTarget;
-    requestAnimationFrame(() => {
-      const el = document.getElementById(targetId);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        el.classList.remove('runlog-highlight');
-        void el.offsetWidth;
-        el.classList.add('runlog-highlight');
-        const reviewId = targetId.replace(/^review-/, '');
-        if (!state.loadingRunLogs.has(reviewId)) {
-          pendingScrollTarget = null;
-        }
-      }
-    });
+  }
+  if (keepSearch) {
+    const el = document.getElementById('history-query') as HTMLInputElement | null;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(keepSearch.start ?? el.value.length, keepSearch.end ?? el.value.length);
+    }
+  }
+  if (scrollToResultNext) {
+    scrollToResultNext = false;
+    root.querySelector('.result-anchor')?.scrollIntoView({ block: 'start' });
   }
 }
 
@@ -3645,7 +3983,7 @@ window.addEventListener('focus', () => {
   const now = Date.now();
   if (!state.registeredRepos.length || now - repoStatusAt < 2000) return;
   repoStatusAt = now;
-  void loadRepoStatus(false);
+  void loadRepoStatus(false, true);
 });
 // エージェントが `mrcr handoff report` で保存した申告は、アプリの外で、DB に入る。窓に戻ってきたとき、開いているレビューの申告だけを、読み直す。
 const agentRefreshGate = { at: 0 };
@@ -3655,7 +3993,7 @@ window.addEventListener('focus', () => {
     busy: () => state.agentUi.busy || Boolean(state.running),
     now: () => Date.now(),
     gate: agentRefreshGate,
-    load: async (id) => (await invoke<ReviewView | null>('get_review', { id }))?.agent_reports ?? null,
+    load: (id) => loadAgentReports(id),
     apply: (id, next) => {
       const r = state.selected;
       if (!r || r.id !== id) return;
@@ -3705,6 +4043,10 @@ window.addEventListener('focus', () => {
 
 if (import.meta.env?.MODE !== 'test') {
   void boot();
+  setInterval(() => {
+    void pollOpenReviewReports();
+    void pollBatchCounts();
+  }, REPORT_POLL_MS);
 }
 
-export { fixAllBySeverity, handoffBar, state, render, refreshHandoff, openSettings, changeRepo };
+export { runBatch, runRecipe, fixAllBySeverity, handoffBar, state, render, refreshHandoff, refreshHistory, openSettings, changeRepo, select, wantsHook, loadHook, loadRepoStatus };

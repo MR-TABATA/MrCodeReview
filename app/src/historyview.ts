@@ -3,6 +3,7 @@
 // 各行にチェックの欄があり、選んだレビューだけを、レポートに出せる。
 
 import { h } from './dom';
+import { icon, type IconName } from './icons';
 import { getAppLang, msg, type Lang } from './i18n';
 import type { ReviewSummary, TriageCounts } from './types';
 
@@ -10,7 +11,6 @@ export interface HistoryActions {
   /** 行を押した（結果を開く） */
   open(id: string): void;
   /** 「詳細」を押した（結果を開いて、「詳細」タブを出す） */
-  detail(id: string): void;
   /** チェックを付ける／外す */
   toggle(id: string): void;
   /** 日付のグループを、開く／閉じる（`dayKey` の値） */
@@ -49,7 +49,7 @@ const when = formatWhen;
 export const RECENT_KEEP = 5;
 
 /** まだ、終わっていない作業がある（未が 1 件以上）。件数が読めなかったとき（null）も、隠さず出す。指摘が 0 件のものは、対象外 */
-export const needsAttention = (s: ReviewSummary): boolean => s.findings > 0 && (s.counts === null || s.counts.open > 0);
+export const needsAttention = (s: ReviewSummary): boolean => s.findings > 0 && (s.counts === null || s.counts.open > 0 || (s.counts.pending ?? 0) > 0);
 
 const pad = (n: number): string => String(n).padStart(2, '0');
 /** 日付のグループの識別（手元の時刻の、年-月-日） */
@@ -92,7 +92,7 @@ export function prunePicks(picked: Set<string>, items: ReviewSummary[]): Set<str
   return new Set([...picked].filter((id) => ids.has(id)));
 }
 
-/** 仕分けの件数の 1 行: 未・済み・待ち・無視（4 つを足すと、指摘の数）。0 件のものは、薄くする。 */
+/** 仕分けの件数の 1 行: 未・（判断待ち）・済み・待ち・無視（足すと、指摘の数）。0 件のものは、薄くする。 */
 export function countsLine(c: TriageCounts, lang: Lang = getAppLang()): HTMLElement {
   const m = msg(lang).historyView;
   const chip = (cls: string, label: string, n: number) => h('span', { class: `hc hc-${cls}${n === 0 ? ' zero' : ''}` }, m.countUnit(label, n));
@@ -100,10 +100,53 @@ export function countsLine(c: TriageCounts, lang: Lang = getAppLang()): HTMLElem
     'div',
     { class: 'h2 hcounts', title: m.countsTitle },
     chip('open', m.countOpen, c.open),
+    // 判断待ちは、あるときだけ（ふだんは 0 で、行を広げない）
+    ...((c.pending ?? 0) > 0 ? [chip('pending', m.countPending, c.pending ?? 0)] : []),
     chip('done', m.countDone, c.done),
     chip('wait', m.countWait, c.wait),
     chip('dismiss', m.countDismiss, c.dismiss),
   );
+}
+
+/** コミットの短い表示（7 文字）。無ければ空。 */
+export const shortCommit = (commit: string | null | undefined): string => (commit ?? '').slice(0, 7);
+
+/**
+ * レビュー 1 回ぶんの 1 行。履歴と、ログで、同じ書式にする。
+ * 左から: 先頭の欄（チェック。フックの行は空。幅は同じ）・日時・観点（と失敗）・ブランチ・コミット・指摘の件数・仕分けの件数。
+ * フックの実行の行（hookview.ts の hookRunRow）も、同じ列にそろえる。
+ */
+export function reviewRow(
+  s: ReviewSummary,
+  lang: Lang,
+  o: { cls?: string; lead?: Node | null; onOpen: () => void; extra?: Node | null },
+): HTMLElement {
+  const m = msg(lang).historyView;
+  // 左の色の帯と、文字の濃さに使う状態。失敗＝赤、未が残る＝琥珀、すべて仕分け済み＝薄く（モックの指摘一覧と同じ色味）
+  const st = s.failed ? 'st-failed' : s.findings > 0 && s.counts ? (s.counts.open > 0 || (s.counts.pending ?? 0) > 0 ? 'st-open' : 'st-done') : '';
+  return h(
+    'li',
+    { class: `${o.cls ?? ''} ${st}`.trim(), onclick: o.onOpen },
+    h('span', { class: 'hlead' }, o.lead ?? null),
+    // 1 行: 日時 ・ 観点（と失敗） ・ 指摘の件数 ・ 仕分けの件数。行を押すと、開く
+    h('span', { class: 'hwhen' }, when(s.created_at, lang)),
+    h(
+      'span',
+      { class: 'h1' },
+      h('span', { class: 'ht' }, reviewName(s.recipe_title, s.seq, lang)),
+      s.failed ? h('span', { class: 'badge bad' }, m.failedBadge) : null,
+    ),
+    h('span', { class: 'hcommit', title: s.head ?? '' }, shortCommit(s.head)),
+    h('span', { class: 'hfind' }, m.findingsCount(s.findings)),
+    // 指摘のあるレビューだけ（0 件・失敗には、出さない）。読み取りに失敗したとき（null）も、出さない（0 件に見せない）
+    s.counts && s.findings > 0 ? countsLine(s.counts, lang) : h('span', { class: 'hcounts-empty' }),
+    o.extra ?? null,
+  );
+}
+
+/** 丸いボタン（左に丸いアイコン）。「更新」「すべて選ぶ」と同じ見た目（`.hbtn`）。 */
+function pill(ic: IconName, label: string, onclick: () => void, cls = ''): HTMLElement {
+  return h('button', { class: `hbtn ${cls}`.trim(), type: 'button', onclick }, h('span', { class: 'hbtn-ic' }, icon(ic, 12)), label);
 }
 
 export function historyPanel(
@@ -118,14 +161,23 @@ export function historyPanel(
   isCollapsed: boolean = false,
   onToggleCollapse?: () => void,
   lang: Lang = getAppLang(),
+  /** 絞り込み中は、日付の折りたたみを使わず、当てはまる行を、平らに並べる（古い日付に、隠れないように） */
+  flat = false,
+  /** 絞り込み中に、まだ出していない行が残っているとき（件数と、押したときの動き）。「さらに表示」のボタンを出す */
+  more?: { count: number; onMore: () => void },
+  /** 開いている行（`openId`）の下に出す詳細（アコーディオン）。行を押すと、開閉する */
+  detail?: (id: string) => Node | null,
+  /** 「今日」（日付のピルで、年を添えるかの基準。今日の年と違う年の日だけ、年を添える）。テストで固定できるよう、引数にする */
+  today: Date = new Date(),
 ): HTMLElement {
   const m = msg(lang).historyView;
   const all = items.length > 0 && items.every((s) => picked.has(s.id));
   const row = (s: ReviewSummary): HTMLElement =>
-    h(
-      'li',
-      { class: `${openId === s.id ? 'on' : ''} ${picked.has(s.id) ? 'picked' : ''}`, onclick: () => act.open(s.id) },
-      h('input', {
+    reviewRow(s, lang, {
+      cls: `${openId === s.id ? 'on' : ''} ${picked.has(s.id) ? 'picked' : ''}`,
+      onOpen: () => act.open(s.id),
+      extra: openId === s.id && detail ? h('div', { class: 'hdetail', onclick: (e: Event) => e.stopPropagation() }, detail(s.id)) : null,
+      lead: h('input', {
         class: 'pick',
         type: 'checkbox',
         'aria-label': m.selectForReportAria,
@@ -134,45 +186,44 @@ export function historyPanel(
         onclick: (e) => e.stopPropagation(),
         onchange: () => act.toggle(s.id),
       }),
-      h(
+    });
+  const { shown, groups } = flat ? { shown: items, groups: [] } : splitHistory(items, lang);
+  // 日付のグループ: 日付のピルを、横に折り返して並べる（縦に、見出しを並べない）。押すと、その日の行が、ピルの下に開く。
+  // 結果を開いているレビューが入っている日は、開く（行が、見えなくならないように）。件数の多い日ほど、ピルの背景を、少し濃くする
+  const maxCount = Math.max(1, ...groups.map((g) => g.items.length));
+  const isOpenDay = (g: DayGroup): boolean => openDays.has(g.key) || g.items.some((s) => s.id === openId);
+  const thisYear = today.getFullYear(); // 今日の年。それと違う年の日だけ、ピルに年を添える（一覧の並びや、絞り込みに、左右されない）
+  const pills = groups.length
+    ? h(
         'div',
-        { class: 'hbody' },
-        h(
-          'div',
-          { class: 'h1' },
-          h('span', { class: 'ht' }, reviewName(s.recipe_title, s.seq, lang)),
-          s.failed ? h('span', { class: 'badge bad' }, m.failedBadge) : null,
-          h(
+        { class: 'hdays', role: 'group', 'aria-label': m.daysLabel },
+        ...groups.map((g) => {
+          const open = isOpenDay(g);
+          const d = new Date(Number(g.key.slice(0, 4)), Number(g.key.slice(5, 7)) - 1, Number(g.key.slice(8, 10)));
+          return h(
             'button',
             {
-              class: 'small linkish hdetail',
-              title: m.detailTitle,
-              // 行を押したことには、しない（「詳細」タブを出すため、別に開く）
-              onclick: (e) => {
-                e.stopPropagation();
-                act.detail(s.id);
-              },
+              class: `hday-pill${open ? ' on' : ''}`,
+              type: 'button',
+              'aria-expanded': String(open),
+              title: `${g.label}${m.groupCount(g.items.length)}`,
+              style: `--hd:${(g.items.length / maxCount).toFixed(2)}`,
+              onclick: () => act.toggleDay(g.key),
             },
-            m.detailBtn,
-          ),
-        ),
-        h('div', { class: 'h2' }, `${when(s.created_at, lang)} · ${m.findingsCount(s.findings)}`),
-        // 指摘のあるレビューだけ（0 件・失敗には、出さない）。読み取りに失敗したとき（null）も、出さない（0 件に見せない）
-        s.counts && s.findings > 0 ? countsLine(s.counts, lang) : null,
-      ),
-    );
-  const { shown, groups } = splitHistory(items, lang);
-  // 日付のグループ: 閉じておく。結果を開いているレビューが入っているグループは、開く（行が、見えなくならないように）
-  const groupEls = groups.map((g) => {
-    const open = openDays.has(g.key) || g.items.some((s) => s.id === openId);
-    const countLabel = m.groupCount(g.items.length);
-    return h(
+            h('span', { class: 'hday-d' }, m.dayShort(d, d.getFullYear() !== thisYear)),
+            h('span', { class: 'hday-n' }, String(g.items.length)),
+          );
+        }),
+      )
+    : null;
+  const openDays_ = groups.filter(isOpenDay).map((g) =>
+    h(
       'div',
       { class: 'hday' },
-      h('button', { class: 'hday-h', 'aria-expanded': String(open), onclick: () => act.toggleDay(g.key) }, `${open ? '▾' : '▸'} ${g.label}${countLabel}`),
-      open ? h('ul', { class: 'history' }, ...g.items.map(row)) : null,
-    );
-  });
+      h('div', { class: 'hday-title' }, `${g.label}${m.groupCount(g.items.length)}`),
+      h('ul', { class: 'history' }, ...g.items.map(row)),
+    ),
+  );
   const n = items.filter((s) => picked.has(s.id)).length;
 
   const headTitle = h(
@@ -192,7 +243,7 @@ export function historyPanel(
     { class: 'hhead' },
     headTitle,
     !isCollapsed && items.length
-      ? h('button', { class: 'small linkish', onclick: () => act.toggleAll() }, all ? m.deselectAll : m.selectAll)
+      ? h('button', { class: `hselectall${all ? ' on' : ''}`, onclick: () => act.toggleAll() }, all ? m.deselectAll : m.selectAll)
       : null,
   );
 
@@ -210,11 +261,13 @@ export function historyPanel(
           'div',
           { class: 'pickbar' },
           h('span', {}, m.selectedCount(n)),
-          h('button', { class: 'run small', onclick: () => act.report() }, m.exportReportBtn),
-          h('button', { class: 'small danger', onclick: () => act.remove() }, m.deleteBtn),
+          pill('report', m.exportReportBtn, () => act.report(), 'primary export-report-btn'),
+          pill('trash', m.deleteBtn, () => act.remove(), 'danger delete-picked-btn'),
         )
       : null,
     items.length ? h('ul', { class: 'history' }, ...shown.map(row)) : h('p', { class: 'muted' }, emptyText),
-    ...groupEls,
+    pills,
+    ...openDays_,
+    more ? pill('chevron', m.showMore(more.count), more.onMore, 'hmore') : null,
   );
 }

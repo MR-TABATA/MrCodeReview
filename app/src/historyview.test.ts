@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
-import { circleNumber, countsLine, dayKey, displayRecipeTitle, formatWhen, historyPanel, needsAttention, prunePicks, RECENT_KEEP, reviewName, splitHistory } from './historyview';
+import { reviewRow, circleNumber, countsLine, dayKey, displayRecipeTitle, formatWhen, historyPanel, needsAttention, prunePicks, RECENT_KEEP, reviewName, splitHistory } from './historyview';
 import type { ReviewSummary } from './types';
 
 const S = (id: string, over: Partial<ReviewSummary> = {}): ReviewSummary => ({ id, created_at: 1_793_000_000_000, repo: '/Users/me/Git/MrkDown', recipe_title: '潜在バグ', provider_label: 'Claude', findings: 3, verified: 2, total_tokens: 1820, failed: false, counts: { open: 1, done: 1, wait: 0, dismiss: 1 }, ...over });
 const ITEMS = [S('a'), S('b', { failed: true, total_tokens: null }), S('c')];
-const acts = () => ({ open: vi.fn(), detail: vi.fn(), toggle: vi.fn(), toggleDay: vi.fn(), toggleAll: vi.fn(), report: vi.fn(), remove: vi.fn() });
-const render = (picked: string[], a = acts(), openId: string | null = null, items = ITEMS, openDays: string[] = []) => ({ el: historyPanel(items, openId, new Set(picked), 'Git/MrkDown', '/Users/me/Git/MrkDown', 'まだありません', a, new Set(openDays)), a });
+const acts = () => ({ open: vi.fn(), toggle: vi.fn(), toggleDay: vi.fn(), toggleAll: vi.fn(), report: vi.fn(), remove: vi.fn() });
+const TODAY = new Date(2026, 10, 28);
+const render = (picked: string[], a = acts(), openId: string | null = null, items = ITEMS, openDays: string[] = [], today: Date = TODAY, lang?: 'ja' | 'en') => ({ el: historyPanel(items, openId, new Set(picked), 'Git/MrkDown', '/Users/me/Git/MrkDown', 'まだありません', a, new Set(openDays), false, undefined, lang, false, undefined, undefined, today), a });
 
 describe('reviewName and circleNumber', () => {
   it('1〜50 は Unicode 丸数字に変換し、51 以降は (n) にフォールバックする', () => {
@@ -51,8 +52,8 @@ describe('historyPanel', () => {
     const { el } = render([]);
     const row = el.querySelector('li') as HTMLElement;
     expect(row.querySelector('.ht')?.textContent).toBe('潜在バグ');
-    expect(row.querySelectorAll('.h2:not(.hcounts)'), '日時と指摘の件数の行は、1 行').toHaveLength(1);
-    expect(row.querySelector('.h2')?.textContent).toMatch(/^2026\/\d+\/\d+ .* · 指摘 3 件$/);
+    expect(row.querySelector('.hwhen')?.textContent).toMatch(/^2026\/\d+\/\d+ /);
+    expect(row.querySelector('.hfind')?.textContent).toBe('指摘 3 件');
     for (const w of ['トークン', '根拠あり', 'MrkDown', 'Git/']) expect(row.textContent, w).not.toContain(w);
     // 失敗の行でも、トークンの有無は出さない
     expect(render([]).el.querySelectorAll('li')[1]?.textContent).not.toContain('トークン');
@@ -62,7 +63,7 @@ describe('historyPanel', () => {
     const { el } = render([]);
     const row = el.querySelector('li') as HTMLElement;
     expect([...row.querySelectorAll('.hcounts .hc')].map((c) => c.textContent)).toEqual(['未 1 件', '済み 1 件', '待ち 0 件', '無視 1 件']);
-    expect(row.querySelectorAll('.h2'), '日時の行と、件数の行').toHaveLength(2);
+    expect(row.querySelectorAll('.hcounts'), '仕分けの件数は、同じ 1 行の中').toHaveLength(1);
   });
 
   it('0 件の項目は薄くする。指摘が 0 件のレビュー・失敗したレビューには、件数の行を出さない', () => {
@@ -79,15 +80,37 @@ describe('historyPanel', () => {
     expect(el.querySelector('li')?.textContent).toContain('指摘 3 件');
   });
 
-  it('「詳細」を押すと detail を呼ぶ。行は開かない（open は呼ばない）', () => {
-    const { el, a } = render([]);
-    const rows = [...el.querySelectorAll('li')];
-    const link = rows[1]!.querySelector('.hdetail') as HTMLElement;
-    expect(link.textContent).toBe('詳細');
-    link.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    expect(a.detail).toHaveBeenCalledExactlyOnceWith('b');
-    expect(a.open).not.toHaveBeenCalled();
-    expect(rows.every((r) => r.querySelector('.hdetail'))).toBe(true);
+  it('1 行: 日時・観点・指摘の件数・仕分けの件数が、1 つの行に並ぶ。「詳細」のボタンは無い（行を押すと開く）', () => {
+    const { el } = render([]);
+    const row = el.querySelector('li') as HTMLElement;
+    expect([...row.children].map((c) => c.className.split(' ').pop())).toEqual(['hlead', 'hwhen', 'h1', 'hcommit', 'hfind', 'hcounts']);
+    expect(row.querySelector('.hdetail')).toBeNull();
+    expect(row.querySelector('.hbody')).toBeNull();
+    expect(row.querySelector('.ht')?.textContent).toBe('潜在バグ');
+    expect(row.querySelector('.hfind')?.textContent).toBe('指摘 3 件');
+  });
+
+  it('行の色の状態: 失敗＝st-failed、未が残る＝st-open、すべて仕分け済み＝st-done（指摘が無い行は、どれも付かない）', () => {
+    const cls = (s: ReviewSummary) => reviewRow(s, 'ja', { onOpen: () => {} }).className;
+    expect(cls(S('a', { failed: true, counts: null }))).toContain('st-failed');
+    expect(cls(S('b', { counts: { open: 1, done: 1, wait: 0, dismiss: 0 } }))).toContain('st-open');
+    expect(cls(S('c', { counts: { open: 0, done: 2, wait: 0, dismiss: 0 } }))).toContain('st-done');
+    expect(cls(S('d', { findings: 0, counts: { open: 0, done: 0, wait: 0, dismiss: 0 } }))).not.toMatch(/st-/);
+    expect(cls(S('e', { counts: null }))).not.toMatch(/st-/);
+  });
+
+  it('ブランチ名は、一覧の行には出さない（絞り込みの語と、結果ページの「実行の記録」には残る）', () => {
+    const { el } = render([], acts(), null, [S('a', { branch: 'feature/long-branch-name' })]);
+    expect(el.querySelector('li .hbranch')).toBeNull();
+    expect(el.textContent).not.toContain('feature/long-branch-name');
+  });
+
+  it('コミット: レビューしたときの HEAD を、7 文字で出す（全文は title）。記録に無いときは、空', () => {
+    const items = [S('a', { head: 'abcdef0123456789' }), S('b'), S('c', { head: null })];
+    const { el } = render([], acts(), null, items);
+    const cells = [...el.querySelectorAll('li .hcommit')] as HTMLElement[];
+    expect(cells.map((c) => c.textContent)).toEqual(['abcdef0', '', '']);
+    expect(cells[0].title).toBe('abcdef0123456789');
   });
 
   it('チェックを押すと toggle を呼び、行を開かない。行を押すと open を呼ぶ', () => {
@@ -97,7 +120,7 @@ describe('historyPanel', () => {
     expect(a.open).not.toHaveBeenCalled();
     (first.querySelector('.pick') as HTMLInputElement).dispatchEvent(new Event('change'));
     expect(a.toggle).toHaveBeenCalledExactlyOnceWith('a');
-    first.querySelector('.hbody')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    first.querySelector('.ht')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(a.open).toHaveBeenCalledExactlyOnceWith('a');
   });
 
@@ -207,32 +230,60 @@ describe('historyPanel の日付のグループ', () => {
   const day = (n: number) => noon(2026, 10, 27) - n * DAY;
   const many = () => [...Array(5)].map((_, i) => at(`n${i}`, day(0) - i * 1000)).concat([at('d1a', day(1)), at('d1b', day(1) - 1000), at('d3', day(3))]);
 
-  it('古いものは、日付の見出し（件数つき）だけを出し、閉じておく。押すと toggleDay を呼ぶ', () => {
+  it('古いものは、日付のピル（短い日付と件数）を、横に並べ、閉じておく。縦の見出しの行は、出さない。押すと toggleDay を呼ぶ', () => {
     const { el, a } = render([], acts(), null, many());
     expect(el.querySelectorAll('ul.history > li')).toHaveLength(5);
-    const heads = [...el.querySelectorAll('.hday-h')];
-    expect(heads.map((b) => b.textContent)).toEqual(['▸ 2026年10月26日（2 件）', '▸ 2026年10月24日（1 件）']);
+    const pills = [...el.querySelectorAll('.hdays .hday-pill')];
+    expect(pills.map((b) => `${b.querySelector('.hday-d')?.textContent}/${b.querySelector('.hday-n')?.textContent}`)).toEqual(['10/26/2', '10/24/1']);
+    expect(pills.map((b) => b.getAttribute('title'))).toEqual(['2026年10月26日（2 件）', '2026年10月24日（1 件）']);
+    expect(el.querySelector('.hday-h')).toBeNull();
     expect(el.querySelectorAll('.hday ul')).toHaveLength(0);
-    (heads[0] as HTMLElement).click();
+    expect(pills.every((b) => b.getAttribute('aria-expanded') === 'false')).toBe(true);
+    (pills[0] as HTMLElement).click();
     expect(a.toggleDay).toHaveBeenCalledExactlyOnceWith('2026-10-26');
   });
 
-  it('開いているグループは、行を出す。結果を開いているレビューが入っているグループは、開く', () => {
-    const open = render([], acts(), null, many(), ['2026-10-26']).el;
-    expect([...open.querySelectorAll('.hday')[0]!.querySelectorAll('li')].map((li) => li.querySelector('.ht')?.textContent)).toHaveLength(2);
-    expect(open.querySelectorAll('.hday-h')[0]?.textContent).toBe('▾ 2026年10月26日（2 件）');
-    const auto = render([], acts(), 'd3', many()).el;
-    expect(auto.querySelectorAll('.hday-h')[1]?.textContent).toBe('▾ 2026年10月24日（1 件）');
-    expect(auto.querySelectorAll('.hday-h')[0]?.textContent, '関係のないグループは、閉じたまま').toBe('▸ 2026年10月26日（2 件）');
+  it('件数の多い日ほど、ピルの背景が濃い（--hd は、いちばん多い日を 1 とした割合）', () => {
+    const { el } = render([], acts(), null, many());
+    const hd = [...el.querySelectorAll<HTMLElement>('.hday-pill')].map((b) => b.style.getPropertyValue('--hd'));
+    expect(hd).toEqual(['1.00', '0.50']);
   });
 
-  it('グループの中の行も、同じ操作ができる（開く・詳細・チェック）', () => {
+  it('開いている日は、ピルの下に、日付の見出しと行を出す。結果を開いているレビューが入っている日は、開く', () => {
+    const open = render([], acts(), null, many(), ['2026-10-26']).el;
+    const day = open.querySelectorAll('.hday')[0]!;
+    expect(day.querySelector('.hday-title')?.textContent).toBe('2026年10月26日（2 件）');
+    expect(day.querySelectorAll('li')).toHaveLength(2);
+    expect(open.querySelectorAll('.hday-pill.on')).toHaveLength(1);
+    expect(open.querySelector('.hday-pill.on')?.getAttribute('aria-expanded')).toBe('true');
+    const auto = render([], acts(), 'd3', many()).el;
+    expect([...auto.querySelectorAll('.hday-pill')].map((p) => p.classList.contains('on'))).toEqual([false, true]);
+    expect(auto.querySelectorAll('.hday')).toHaveLength(1); // 関係のない日は、閉じたまま
+  });
+
+  it('今日の年と違う年の日だけ、ピルに年を添える。今年の日には、添えない（日本語）', () => {
+    const items = [...Array(5)].map((_, i) => at(`n${i}`, noon(2026, 11, 20) - i * 1000)).concat([at('this', noon(2026, 3, 5)), at('last', noon(2025, 12, 30))]);
+    const pills = [...render([], acts(), null, items).el.querySelectorAll('.hday-d')].map((d) => d.textContent);
+    expect(pills).toEqual(['3/5', '2025/12/30']);
+  });
+
+  it('英語表示でも、前の年の日にだけ年が付く（「Dec 30, 2025」）。今年の日には付かない（「Mar 5」）', () => {
+    const items = [...Array(5)].map((_, i) => at(`n${i}`, noon(2026, 11, 20) - i * 1000)).concat([at('this', noon(2026, 3, 5)), at('last', noon(2025, 12, 30))]);
+    const pills = [...render([], acts(), null, items, [], TODAY, 'en').el.querySelectorAll('.hday-d')].map((d) => d.textContent);
+    expect(pills).toEqual(['Mar 5', 'Dec 30, 2025']);
+  });
+
+  it('年の基準は、今日の年。一覧にいちばん新しい記録が、前の年でも（今年の記録が無くても）、前の年の日には、年が付く', () => {
+    const items = [...Array(5)].map((_, i) => at(`n${i}`, noon(2025, 12, 30) - i * 1000)).concat([at('older', noon(2025, 12, 20))]);
+    const pills = [...render([], acts(), null, items, [], new Date(2026, 0, 3)).el.querySelectorAll('.hday-d')].map((d) => d.textContent);
+    expect(pills).toEqual(['2025/12/20']);
+  });
+
+  it('グループの中の行も、同じ操作ができる（開く）', () => {
     const { el, a } = render([], acts(), null, many(), ['2026-10-26']);
     const row = el.querySelector('.hday li') as HTMLElement;
-    row.querySelector('.hbody')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    row.querySelector('.ht')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(a.open).toHaveBeenCalledExactlyOnceWith('d1a');
-    (row.querySelector('.hdetail') as HTMLElement).dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    expect(a.detail).toHaveBeenCalledExactlyOnceWith('d1a');
   });
 
   it('古くても、未が残っているものは、グループに入れず、上に出す', () => {
@@ -240,6 +291,7 @@ describe('historyPanel の日付のグループ', () => {
     const { el } = render([], acts(), null, items);
     expect(el.querySelectorAll('ul.history > li')).toHaveLength(6);
     expect(el.querySelector('.hday')).toBeNull();
+    expect(el.querySelector('.hdays')).toBeNull(); // 古いグループが無ければ、ピルの帯も出さない
   });
 
   it('displayRecipeTitle は英語表示時に組み込み観点とリンターを Linters に揃えて返す', () => {
@@ -260,5 +312,16 @@ describe('formatWhen（日時の表示は、言語に従う）', () => {
     expect(ja).toMatch(/^2026\/\d+\/\d+/); // 年/月/日（日付は、タイムゾーンで 1 日ずれうる）
     expect(en).toMatch(/AM|PM/); // 12 時間表記
     expect(ja).not.toBe(en);
+  });
+
+  it('判断待ち（エージェントが確認して対応しなかった指摘）は、あるときだけ、件数の行に出る。0 なら出さない。要対応の行として扱う', () => {
+    const none = countsLine({ open: 1, done: 0, wait: 0, dismiss: 1 });
+    expect(none.querySelector('.hc-pending')).toBeNull();
+    const some = countsLine({ open: 1, pending: 2, done: 0, wait: 0, dismiss: 1 });
+    expect(some.querySelector('.hc-pending')?.textContent).toBe('判断待ち 2 件');
+    expect([...some.querySelectorAll('.hc')].map((c) => c.textContent?.split(' ')[0])).toEqual(['未', '判断待ち', '済み', '待ち', '無視']);
+    const mk = (counts: { open: number; pending?: number; done: number; wait: number; dismiss: number }) => ({ id: 'x', created_at: 1, repo: '/r', recipe_title: 'a', provider_label: 'p', findings: 2, verified: 0, total_tokens: null, failed: false, counts });
+    expect(needsAttention(mk({ open: 0, pending: 1, done: 1, wait: 0, dismiss: 0 }) as never)).toBe(true);
+    expect(needsAttention(mk({ open: 0, done: 2, wait: 0, dismiss: 0 }) as never)).toBe(false);
   });
 });

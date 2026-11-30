@@ -107,9 +107,6 @@ button.run:disabled { background: var(--accent-dim); border-color: var(--accent-
 .note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
 .warn { color: var(--warn); }
 .err { color: var(--bad); background: var(--bad-bg); padding: 6px 8px; border-radius: 6px; margin: 6px 0; }
-.err.err-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; }
-.err.err-row > span { flex: 1 1 auto; min-width: 0; }
-.err.err-row > button { width: auto; flex: 0 0 auto; margin-left: auto; padding: 4px 12px; font-size: 12px; white-space: nowrap; }
 .prompt { background: var(--code-bg); padding: 8px 10px; border-radius: 6px; max-height: 240px; overflow: auto; }
 .prompt.tall { max-height: 420px; }
 
@@ -257,10 +254,8 @@ button.run.save { width: auto; padding: 6px 22px; }
 .hookruns-head { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
 .hookruns-head h4 { margin: 0; }
 .hookruns { display: grid; gap: 8px; margin-top: 8px; }
-.hookrun { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--panel); }
-.hookrun-failed { border-color: var(--bad-line); background: var(--bad-soft); }
-.hookrun-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
-.hookrun-commit { overflow-wrap: anywhere; }
+/* フックの実行の行は、履歴と同じ書式（.history li）。ここは、中身だけ */
+.hookrun-commit { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hookrun-state { padding: 0 8px; border-radius: 999px; font-size: 11px; white-space: nowrap; }
 .hookrun-state-running { color: var(--accent); background: var(--accent-bg); }
 .hookrun-state-done { color: var(--ok); background: var(--ok-bg); }
@@ -307,18 +302,10 @@ button.small.run { width: auto; padding: 3px 10px; font-size: 12px; }
 .badge.repo { background: var(--accent-bg); color: var(--accent); }
 .scope { font-size: 11.5px; margin-left: auto; }
 
-/* リンターの欄 */
-.lintlist { list-style: none; margin: 6px 0; padding: 0; }
-.lintitem { padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; }
-.lintitem:first-child { border-top: 0; }
-.lintitem .badge { margin-left: 6px; }
-.badge.okb { background: var(--ok-bg); color: var(--ok); }
 .confirm { margin: 8px 0; padding: 8px 10px; background: var(--warn-bg); border-radius: 6px; font-size: 12px; }
 .confirm p { margin: 0 0 6px; }
 .confirm .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .confirm .row button, .confirm .row button.run { width: auto; flex: 0 0 auto; padding: 5px 12px; font-size: 12px; }
-.lint-trust-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 0; }
-.lint-trust-row > button.small { margin-left: 0; flex: 0 0 auto; white-space: nowrap; }
 
 /* ヘッダ */
 .app { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
@@ -333,17 +320,29 @@ button.small.run { width: auto; padding: 3px 10px; font-size: 12px; }
 @media (max-width: 899px) { .ibtn.lbl { width: 34px; padding: 0; } .ibtn .ilabel { display: none; } }
 .spacer { flex: 1; }
 
-/* 本体: 左 / メイン / 右 */
-.app { --lw: 220px; --rw: 200px; }
-.body { position: relative; display: grid; grid-template-columns: var(--lw) minmax(0, 1fr) var(--rw); min-height: 0; }
-.app.no-left .body { grid-template-columns: minmax(0, 1fr) var(--rw); }
-.app.no-right .body { grid-template-columns: var(--lw) minmax(0, 1fr); }
-.app.no-left.no-right .body { grid-template-columns: minmax(0, 1fr); }
-/* サイドバーの境目（ドラッグで幅を変える） */
-.resizer { position: absolute; top: 0; bottom: 0; width: 9px; cursor: col-resize; z-index: 5; touch-action: none; }
-.resizer.l { left: calc(var(--lw) - 4px); }
-.resizer.r { right: calc(var(--rw) - 4px); }
-.resizer:hover, .resizer.drag { background: linear-gradient(90deg, transparent 3px, var(--accent) 3px 6px, transparent 6px); }
+/* 上部タブ（1 ページ） */
+.pagetabs { display: flex; gap: 2px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.pagetab { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); padding: 8px 14px; font-size: 13px; font-weight: 600; width: auto; }
+.pagetab:hover { color: var(--text); }
+.pagetab.on { color: var(--accent); border-bottom-color: var(--accent); }
+
+/* 本体: 1 ページ */
+.body { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+/* リポジトリ・履歴のページは、これまでの左右のパネルの部品を、そのまま置く（幅は、広げすぎない） */
+/* 4 つのページは、同じ幅の枠にそろえる（ページを切り替えても、中身の左右が動かない）。スクロールバーは、窓の端のまま */
+.detail.page { padding-inline: max(24px, calc((100% - 960px) / 2)); }
+/* ページの見出し（4 ページ共通） */
+.page-head { display: flex; align-items: baseline; gap: 12px; padding-bottom: 8px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.page-title { margin: 0; font-size: 16px; font-weight: 600; }
+.page-note { font-size: 12px; }
+/* リポジトリ・履歴のパネルの中の見出しは、ページの見出しと重なるので、文字だけ隠す（追加ボタン・全選択は残す） */
+.page-aside .repo-sidebar-header h2, .page-aside .hhead .hhead-title.clickable, .page-aside .scope-line { display: none; }
+/* 履歴のページは、ログと同じ幅・同じ左端（パネルの枠・余白は付けない） */
+.page-aside > .right { border: 0; background: transparent; }
+.page-aside > .right .history-section { padding: 0; border: 0; }
+.page-aside > .left { border: 1px solid var(--line); border-radius: 10px; overflow: visible; }
+.page-aside > .right { overflow: visible; }
+.review-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .left, .right { background: var(--panel); overflow: auto; min-height: 0; }
 .left { border-right: 1px solid var(--line); }
 .right { border-left: 1px solid var(--line); }
@@ -482,7 +481,6 @@ button.small.run { width: auto; padding: 3px 10px; font-size: 12px; }
 .hhead { display: flex; align-items: center; gap: 8px; }
 .hhead h2 { margin-bottom: 8px; }
 .hhead .spacer { flex: 1; }
-.hhead button.linkish { margin-left: auto; background: none; border: none; color: var(--accent); padding: 0 2px; }
 .history li { display: flex; gap: 8px; align-items: flex-start; }
 .history li .pick { margin: 3px 0 0; flex: none; cursor: pointer; }
 .history li .hbody { flex: 1; min-width: 0; }
@@ -844,12 +842,12 @@ button.small.run { width: auto; padding: 3px 10px; font-size: 12px; }
 
 /* ── ヘッダー: リポジトリ表示 ── */
 .repo-header-display {
-  display: flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--field); max-width: 340px; min-width: 140px;
+  display: flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--field); max-width: 460px; min-width: 140px;
 }
 .current-repo-label {
-  font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap;
 }
-.repo-name-badge { color: var(--text); display: inline-flex; align-items: center; gap: 7px; }
+.repo-name-badge { color: var(--text); display: inline-flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 
 /* ── メイン最上部: 観点チェックボックス & 実行バー ── */
@@ -1449,93 +1447,7 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); }
 .recipe-chip.skipped { opacity: 0.7; border-style: dashed; }
 .badge.skip { font-size: 10px; color: var(--warn); border: 1px solid var(--warn); border-radius: 8px; padding: 0 5px; margin-left: 6px; white-space: nowrap; }
 
-/* ── 初期画面: 実行ログ一覧（タイムライン） ── */
-.runlog-feed {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px 20px;
-  max-width: 900px;
-  margin: 0 auto;
-}
-.runlog-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
-}
-.runlog-head h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-.runlog-card {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 12px 16px;
-  background: var(--panel);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
-  cursor: pointer;
-}
-.runlog-card:hover {
-  border-color: var(--accent);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-}
-.runlog-card.runlog-highlight {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-bg), 0 4px 16px rgba(56, 139, 253, 0.25);
-  animation: runlog-pulse 2s ease-out;
-}
-@keyframes runlog-pulse {
-  0% { transform: scale(1.01); background-color: var(--accent-bg); }
-  50% { background-color: var(--accent-bg); }
-  100% { transform: scale(1); background-color: var(--panel); }
-}
-.runlog-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.runlog-card-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-.runlog-card-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-.runlog-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
-}
-.runlog-card-body {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.runlog-findings-badge {
-  font-size: 12px;
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--subtle);
-}
-.runlog-findings-badge.has-findings {
-  background: var(--warn-bg);
-  color: var(--warn);
-}
+
 .back-to-log-btn {
   display: inline-flex;
   align-items: center;
@@ -1547,64 +1459,386 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); }
   cursor: pointer;
 }
 
-/* ── 日付ごとのグルーピング ── */
-.runlog-day-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-}
-.runlog-day-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-  padding: 4px 0;
-  border-bottom: 1px dashed var(--line);
-}
-.runlog-day-count {
-  font-size: 11.5px;
-}
-.runlog-day-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+/* ── 結果のページの下の「実行の記録」（実行・入力・差分） ── */
+.rld-record { margin-top: 16px; }
+.rld-record > summary { cursor: pointer; font-size: 12px; color: var(--muted); font-weight: 600; }
+.rld-record > .rld { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.rld { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; }
+.rld-group h4 { margin: 0 0 6px; font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .04em; }
+.rld-row { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 8px; padding: 2px 0; font-size: 13px; }
+.rld-value { overflow-wrap: anywhere; }
+@media (max-width: 899px) { .rld { grid-template-columns: minmax(0, 1fr); } }
+.rld-wide { grid-column: 1 / -1; }
+.rld-pre { margin: 4px 0 0; padding: 8px 10px; background: var(--code-bg); border-radius: 6px; font-size: 12px; overflow: auto; white-space: pre; }
+.rld-diff summary { cursor: pointer; font-size: 12px; color: var(--muted); font-weight: 600; }
+.rld-diff-pre { max-height: 360px; }
+
+/* 履歴の行: 1 行・罫線（背景は、すべて同じ色。罫線があれば、交互の色は要らない） */
+.history { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+.history li { align-items: center; border-radius: 0; border: 0; border-bottom: 1px solid var(--line); padding: 13px 12px; background: var(--panel); }
+.history li:last-child { border-bottom: 0; }
+.history li:hover:not(.on):not(.picked):not(.expanded) { background: var(--accent-bg); }
+.history .hwhen { flex: 0 0 13em; color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.history .h1 { flex: 1 1 0; min-width: 0; }
+.history .hfind { flex: 0 0 5.5em; color: var(--muted); font-size: 12px; white-space: nowrap; text-align: right; }
+.history li .hcommit { flex: 0 0 6em; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: nowrap; }
+/* 右端の欄: レビューは仕分けの件数、フックは所要時間。幅を決めて、行ごとに、列の位置をそろえる */
+/* 件数の欄は、5 つのチップ（未・判断待ち・済み・待ち・無視）が入る幅の、固定。中身に押されて広がると、コミットの列が、行ごとにずれる */
+.history li .hcounts-empty, .history li .hcounts { flex: 0 0 360px; min-width: 0; margin-top: 0; flex-wrap: nowrap; justify-content: flex-end; }
+
+/* 行の下に、全幅で出す詳細（フックの内訳） */
+.history li { flex-wrap: wrap; }
+.history li .hlead { flex: 0 0 18px; display: flex; align-items: center; }
+.history li .hlead .pick { margin: 0; }
+.history li .hookrun-detail { flex: 1 1 100%; cursor: default; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.history li.expanded { background: var(--accent-bg); }
+.hday-h.static { cursor: default; }
+.hday-h.static:hover { color: var(--muted); }
+/* フックの行の右端: 所要時間（レビューの仕分けの件数と、同じ幅の欄） */
+.history .hdur { text-align: right; color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.history li.hookrun-failed .hookrun-commit { color: var(--bad); }
+
+/* 履歴・ログの行の色味: 結果の指摘一覧（モック）に合わせる。済みは薄く・開いた行は薄い青・状態は丸いバッジ（左の色の帯は、付けない） */
+.history li.st-done > :not(.hlead) { opacity: .6; }
+.history li.on, .history li.picked { background: var(--accent-bg); }
+.history .ht { font-weight: 600; color: var(--text); }
+.hcounts { gap: 4px 6px; }
+.hcounts .hc { padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--code-bg); color: var(--muted); }
+.hcounts .hc-open { background: var(--warn-bg); color: var(--warn); }
+.hcounts .hc-done { background: var(--ok-bg); color: var(--ok); }
+.hcounts .hc-wait { background: var(--accent-bg); color: var(--accent); }
+.hcounts .hc-dismiss { background: var(--code-bg); color: var(--muted); }
+.hcounts .hc.zero { opacity: .45; font-weight: 500; }
+/* 履歴・ログのページ: 「すべて選ぶ」は左。上下に余白（フックの欄・一覧との間） */
+.page-aside .hhead { justify-content: flex-start; padding: 14px 2px 12px; }
+.page-aside .pickbar { margin: 0 0 12px; }
+
+/* 履歴・ログのページの丸いボタン（「すべて選ぶ」「更新」）: 補助の操作なので、普段は静かに（白い地・細い線・文字色）。青は、マウスを載せたときだけ */
+.page-aside .hhead { justify-content: flex-start; }
+.hbtn, .hselectall { display: inline-flex; align-items: center; gap: 8px; width: auto; flex: 0 0 auto; margin: 0; padding: 6px 16px 6px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; transition: border-color .12s, color .12s, background .12s, box-shadow .12s; }
+.hselectall::before, .hbtn-ic { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--code-bg); color: var(--muted); font-size: 12px; line-height: 1; flex: none; transition: background .12s, color .12s; }
+.hselectall::before { content: '✓'; }
+.hselectall.on::before { content: '✕'; }
+.hbtn-ic svg { transition: transform .35s; }
+.hbtn.spin:hover:not(:disabled) svg { transform: rotate(180deg); }
+.hbtn:hover:not(:disabled), .hselectall:hover { border-color: var(--accent); color: var(--accent); box-shadow: 0 1px 6px color-mix(in srgb, var(--accent) 22%, transparent); }
+.hbtn:hover:not(:disabled) .hbtn-ic, .hselectall:hover::before { background: var(--accent); color: var(--on-accent); }
+.hbtn:disabled { opacity: .55; cursor: default; }
+.hbtn:focus-visible, .hselectall:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 「履歴・ログ」の絞り込みの入力欄（1 つ） */
+.hsearch { display: flex; align-items: center; gap: 10px; margin: 4px 0 4px; }
+.hsearch-box { position: relative; flex: 1 1 auto; min-width: 0; }
+.hsearch-input { width: 100%; padding: 9px 36px 9px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; }
+.hsearch-input::placeholder { color: var(--muted); }
+.hsearch-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+.hsearch-clear { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: var(--code-bg); color: var(--muted); font-size: 11px; line-height: 1; cursor: pointer; }
+.hsearch-clear:hover { background: var(--accent); color: var(--on-accent); }
+.hsearch-count { flex: 0 0 auto; font-size: 12px; white-space: nowrap; }
+
+/* ブランチ名: 履歴・ログの行の列、ヘッダーのリポジトリの横、リポジトリの一覧 */
+.repo-branch { flex: 0 1 auto; min-width: 0; padding: 1px 9px; border-radius: 999px; background: var(--code-bg); color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; font-weight: 500; white-space: nowrap; max-width: 16em; overflow: hidden; text-overflow: ellipsis; display: inline-block; }
+.repo-item-branch { color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hmore { display: block; margin: 12px auto 4px; padding: 7px 20px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
+.hmore:hover { border-color: var(--accent); color: var(--accent); }
+
+/* リポジトリの一覧の補足: 最後のレビューの日時・Git フックの状態 */
+.repo-pill { padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--code-bg); color: var(--muted); white-space: nowrap; }
+.repo-hook-on { background: var(--ok-bg); color: var(--ok); }
+.repo-hook-check { background: var(--warn-bg); color: var(--warn); }
+
+/* ページの枠をそろえる: スクロールバーの有無で、幅がずれない。見出しは、スクロールしても、同じ位置に残す */
+/* バーの分の場所は、左右に同じだけ確保する（バーが出ないページで、右だけ空かない） */
+.detail.page { scrollbar-gutter: stable both-edges; padding-top: 0; }
+/* 見出しの行の高さは、どのページも同じ（右のボタンの高さに、引っ張られて、見出しが下がらない）。文字は、中央にそろえる */
+.page-head { position: sticky; top: 0; z-index: 4; background: var(--bg); padding-top: 18px; align-items: center; min-height: 62px; box-sizing: border-box; }
+
+/* リポジトリのページ: 外側の枠・余白を外して、行の左端と幅を、履歴・ログと同じにする */
+.page-aside > .left { border: 0; background: transparent; border-radius: 0; overflow: visible; }
+.page-aside > .left section { padding: 0; border: 0; }
+
+/* フックの行: バッジは折り返さない。状態の印は、右端の欄に、幅をそろえて置く */
+.history .h1 .badge { flex: none; white-space: nowrap; }
+.history .h1 .ht { flex: 0 1 auto; }
+.history .hdur { display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
+.history .hdur .hookrun-state { flex: none; min-width: 4em; padding: 1px 8px; text-align: center; font-weight: 600; }
+.history .hdur .hdur-t { flex: 0 0 4.5em; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* リポジトリの一覧: 列に分けて、横に広げる（名前とパス ／ ブランチ ／ 最後のレビュー ／ Git フック ／ 未対応 ／ 操作）。見出しの行も、同じ列の幅 */
+.repo-item, .repo-list-head { display: grid; grid-template-columns: minmax(0, 1fr) 13em 14em 8em 4.5em 3.4em; align-items: center; column-gap: 12px; }
+.repo-list-head { padding: 4px 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.repo-item .repo-cell { min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.repo-item .repo-cell-open, .repo-list-head .repo-col-open { text-align: right; }
+.repo-item .repo-open-badge { margin-left: 0; display: inline-block; }
+.repo-item .repo-item-actions { justify-content: flex-end; margin-left: 0; }
+@media (max-width: 899px) {
+  .repo-item, .repo-list-head { grid-template-columns: minmax(0, 1fr) 10em 8em 4em 3.4em; }
+  .repo-item .repo-cell-last, .repo-list-head .repo-cell-last { display: none; }
 }
 
-/* ── インライン展開の詳細 ── */
-.runlog-card.expanded {
-  border-color: var(--accent);
+/* リポジトリのページの「追加」: 見出しの行の背景（白い帯）をなくし、「履歴・ログ」のボタンと同じ、丸いボタンにする（先頭の丸い印は「＋」） */
+.page-aside .repo-sidebar-header { position: static; background: transparent; justify-content: flex-start; padding: 14px 2px 12px; }
+.page-aside .repo-sidebar-section { gap: 0; margin-bottom: 0; }
+.add-repo-btn { display: inline-flex; align-items: center; gap: 8px; width: auto; margin: 0; padding: 6px 16px 6px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; transition: border-color .12s, color .12s, background .12s, box-shadow .12s; }
+.add-repo-btn::before { content: '+'; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--code-bg); color: var(--muted); font-size: 15px; line-height: 1; flex: none; transition: background .12s, color .12s; }
+.add-repo-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); box-shadow: 0 1px 6px color-mix(in srgb, var(--accent) 22%, transparent); }
+.add-repo-btn:hover:not(:disabled)::before { background: var(--accent); color: var(--on-accent); }
+.add-repo-btn:disabled { opacity: .55; cursor: default; }
+.add-repo-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.repo-hook-unknown { background: var(--warn-bg); color: var(--warn); }
+
+/* 観点のページ（step 3） */
+.aspects { display: flex; flex-direction: column; gap: 14px; }
+.aspect-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.aspect-card { border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); border-radius: 10px; background: var(--accent-bg); padding: 12px 14px; }
+.aspect-card-t { font-size: 12px; color: var(--muted); }
+.aspect-card-n { font-size: 26px; font-weight: 700; margin-top: 2px; }
+.aspect-table { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.aspect-row { display: grid; grid-template-columns: minmax(160px, 2fr) 70px 70px minmax(140px, 2fr) 100px 72px; gap: 12px; align-items: center; padding: 12px 14px; border-top: 1px solid var(--line); }
+.aspect-head { border-top: 0; font-size: 12px; color: var(--muted); font-weight: 600; background: var(--code-bg); padding-top: 8px; padding-bottom: 8px; }
+.aspect-num { text-align: right; font-variant-numeric: tabular-nums; }
+.aspect-name { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.aspect-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--accent-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, var(--line)); }
+.aspect-bar i { display: block; height: 100%; }
+.aspect-bar .ab-done { background: #5bc7a0; }
+.aspect-bar .ab-wait { background: #f4c46a; }
+.aspect-bar .ab-dismiss { background: #c5cde0; }
+.aspect-bar .ab-open { background: #8ea6ee; }
+.aspect-hist { justify-self: end; }
+@media (max-width: 900px) { .aspect-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* 新規レビューのページの先頭: 見る範囲 */
+.run-target { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 10px; }
+.run-target-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
+.run-target .baseform { border-bottom: 0; background: transparent; }
+
+/* 新規レビューのページ: 区画（観点・設計書・送る内容）と、下の操作バー（step 4 B・C） */
+.run-form { display: flex; flex-direction: column; gap: 10px; }
+.run-sect { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 12px; }
+.run-sect > .run-sect-title { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+.run-sect .bar-foot { margin-top: 0; padding-top: 0; border-top: 0; }
+.actbar { position: sticky; bottom: -40px; /* 画面の下の余白（.detail の padding-bottom: 40px）の分、下げて、窓の下端に付ける（隙間に、内容が透けない） */ z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between;
+  padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 -6px 12px -8px rgba(0, 0, 0, .18); }
+.actbar-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 260px; font-size: 12px; }
+.actbar-info .err { margin: 0; padding: 2px 6px; }
+.actbar-buttons { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; margin-left: auto; }
+.actbar-buttons button.main-run-btn, .actbar-buttons button.continue-run-btn { width: auto; }
+
+/* 丸いボタンを、カードの操作にも使う（「更新」「すべて選ぶ」と同じ見た目） */
+.hbtn.noic { padding: 6px 16px; }
+.hbtn.on { border-color: var(--ok); color: var(--ok); background: var(--ok-bg); }
+.hbtn.on .hbtn-ic { background: var(--ok); color: var(--on-accent); }
+.handling .done-row { gap: 10px; flex-wrap: wrap; }
+
+/* 仕分け・「CLI に渡す」も、丸いボタンにそろえる */
+.triage .hbtn { }
+.triage .hbtn.t-fix.on { border-color: var(--ok); color: var(--ok); background: var(--ok-bg); }
+.triage .hbtn.t-fix.on .hbtn-ic { background: var(--ok); color: var(--on-accent); }
+.triage .hbtn.t-wait.on { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
+.triage .hbtn.t-wait.on .hbtn-ic { background: var(--warn); color: var(--on-accent); }
+.triage .hbtn.t-dismiss.on { border-color: var(--muted); color: var(--muted); background: var(--code-bg); }
+.triage .hbtn.t-dismiss.on .hbtn-ic { background: var(--muted); color: var(--on-accent); }
+.hbtn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.hbtn.primary .hbtn-ic { background: color-mix(in srgb, var(--on-accent) 22%, transparent); color: var(--on-accent); }
+.hbtn.primary:hover:not(:disabled) { color: var(--on-accent); filter: brightness(1.08); }
+.hbtn.primary:hover:not(:disabled) .hbtn-ic { background: color-mix(in srgb, var(--on-accent) 32%, transparent); color: var(--on-accent); }
+.triage .hbtn.send { margin-left: auto; }
+
+/* カードの中のボタンは、小さめ（ページの見出しの「更新」より、ひと回り小さい） */
+.triage .hbtn, .handling .hbtn, .fc-tag .hbtn { gap: 6px; padding: 2px 11px 2px 3px; font-size: 12px; font-weight: 600; }
+.triage .hbtn .hbtn-ic, .handling .hbtn .hbtn-ic { width: 17px; height: 17px; }
+.triage .hbtn .hbtn-ic svg, .handling .hbtn .hbtn-ic svg { width: 10px; height: 10px; }
+.triage .hbtn.noic, .handling .hbtn.noic, .fc-tag .hbtn.noic { padding: 2px 11px; }
+.triage, .handling .done-row { gap: 6px; }
+
+/* 指摘のカードの見出し（タイトル）は、大きめに。畳んだ行も、同じ */
+.fc-title, .foldrow strong { font-size: 17px; line-height: 1.4; }
+
+/* 結果のページ上部の「← 履歴・ログ」「このレビューをレポートに」: 見出しの「更新」より、ひと回り小さく（カードの中のボタンよりは、大きい） */
+.dhead-row .hbtn { gap: 6px; padding: 3px 13px 3px 4px; font-size: 12.5px; }
+.dhead-row .hbtn .hbtn-ic { width: 18px; height: 18px; }
+.dhead-row .hbtn .hbtn-ic svg { width: 11px; height: 11px; }
+
+/* 判断待ち（エージェントが確認して対応しなかった指摘）: 未と同じ色の系統で、破線の枠 */
+.hcounts .hc-pending { background: transparent; color: var(--warn); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 55%, transparent); font-weight: 600; }
+.aspect-bar .ab-pending { background: repeating-linear-gradient(135deg, #8ea6ee 0 4px, #bccaf5 4px 8px); }
+
+/* 履歴・ログの行の下に開く、結果（アコーディオン） */
+.history li .hdetail { flex: 1 1 100%; min-width: 0; cursor: default; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.history li .hdetail .result { padding: 0; }
+.history li .hdetail .d-head { margin: 0 0 8px; }
+
+/* 丸いボタンの、危険な操作（削除）。選んだ履歴の操作バーの、ボタンも丸くする */
+.hbtn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
+.hbtn.danger .hbtn-ic { background: var(--bad-bg); color: var(--bad); }
+.hbtn.danger:hover:not(:disabled) { border-color: var(--bad); color: var(--bad); box-shadow: 0 1px 6px color-mix(in srgb, var(--bad) 22%, transparent); }
+.hbtn.danger:hover:not(:disabled) .hbtn-ic { background: var(--bad); color: var(--on-accent); }
+.pickbar .hbtn, .hmore.hbtn { gap: 6px; padding: 3px 13px 3px 4px; font-size: 12.5px; }
+.pickbar .hbtn .hbtn-ic, .hmore.hbtn .hbtn-ic { width: 18px; height: 18px; }
+.pickbar .hbtn .hbtn-ic svg, .hmore.hbtn .hbtn-ic svg { width: 11px; height: 11px; }
+.hmore.hbtn { display: flex; width: fit-content; margin: 12px auto 4px; }
+.pickbar .hbtn { margin-left: auto; }
+.pickbar .hbtn + .hbtn { margin-left: 8px; }
+
+/* ── 指摘の表（step 5）── */
+.ftable { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; margin-top: 8px; }
+.ftable .fitem { margin: 0; border: 0; border-radius: 0; border-top: 1px solid var(--line); box-shadow: none; padding: 0; background: transparent; }
+.ftable .fitem.s-fix { border-left: 0; }
+.frow { display: grid; grid-template-columns: 34px 138px 78px minmax(0, 1fr) minmax(110px, 230px); gap: 12px; align-items: center; padding: 10px 14px; }
+.frow-head { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--code-bg); padding-top: 7px; padding-bottom: 7px; }
+.fitem > .frow { cursor: pointer; }
+.fitem > .frow:hover { background: var(--accent-bg); }
+.fitem.open > .frow { background: var(--accent-bg); }
+.fitem > .frow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fitem.fdone > .frow > :not(.fc-no) { opacity: .6; }
+.ftable .fno, .ftable .fc-no { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fstat { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.fpill { display: inline-flex; align-items: center; padding: 1px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--code-bg); color: var(--muted); white-space: nowrap; }
+.fpill.fp-fix { background: var(--ok-bg); color: var(--ok); }
+.fpill.fp-wait { background: var(--accent-bg); color: var(--accent); }
+.fpill.fp-dismiss { background: var(--code-bg); color: var(--muted); }
+.fpill.fp-new { background: var(--warn-bg); color: var(--warn); }
+.fmain { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ftitle { font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.fpeek { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; color: var(--muted); font-size: 12px; }
+.fpeek .fc-peek { flex: 1 1 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.floc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); background: transparent; padding: 0; }
+.fdetail { padding: 4px 14px 14px 60px; background: var(--accent-bg); border-top: 1px solid var(--line); }
+.fdetail .triage { margin-top: 8px; }
+.fdetail .fc-body { padding-top: 6px; }
+@media (max-width: 899px) {
+  .frow { grid-template-columns: 34px 120px 74px minmax(0, 1fr); }
+  .frow .floc { grid-column: 4; grid-row: 2; }
+  .frow-head > :last-child { display: none; }
+  .fdetail { padding-left: 14px; }
 }
-.runlog-card-detail {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+
+/* 指摘の集計の帯 */
+.fsum { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 8px; }
+.fsum-compact { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.fsum-line { font-size: 13px; font-weight: 600; }
+.fsum .hcounts { flex: 0 1 auto; justify-content: flex-start; margin-top: 0; flex-wrap: wrap; }
+.fsum-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.fsum-card { border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); border-radius: 10px; background: var(--accent-bg); padding: 10px 14px; }
+.fsum-t { font-size: 12px; color: var(--muted); }
+.fsum-n { font-size: 24px; font-weight: 700; margin-top: 2px; }
+@media (max-width: 899px) { .fsum-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ftable .fitem.fc-sev-high > .frow { box-shadow: inset 3px 0 0 var(--bad); }
+.ftable .fitem.fc-sev-medium > .frow { box-shadow: inset 3px 0 0 var(--warn); }
+.ftable .fitem.fc-sev-low > .frow { box-shadow: inset 3px 0 0 var(--sev-low); }
+/* 履歴の行（開いているときは、文字が青）の中の結果は、ふつうの文字色に戻す */
+.history li .hdetail { color: var(--text); }
+.ftable .fitem.unverified { border-color: transparent; border-top-color: var(--line); }
+
+/* 結果のページ: 実行の情報 5 枚 */
+.fsum-info { grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 4px 0 8px; }
+.fsum-v { font-size: 15px; font-weight: 600; margin-top: 4px; overflow-wrap: anywhere; }
+@media (max-width: 899px) { .fsum-info { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* 画面のつなぎ: 履歴・ログ ⇄ 結果のページ（進む＝右から、戻る＝左から）。モーションを減らす設定のときは、動かさない */
+@keyframes page-in-forward { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes page-in-back { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
+.detail[data-enter="forward"] { animation: page-in-forward .2s ease-out; }
+.detail[data-enter="back"] { animation: page-in-back .2s ease-out; }
+@keyframes row-flash { 0% { box-shadow: inset 0 0 0 2px var(--accent); } 100% { box-shadow: inset 0 0 0 2px transparent; } }
+.history li.flash { animation: row-flash 1.2s ease-out; }
+.history li { scroll-margin-top: 84px; }
+@media (prefers-reduced-motion: reduce) {
+  .detail[data-enter] { animation: none; }
+  .history li.flash { animation: none; }
 }
-.runlog-card-detail.loading {
-  padding: 12px 0;
-  text-align: center;
+/* パンくず（結果のページの見出し） */
+.crumb { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.crumb-link { border: 0; background: transparent; padding: 0; font: inherit; color: var(--accent); cursor: pointer; width: auto; }
+.crumb-link:hover { text-decoration: underline; }
+.crumb-sep { color: var(--muted); }
+.crumb-here { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 観点の表: 「指摘」の数字と、判断の内訳の棒の間を空ける。棒の見出しに、色の凡例を添える */
+.aspect-row { gap: 12px 24px; }
+.aspect-bar { margin-left: 12px; }
+.aspect-bar-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding-left: 12px; }
+.aspect-legend { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; font-weight: 500; }
+.aspect-legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.aspect-legend-item i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.aspect-legend-item i.ab-done { background: #5bc7a0; }
+.aspect-legend-item i.ab-wait { background: #f4c46a; }
+.aspect-legend-item i.ab-dismiss { background: #c5cde0; }
+.aspect-legend-item i.ab-open { background: #8ea6ee; }
+.aspect-legend-item i.ab-pending { background: repeating-linear-gradient(135deg, #8ea6ee 0 2px, #bccaf5 2px 4px); }
+
+/* 日付のピル（古い履歴を、日付ごとに、横に折り返して並べる）。件数が多い日ほど、背景を濃く */
+.hdays { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; }
+.hday-pill { display: inline-flex; align-items: center; gap: 8px; width: auto; padding: 5px 6px 5px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; cursor: pointer; color: var(--text);
+  background: color-mix(in srgb, var(--accent) calc(var(--hd, 0) * 20%), var(--panel)); transition: border-color .12s, box-shadow .12s; }
+.hday-pill:hover { border-color: var(--accent); box-shadow: 0 1px 6px color-mix(in srgb, var(--accent) 22%, transparent); }
+.hday-pill.on { border-color: var(--accent); color: var(--accent); font-weight: 600; box-shadow: 0 0 0 2px var(--accent-bg); }
+.hday-d { font-variant-numeric: tabular-nums; }
+.hday-n { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--panel); color: var(--muted); font-size: 11.5px; text-align: center; font-variant-numeric: tabular-nums; }
+.hday-pill.on .hday-n { background: var(--accent); color: var(--on-accent); }
+.hday { margin-top: 6px; }
+.hday-title { font-size: 12px; font-weight: 600; color: var(--muted); padding: 2px 4px 6px; }
+
+/* まとめて実行が終わったあとの、結果の帯 */
+.bresults { margin: 12px 0 18px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); border-radius: 10px; background: var(--accent-bg); }
+.bresults-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.bresults-sum { font-size: 12.5px; }
+.bresults-history { padding: 3px 13px 3px 4px; font-size: 12.5px; gap: 6px; }
+.bresults-history .hbtn-ic { width: 18px; height: 18px; }
+.bresults-history .hbtn-ic svg { width: 11px; height: 11px; }
+.bresults-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.bres { display: inline-flex; width: auto; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font-size: 13px; cursor: pointer; text-align: left; }
+.bres:hover { border-color: var(--accent); }
+.bres.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
+.bres.on .bres-name { color: var(--accent); }
+.bres-none { cursor: default; opacity: .8; }
+.bres-txt { display: inline-flex; align-items: baseline; gap: 8px; }
+.bres-name { font-weight: 600; }
+.bres-n { font-size: 12px; color: var(--muted); }
+.bres-n.bad { color: var(--bad); }
+.bres-todo { font-size: 11.5px; padding: 0 7px; border-radius: 999px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+.note-fold { margin: 0 0 8px; }
+.note-fold > summary { cursor: pointer; font-size: 12px; color: var(--warn); background: var(--warn-bg); padding: 6px 10px; border-radius: 6px; }
+.note-fold[open] > summary { margin-bottom: 6px; }
+.bresults-acts { display: flex; gap: 8px; align-items: center; }
+.bresults-close { padding: 3px 13px 3px 4px; font-size: 12.5px; gap: 6px; }
+.bresults-close .hbtn-ic { width: 18px; height: 18px; }
+.bresults-close .hbtn-ic svg { width: 11px; height: 11px; }
+.bresults-total { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; font-size: 12.5px; }
+.bresults-total .hcounts { flex: 0 1 auto; margin-top: 0; justify-content: flex-start; flex-wrap: wrap; }
+.bresults-error { margin: 8px 0 0; font-size: 12px; }
+
+/* ヘッダーの 1 行（step 6）: 左＝リポジトリ／中＝タブ／右＝設定。広い窓では、タブを、ヘッダーの中に置く（ピル）。狭い窓では、次の行に回す（下線） */
+.topbar { flex-wrap: wrap; row-gap: 0; }
+.topbar .pagetabs { flex: 0 1 auto; margin: 0 0 0 12px; padding: 0; border: 0; background: transparent; gap: 4px; }
+.topbar .pagetab { border: 0; border-radius: 8px; padding: 6px 12px; }
+.topbar .pagetab:hover { background: var(--code-bg); }
+.topbar .pagetab.on { background: var(--accent-bg); color: var(--accent); border: 0; }
+.page-actions { display: inline-flex; align-items: center; gap: 8px; }
+@media (max-width: 1099px) {
+  .topbar .pagetabs { order: 5; flex: 1 0 100%; margin: 6px -12px -8px; padding: 0 12px; border-top: 1px solid var(--line); gap: 2px; }
+  .topbar .pagetab { border-radius: 0; border-bottom: 2px solid transparent; padding: 8px 14px; }
+  .topbar .pagetab:hover { background: transparent; }
+  .topbar .pagetab.on { background: transparent; border-bottom: 2px solid var(--accent); }
 }
-.runlog-detail-findings {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 4px;
-}
-.runlog-detail-findings .finding.fc {
-  background: var(--bg);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-  margin-bottom: 0;
-}
-.runlog-detail-findings .finding.fc:hover {
-  border-color: var(--accent);
-}
-.runlog-no-findings {
-  padding: 8px 0;
-  font-size: 13px;
-  text-align: center;
-}
+
+/* 見る範囲: 見出しの行の右に置く。名前で入力する欄は、見出しの行の下に、1 行で出す */
+.page-head .combo.compact { flex: 0 1 auto; }
+.detail.page > .baseform { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; }
+
+/* 「LLM に送る内容」は、カードをやめた: 観点の指示文は観点の区画の中（チップの下）、送る内容の要約は下の操作バーの左 */
+.run-sect .recipe-info { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.actbar-info .sendbox { margin: 0; padding: 0; border: 0; }
+.actbar-info .sendbox > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.actbar-info .sendbox[open] > summary { white-space: normal; }
+/* 開いたとき、操作バーが、画面を覆わないよう、中身に、高さの上限を付ける */
+.actbar-info .sendbox .box { max-height: 40vh; overflow: auto; margin-top: 6px; }
+
+/* 見る範囲: 見出しのすぐ右。選択肢の一覧は、そこから、右下へ広がる（窓の外へ、はみ出さない） */
+.page-head .page-inline { margin-left: 16px; min-width: 0; }
+/* 見出しの行の中で開く選択肢の一覧が、下の操作バー（z-index: 5）の下に隠れないよう、見出しの行を、バーより前に置く */
+.page-head { z-index: 7; }
+.combo.compact .combo-pop { max-width: min(560px, calc(100vw - 48px)); }
+
+/* 参照する設計書・仕様書は、観点の区画の中（チップと、Terraform の間）。上下に、少し間隔を空ける */
+.run-sect .spec-view-root { margin: 8px 0; }

@@ -1,7 +1,7 @@
 //! レビューの観点（ボタンの正体 - GUI 版）。
 //!
 //! コアの型・文面・プロンプト組み立ては `mrcr_core::recipe` を使い、
-//! ここでは、リポジトリの `.mrcodereview/recipes/*.md` の読み込みと、リンターツール（`lint.rs`, `linters.rs`）の連携を扱う。
+//! ここでは、リポジトリの `.mrcodereview/recipes/*.md` の読み込みを扱う。
 
 pub use mrcr_core::recipe::*;
 
@@ -25,7 +25,7 @@ fn parse_recipe(id: &str, source: &str, text: &str) -> Recipe {
     }
 }
 
-/// リポジトリの `.mrcodereview/recipes/*.md`（id とパス）。ツール実行型の予約 id は除く。
+/// リポジトリの `.mrcodereview/recipes/*.md`（id とパス）。
 fn repo_recipe_files(repo: &Path) -> Vec<(String, PathBuf)> {
     let dir = repo.join(".mrcodereview").join("recipes");
     let Ok(rd) = std::fs::read_dir(&dir) else { return Vec::new() };
@@ -36,19 +36,12 @@ fn repo_recipe_files(repo: &Path) -> Vec<(String, PathBuf)> {
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("md"))
         .filter_map(|p| {
             let id = p.file_stem().and_then(|s| s.to_str())?.to_string();
-            (id != crate::lint::LINT_ID && !id.starts_with(crate::linters::ID_PREFIX)).then_some((id, p))
+            Some((id, p))
         })
         .collect()
 }
 
-/// 試験用。日本語で読む。
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn list(repo: Option<&Path>) -> Vec<Recipe> {
-    list_with_lang(repo, &[], "ja")
-}
-
-pub fn list_with_lang(repo: Option<&Path>, custom: &[crate::linters::Custom], lang: &str) -> Vec<Recipe> {
-    let t = crate::i18n::Lang::from_code(lang).unwrap_or_default().texts();
+pub fn list_with_lang(repo: Option<&Path>, lang: &str) -> Vec<Recipe> {
     let mut out: Vec<Recipe> = builtin_for(lang).iter().map(|(id, text)| parse_recipe(id, "builtin", text)).collect();
     if let Some(repo) = repo {
         for (id, p) in repo_recipe_files(repo) {
@@ -59,31 +52,39 @@ pub fn list_with_lang(repo: Option<&Path>, custom: &[crate::linters::Custom], la
                 None => out.push(r),
             }
         }
-        let plan = crate::lint::plan(repo, custom, false);
-        if plan.items.iter().any(|i| i.state != "missing") {
-            let mut lr = crate::lint::lint_recipe(&plan);
-            lr.title = t.recipe_title_lint.into();
-            out.push(lr);
-        }
     }
     out
 }
 
-#[allow(dead_code)]
-pub fn find_with(repo: Option<&Path>, id: &str, custom: &[crate::linters::Custom]) -> Option<Recipe> {
-    find_with_lang(repo, id, custom, crate::i18n::Lang::default().code())
+pub fn find_with_lang(repo: Option<&Path>, id: &str, lang: &str) -> Option<Recipe> {
+    list_with_lang(repo, lang).into_iter().find(|r| r.id == id)
 }
 
-pub fn find_with_lang(repo: Option<&Path>, id: &str, custom: &[crate::linters::Custom], lang: &str) -> Option<Recipe> {
-    list_with_lang(repo, custom, lang).into_iter().find(|r| r.id == id).or_else(|| single_tool(repo?, id, custom))
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn single_tool(repo: &Path, id: &str, custom: &[crate::linters::Custom]) -> Option<Recipe> {
-    if !id.starts_with(crate::linters::ID_PREFIX) {
-        return None;
+    #[test]
+    fn files_named_like_the_removed_linter_are_ordinary_repo_recipes_now() {
+        let dir = std::env::temp_dir().join(format!("mrcr-recipe-lintname-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rdir = dir.join(".mrcodereview").join("recipes");
+        std::fs::create_dir_all(&rdir).unwrap();
+        // 以前は、`lint` と `lint-` 始まりの名前は、リンター用に予約されていて、一覧から除かれていた
+        std::fs::write(rdir.join("lint.md"), "# 名前だけ lint\n本文\n").unwrap();
+        std::fs::write(rdir.join("lint-x.md"), "# lint-x\n本文\n").unwrap();
+
+        let builtin: Vec<String> = list_with_lang(None, "ja").into_iter().map(|r| r.id).collect();
+        let all = list_with_lang(Some(&dir), "ja");
+        for id in ["lint", "lint-x"] {
+            let r = all.iter().find(|r| r.id == id).unwrap_or_else(|| panic!("{id} が、観点の一覧に出ない"));
+            assert_eq!((r.source.as_str(), r.kind), ("repo", Kind::Llm), "{id}");
+            assert!(find_with_lang(Some(&dir), id, "ja").is_some(), "{id} を、id で引ける");
+        }
+        for id in &builtin {
+            assert!(all.iter().any(|r| &r.id == id), "組み込みの観点 {id} が、消えた");
+        }
+        assert_eq!(all.len(), builtin.len() + 2, "足したのは、この 2 つだけ");
+        let _ = std::fs::remove_dir_all(&dir);
     }
-    if let Some(t) = crate::lint::Tool::from_id(id) {
-        return crate::lint::available(repo).contains(&t).then(|| crate::lint::recipe(t, repo));
-    }
-    custom.iter().find(|c| c.recipe_id() == id && c.available(repo)).map(|c| c.recipe(repo))
 }
