@@ -197,6 +197,14 @@ pub struct ReviewArgs {
     #[arg(short = 'b', long, default_value = "HEAD")]
     pub base: String,
 
+    /// 最新の成功した手動レビュー以降（または未コミット）の差分をレビューする
+    #[arg(long, conflicts_with_all = ["commit", "file"])]
+    pub since_last: bool,
+
+    /// 実行契機（"cli" | "hook" | "gui" 等。内部フラグ）
+    #[arg(long, hide = true)]
+    pub trigger: Option<String>,
+
     /// コミット 1 つ（REV~1..REV）だけをレビューする。REV を省くと HEAD（直近のコミット）。未コミットの変更は含めない（post-commit のフック用）
     #[arg(long, value_name = "REV", num_args = 0..=1, default_missing_value = "HEAD", conflicts_with = "base")]
     pub commit: Option<String>,

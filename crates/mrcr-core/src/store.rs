@@ -118,6 +118,9 @@ pub struct ReviewRecord {
     /// 複数あるときも、`spec` には先頭の 1 件を入れる（古い版・1 件だけを見る画面で、設計書の欄が空にならないように）。
     #[serde(default)]
     pub specs: Vec<crate::spec::SpecContext>,
+    /// 実行契機（"cli" | "hook" | "gui" 等）。古い記録には無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
     /// 応答から指摘を読めなかった理由。
     pub parse_error: Option<String>,
     /// 実行そのものが失敗した理由。
@@ -446,6 +449,11 @@ pub fn recent_ok(dir: &Path, repo: &str, recipe_id: &str, limit: usize) -> Vec<R
 /// 記録の全文は解析しない（`record` は、送った差分と応答の全文を含む大きな JSON）。まず列だけで「最新の 1 件」と「観点ごとの最新の 1 件」を決め、
 /// HEAD は、その行（観点の数だけ）からだけ取り出す。履歴が何件あっても、上限で切らない（古い観点の判定が欠けない）。
 pub fn last_review(dir: &Path, repo: &str) -> Result<Option<crate::snapshot::LastReview>, String> {
+    last_review_filtered(dir, repo, false)
+}
+
+/// フック除外オプションつきの `last_review`。`exclude_hooks = true` の場合、フック実行（`trigger == "hook"`）を除外する。
+pub fn last_review_filtered(dir: &Path, repo: &str, exclude_hooks: bool) -> Result<Option<crate::snapshot::LastReview>, String> {
     let conn = db::open(dir)?;
     let w = |e: rusqlite::Error| format!("履歴を読めません: {e}");
     let mut stmt = conn
@@ -454,11 +462,25 @@ pub fn last_review(dir: &Path, repo: &str) -> Result<Option<crate::snapshot::Las
     let rows = stmt
         .query_map([repo], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))
         .map_err(w)?;
+
+    let is_hook = |rowid: i64| -> Result<bool, String> {
+        conn.query_row(
+            "SELECT json_extract(record, '$.trigger') FROM reviews WHERE rowid = ?1",
+            [rowid],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .map(|t| t.as_deref() == Some("hook"))
+        .map_err(|e| format!("履歴の記録を読めません: {e}"))
+    };
+
     let mut latest: Option<(i64, u64)> = None;
     // 観点ごとの、最新の行（新しい順に読むので、最初に出たものが最新）
     let mut per_recipe: Vec<(String, i64)> = Vec::new();
     for row in rows {
         let (rowid, recipe_id, created_at) = row.map_err(w)?; // 行の読み取りに失敗したら、飛ばさずに返す
+        if exclude_hooks && is_hook(rowid)? {
+            continue;
+        }
         if latest.is_none() {
             latest = Some((rowid, created_at.max(0) as u64));
         }
@@ -483,6 +505,32 @@ pub fn last_review(dir: &Path, repo: &str) -> Result<Option<crate::snapshot::Las
         }
     }
     Ok(Some(crate::snapshot::LastReview { head, created_at, covered }))
+}
+
+/// 履歴（reviews 表）から、フォルダ名が `name` と一致し、かつローカルに実在する Git リポジトリのパスを検索する。
+pub fn find_repos_by_name(dir: &Path, name: &str) -> Result<Vec<String>, String> {
+    let conn = db::open(dir)?;
+    let w = |e: rusqlite::Error| format!("履歴を読めません: {e}");
+    let mut stmt = conn.prepare("SELECT DISTINCT repo FROM reviews").map_err(w)?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(w)?;
+
+    let mut matches = Vec::new();
+    for row in rows {
+        let repo_path_str = row.map_err(w)?;
+        let p = Path::new(&repo_path_str);
+        if let Some(folder_name) = p.file_name().and_then(|f| f.to_str()) {
+            if folder_name == name {
+                // ローカルに実在し、Git リポジトリ（.git ディレクトリまたはファイル）が存在することを確認
+                if p.is_dir() && (p.join(".git").exists()) {
+                    if !matches.contains(&repo_path_str) {
+                        matches.push(repo_path_str);
+                    }
+                }
+            }
+        }
+    }
+    matches.sort();
+    Ok(matches)
 }
 
 /// 履歴の一覧。記録の全文は読まず、列だけで作る。新しい順。
@@ -785,6 +833,7 @@ pub fn sample_record(id: &str, at: u64) -> ReviewRecord {
         settings: None,
         spec: None,
         specs: Vec::new(),
+        trigger: None,
         parse_error: None,
         error: None,
     }
@@ -914,6 +963,60 @@ mod tests {
         // 最新の記録が壊れている: 古い良い記録を「前回」にせず、読めなかったことを返す
         let e = last_review(&d, "/r").unwrap_err();
         assert!(e.contains("履歴の記録を読めません"), "{e}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn last_review_filtered_excludes_hook_triggers() {
+        let d = scratch("last-review-hook-filter");
+        // 1. 手動レビュー（H1）
+        let mut manual = mk_last("m1", 10, "bugs", "H1", "/r");
+        manual.trigger = Some("cli".into());
+        append(&d, &manual).unwrap();
+
+        // 2. 自動フックレビュー（H2）
+        let mut hook = mk_last("h1", 20, "bugs", "H2", "/r");
+        hook.trigger = Some("hook".into());
+        append(&d, &hook).unwrap();
+
+        // 通常（exclude_hooks = false）では最新のフック実行（H2）が取れる
+        let all = last_review_filtered(&d, "/r", false).unwrap().unwrap();
+        assert_eq!(all.head, "H2");
+
+        // フック除外（exclude_hooks = true）では手動実行（H1）が取れる
+        let filtered = last_review_filtered(&d, "/r", true).unwrap().unwrap();
+        assert_eq!(filtered.head, "H1");
+        assert_eq!(filtered.created_at, 10);
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn find_repos_by_name_matches_existing_repos_only() {
+        let d = scratch("find-repos-name");
+        let parent = scratch("fake-parent");
+        let fake_git_dir = parent.join("MrEditor");
+        std::fs::create_dir_all(fake_git_dir.join(".git")).unwrap();
+        let fake_path = fake_git_dir.to_str().unwrap().to_string();
+
+        let non_existing_path = "/non/existing/path/MrEditor";
+
+        let mut r1 = sample_record("r1", 10);
+        r1.repo = fake_path.clone();
+        append(&d, &r1).unwrap();
+
+        let mut r2 = sample_record("r2", 20);
+        r2.repo = non_existing_path.to_string();
+        append(&d, &r2).unwrap();
+
+        // フォルダ名 "MrEditor" で検索
+        let found = find_repos_by_name(&d, "MrEditor").unwrap();
+        assert_eq!(found, vec![fake_path]);
+
+        // 存在しない名前
+        assert!(find_repos_by_name(&d, "NoSuchRepo").unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&parent);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1834,5 +1937,24 @@ mod tests {
         all.sort_unstable();
         assert_eq!(all, (1..=10).collect::<Vec<u32>>(), "10 件が、1〜10 で、重ならない");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn trigger_field_is_backward_compatible_and_persisted() {
+        let mut r = sample_record("test-trigger", 100);
+        assert_eq!(r.trigger, None);
+
+        // trigger が無い古い JSON を読んでも None になる
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(!json.contains("\"trigger\""));
+        let parsed: ReviewRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.trigger, None);
+
+        // trigger が指定されていればシリアライズ・デシリアライズされる
+        r.trigger = Some("hook".into());
+        let json_hook = serde_json::to_string(&r).unwrap();
+        assert!(json_hook.contains("\"trigger\":\"hook\""));
+        let parsed_hook: ReviewRecord = serde_json::from_str(&json_hook).unwrap();
+        assert_eq!(parsed_hook.trigger.as_deref(), Some("hook"));
     }
 }

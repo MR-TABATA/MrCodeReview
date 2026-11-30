@@ -1,0 +1,14 @@
+{
+  "name": "mrcr",
+  "plugins": [
+    {
+      "name": "mrcr",
+      "version": "2.1.0",
+      "description": "MrCodeReview (MCR) CLI integration: run reviews with /mrcr and report fixes with /mrcr-handoff",
+      "source": {
+        "source": "github",
+        "repo": "MR-TABATA/MrCodeReview"
+      }
+    }
+  ]
+}

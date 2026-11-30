@@ -1,0 +1,10 @@
+{
+  "name": "mrcr",
+  "version": "2.1.0",
+  "description": "MrCodeReview (MCR) CLI integration: run reviews and handle triage handoffs",
+  "author": {
+    "name": "MR-TABATA"
+  },
+  "homepage": "https://mrktools.app",
+  "repository": "https://github.com/MR-TABATA/MrCodeReview"
+}

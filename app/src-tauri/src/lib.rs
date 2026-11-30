@@ -1078,6 +1078,7 @@ fn run_review_with_specs(
         repo_overrides: effective.repo_keys,
         spec: spec_ctxs.first().cloned(),
         specs: spec_ctxs.clone(),
+        trigger: Some("gui".into()),
         settings: Some(settings.to_record()),
         parse_error: None,
         error: None,
