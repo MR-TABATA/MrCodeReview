@@ -275,6 +275,33 @@ Once registered, simply ask your agent in your everyday terminal session:
 
 The agent fetches the triaged items, applies the fixes, and records the resolution in the DB. The desktop app updates to "Resolved" in real-time.
 
+### 4. Plugins for Claude Code & Antigravity (AGY)
+
+You can install MrCodeReview as a plugin to use `/mrcr` (run review on diff since last review) and `/mrcr-handoff` (fix and report findings) directly from slash commands.
+
+#### Claude Code
+
+Add the marketplace and install the plugin:
+
+```bash
+claude plugin marketplace add MR-TABATA/MrCodeReview
+claude plugin install mrcr
+```
+
+Commands available in Claude Code:
+- `/mrcr`: Run review on uncommitted diff or changes since last review (`--since-last`).
+- `/mrcr-handoff`: Fetch triaged findings from MrCodeReview, fix code, and report resolutions.
+
+#### Antigravity (AGY)
+
+Clone or link this repository into your Antigravity plugins directory:
+
+```bash
+git clone https://github.com/MR-TABATA/MrCodeReview.git ~/.gemini/config/plugins/mrcr
+```
+
+Antigravity automatically discovers the skills (`mrcr`, `mrcr-handoff`) via `.antigravity-plugin/plugin.json`.
+
 ---
 
 ## License

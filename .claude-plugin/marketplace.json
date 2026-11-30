@@ -1,13 +1,17 @@
 {
   "name": "mrcr",
+  "description": "MrCodeReview (MCR) CLI integration marketplace",
+  "owner": {
+    "name": "MR-TABATA"
+  },
   "plugins": [
     {
       "name": "mrcr",
+      "description": "MrCodeReview (MCR) CLI integration: run reviews with /mrcr and handle triage handoffs with /mrcr-handoff",
       "version": "2.1.0",
-      "description": "MrCodeReview (MCR) CLI integration: run reviews with /mrcr and report fixes with /mrcr-handoff",
-      "source": {
-        "source": "github",
-        "repo": "MR-TABATA/MrCodeReview"
+      "source": "./",
+      "author": {
+        "name": "MR-TABATA"
       }
     }
   ]
