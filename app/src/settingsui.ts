@@ -317,8 +317,6 @@ export function settingsPanel(st: SettingsPanelState, act: SettingsActions, extr
       { class: 'page-head' },
       h('h2', { class: 'page-title' }, ui.title),
       h('span', { class: 'muted page-note' }, ui.intro1),
-      h('span', { class: 'spacer' }),
-      h('button', { class: 'hbtn noic', type: 'button', onclick: () => requestClose() }, ui.close),
     ),
     h('p', { class: 'muted settings-file-note' }, ui.introFile(v.path, v.exists)),
     v.repo.path
