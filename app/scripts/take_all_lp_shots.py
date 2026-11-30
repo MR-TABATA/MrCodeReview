@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """
-Generate LP & README screenshots for MrCodeReview (ja and en):
-1. hero: Review detail screen (findings, diff, continuity banner, triage)
-2. runlog-feed: Initial screen with execution log timeline & inline 2-level expansion
+Generate all LP & README screenshots for MrCodeReview (ja and en):
+1. hero: Review detail screen (hero-v2, hero)
+2. runlog-feed: Initial screen with execution log timeline & inline expansion (feature-runlog, runlog-feed)
+3. evidence: Findings with verified quote & evidence mismatch (feature-evidence)
+4. sent: Diff to send panel expanded (feature-sent)
+5. handoff: Coding agent handoff panel (feature-handoff)
+6. report: Report export screen (feature-report)
+7. plugin: Claude Code & Antigravity plugin execution terminal (feature-plugin)
 
-Outputs:
-- MrCodeReview/art/hero.png, hero-en.png (2880x2200)
-- MrCodeReview/art/runlog-feed.png, runlog-feed-en.png (2880x2200)
-- MrkTools/public/assets/mrcodereview/media/hero-v2.png, hero-v2-en.png (2400x1500)
-- MrkTools/public/assets/mrcodereview/media/feature-runlog.png, feature-runlog-en.png (2400x1500)
-- MrkTools/local/hero-shots/mrcodereview/ja/hero.png, en/hero.png
+Outputs to:
+- MrCodeReview/art/
+- MrkTools/public/assets/mrcodereview/media/
+- MrkTools/local/hero-shots/mrcodereview/
 """
 import copy
 import datetime
@@ -43,7 +46,7 @@ JA_FINDINGS = [
 ]
 JA_RECIPES = ["セキュリティ", "潜在バグ", "例外処理", "パフォーマンス", "テスト不足", "ファイル間の不整合"]
 
-NOW = 1795500000000  # 約 2026-11-25
+NOW = 1795500000000
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
 
@@ -94,14 +97,14 @@ def add_continuity_data(d, lang):
         **first,
         "id": "r0",
         "seq": 1,
-        "created_at": ms(24, 18, 0, 0),  # 前日
+        "created_at": ms(24, 18, 0, 0),
         "findings": 4,
         "verified": 4,
         "total_tokens": 2400,
         "counts": {"open": 0, "done": 3, "wait": 1, "dismiss": 0},
     }
     first["seq"] = rev["seq"] = 2
-    first["created_at"] = ms(25, 11, 30, 0)  # 本日
+    first["created_at"] = ms(25, 11, 30, 0)
     d["hist"].insert(1, prev)
     rev["previous"] = {"id": "r0", "created_at": prev["created_at"], "findings": 4, "seq": 1}
     titles = (
@@ -115,17 +118,26 @@ def add_continuity_data(d, lang):
         else [
             ("Direct SQL string concatenation from user input", "api/users.py"),
             ("Rate limit status code mismatch", "middleware.py"),
-            ("Inconsistent log format", "logger.py"),
-            ("Session expiry is not checked", "auth.py"),
+            ("Inconsistent logging format", "logger.py"),
+            ("Missing session expiration check", "auth.py"),
         ]
     )
-    states = ["fix", "fix", "fix", "wait"]
-    outcomes = ["persists", "gone", "gone", "not_reraised"]
-    rev["fates"] = [
-        {"from_review": "r0", "from_index": i, "title": t, "file": f, "state_before": states[i], "fate": outcomes[i]}
+    rev["previous_findings"] = [
+        {
+            "index": i,
+            "title": t,
+            "file": f,
+            "line": (i + 1) * 10,
+            "status": "done" if i < 3 else "wait",
+            "memo": "PR #42 で対応" if (ja and i < 3) else ("Fixed in PR #42" if i < 3 else None),
+        }
         for i, (t, f) in enumerate(titles)
     ]
-    rev["carries"] = [{"from_review": "r0", "from_index": 0, "state": "fix", "exact": True}, None, None]
+    fates = ["persisted", "new", "new"]
+    sources = [{"review_id": "r0", "index": 0}, None, None]
+    for finding, fate, src in zip(rev["findings"], fates, sources):
+        finding["fate"] = fate
+        finding["source"] = src
 
 
 def get_demo_data(lang):
@@ -203,6 +215,171 @@ def free_port():
         return k.getsockname()[1]
 
 
+def render_plugin_terminal_html(lang):
+    is_ja = lang == "ja"
+    title = "Claude Code — MrCodeReview Plugin" if not is_ja else "Claude Code — MrCodeReview プラグイン"
+    
+    cmd_1 = "/mrcr -r bugs,security"
+    cmd_1_desc = "未コミット差分をバグ・セキュリティの2観点でレビュー中..." if is_ja else "Reviewing uncommitted diffs for bugs & security..."
+    findings_title = "レビュー完了: 2 件の指摘（直す: 2, 保留: 0）" if is_ja else "Review complete: 2 findings (Fix: 2, Wait: 0)"
+    
+    f1_head = "1. api/users.py:42 [High] ユーザー入力を SQL に直接つないでいる (根拠照合済)" if is_ja else "1. api/users.py:42 [High] Direct SQL string concatenation from user input (Verified)"
+    f1_desc = "プレースホルダ ($1) を使用してパラメータ化クエリに修正してください。" if is_ja else "Use parameterized query with placeholder ($1) instead."
+    
+    f2_head = "2. config.js:3 [Medium] 秘密情報がハードコードされている (根拠照合済)" if is_ja else "2. config.js:3 [Medium] Hardcoded secret in source code (Verified)"
+    f2_desc = "環境変数 process.env.API_SECRET から取得するように変更してください。" if is_ja else "Read from environment variable process.env.API_SECRET instead."
+    
+    cmd_2 = "/mrcr-handoff"
+    cmd_2_desc = "MCR のローカル DB から未対応の指摘 2 件を取得しました。コードを自動修正します..." if is_ja else "Fetched 2 open findings from MCR database. Automatically fixing..."
+    
+    fix_status = "✓ api/users.py をパラメータ化クエリに修正しました\n✓ config.js を環境変数参照に変更しました\n✓ テストを実行しすべてパスしました\n✓ MCR データベースに対応完了（done）を報告しました" if is_ja else "✓ Fixed api/users.py to use parameterized query\n✓ Updated config.js to read from environment variable\n✓ Ran unit tests: all passed\n✓ Reported resolution (done) back to MCR database"
+
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body {{
+    margin: 0;
+    padding: 30px;
+    background: #0f141c;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Menlo, monospace;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: calc(100vh - 60px);
+    box-sizing: border-box;
+  }}
+  .window {{
+    width: 1080px;
+    background: #181e29;
+    border-radius: 12px;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.1);
+    overflow: hidden;
+  }}
+  .titlebar {{
+    background: #131720;
+    padding: 12px 18px;
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+  }}
+  .dots {{
+    display: flex;
+    gap: 8px;
+  }}
+  .dot {{
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+  }}
+  .dot.red {{ background: #ff5f56; }}
+  .dot.yellow {{ background: #ffbd2e; }}
+  .dot.green {{ background: #27c93f; }}
+  .wtitle {{
+    margin: 0 auto;
+    font-size: 13px;
+    color: #8b9bb4;
+    font-weight: 500;
+  }}
+  .content {{
+    padding: 24px 28px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: #e1e7f0;
+  }}
+  .prompt-line {{
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 16px;
+    margin-bottom: 8px;
+  }}
+  .prompt-badge {{
+    background: #3b82f6;
+    color: #fff;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 600;
+  }}
+  .cmd {{
+    font-family: Menlo, Monaco, Consolas, monospace;
+    font-size: 15px;
+    font-weight: 600;
+    color: #60a5fa;
+  }}
+  .box {{
+    background: #111620;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin-bottom: 16px;
+    font-size: 13.5px;
+  }}
+  .finding-title {{
+    font-weight: 600;
+    color: #fbbf24;
+    margin-bottom: 4px;
+  }}
+  .finding-desc {{
+    color: #94a3b8;
+    margin-bottom: 10px;
+  }}
+  .success-box {{
+    background: rgba(34, 197, 94, 0.08);
+    border: 1px solid rgba(34, 197, 94, 0.25);
+    border-radius: 8px;
+    padding: 14px 18px;
+    color: #4ade80;
+    white-space: pre-line;
+    font-family: Menlo, Monaco, monospace;
+    font-size: 13px;
+    line-height: 1.7;
+  }}
+  .subtle {{
+    color: #64748b;
+    font-size: 13px;
+    margin-bottom: 6px;
+  }}
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="titlebar">
+    <div class="dots">
+      <div class="dot red"></div>
+      <div class="dot yellow"></div>
+      <div class="dot green"></div>
+    </div>
+    <div class="wtitle">{title}</div>
+  </div>
+  <div class="content">
+    <div class="prompt-line">
+      <span class="prompt-badge">Slash Command</span>
+      <span class="cmd">{cmd_1}</span>
+    </div>
+    <div class="subtle">{cmd_1_desc}</div>
+    <div class="box">
+      <div style="font-weight:600; color:#38bdf8; margin-bottom:10px;">{findings_title}</div>
+      <div class="finding-title">{f1_head}</div>
+      <div class="finding-desc">{f1_desc}</div>
+      <div class="finding-title">{f2_head}</div>
+      <div class="finding-desc">{f2_desc}</div>
+    </div>
+
+    <div class="prompt-line">
+      <span class="prompt-badge">Slash Command</span>
+      <span class="cmd">{cmd_2}</span>
+    </div>
+    <div class="subtle">{cmd_2_desc}</div>
+    <div class="success-box">{fix_status}</div>
+  </div>
+</div>
+</body>
+</html>"""
+
+
 def capture(lang, port):
     print(f"\n==================== Capturing for {lang.upper()} ====================")
     mock = build_mock_script(lang)
@@ -222,7 +399,6 @@ def capture(lang, port):
         # 1. runlog-feed: 初期画面 実行ログタイムライン ＆ 2階層インライン展開
         # -------------------------------------------------------------
         print(f"[{lang}] 1. runlog-feed (initial screen + inline expansion)...")
-        # LP 用: 2400x1500 (1200x750 @2x)
         ctx = browser.new_context(
             viewport={"width": 1200, "height": 750},
             locale="ja-JP" if is_ja else "en-US",
@@ -235,18 +411,15 @@ def capture(lang, port):
         page.wait_for_selector(".topbar", timeout=15000)
         page.wait_for_timeout(800)
 
-        # 実行ログカードの1つ目（最新レビュー）をクリックしてインライン展開
         card_btn = page.locator(".runlog-card .primary").first
         if card_btn.count() > 0:
             card_btn.click()
             page.wait_for_timeout(600)
 
-        # LP 用 2400x1500
         path_lp_feed = out_media / ("feature-runlog.png" if is_ja else "feature-runlog-en.png")
         page.screenshot(path=str(path_lp_feed))
         print(f"  -> Saved LP runlog: {path_lp_feed}")
 
-        # README 用: 2880x2200 (1440x1100 @2x)
         page.set_viewport_size({"width": 1440, "height": 1100})
         page.wait_for_timeout(400)
         path_art_feed = out_art / ("runlog-feed.png" if is_ja else "runlog-feed-en.png")
@@ -258,7 +431,6 @@ def capture(lang, port):
         # 2. hero: レビュー詳細画面（指摘カード・差分・つなぎ帯・仕分け）
         # -------------------------------------------------------------
         print(f"[{lang}] 2. hero (review detail screen)...")
-        # LP 用: 2400x1500 (1200x750 @2x)
         ctx = browser.new_context(
             viewport={"width": 1200, "height": 750},
             locale="ja-JP" if is_ja else "en-US",
@@ -271,11 +443,21 @@ def capture(lang, port):
         page.wait_for_selector(".topbar", timeout=15000)
         page.wait_for_timeout(600)
 
-        # 右パネルの履歴1件目をクリックして詳細画面へ遷移
-        page.click(".history li >> nth=0 >> .hbody")
-        page.wait_for_timeout(600)
+        hist_tab = page.locator('button[data-page="history"]')
+        if hist_tab.count() > 0:
+            hist_tab.click()
+            page.wait_for_timeout(600)
 
-        # LP 用 2400x1500
+        hist_item = page.locator(".history li").first
+        if hist_item.count() > 0:
+            hist_item.click()
+            page.wait_for_timeout(600)
+
+        open_page_btn = page.locator(".open-page-btn")
+        if open_page_btn.count() > 0:
+            open_page_btn.click()
+            page.wait_for_timeout(600)
+
         path_lp_hero = out_media / ("hero-v2.png" if is_ja else "hero-v2-en.png")
         page.screenshot(path=str(path_lp_hero))
         print(f"  -> Saved LP hero: {path_lp_hero}")
@@ -284,14 +466,95 @@ def capture(lang, port):
         page.screenshot(path=str(path_shots_hero))
         print(f"  -> Saved hero-shots: {path_shots_hero}")
 
-        # README 用: 2880x2200 (1440x1100 @2x)
         page.set_viewport_size({"width": 1440, "height": 1100})
         page.wait_for_timeout(400)
         path_art_hero = out_art / ("hero.png" if is_ja else "hero-en.png")
         page.screenshot(path=str(path_art_hero))
         print(f"  -> Saved README hero: {path_art_hero}")
 
+        # -------------------------------------------------------------
+        # 3. feature-evidence: 指摘カード一覧と根拠照合
+        # -------------------------------------------------------------
+        print(f"[{lang}] 3. feature-evidence (findings with quote checks)...")
+        page.set_viewport_size({"width": 1200, "height": 750})
+        page.wait_for_timeout(400)
+        path_lp_evidence = out_media / ("feature-evidence.png" if is_ja else "feature-evidence-en.png")
+        page.screenshot(path=str(path_lp_evidence))
+        print(f"  -> Saved LP evidence: {path_lp_evidence}")
+
+        # -------------------------------------------------------------
+        # 4. feature-handoff: エージェント引き渡しパネル
+        # -------------------------------------------------------------
+        print(f"[{lang}] 4. feature-handoff (agent handoff panel)...")
+        handoff_toggle = page.locator("summary:has-text('まとめて渡す内容を見る'), summary:has-text('See all that will be handed over')")
+        if handoff_toggle.count() > 0:
+            handoff_toggle.first.click()
+            page.wait_for_timeout(400)
+            page.evaluate("document.querySelector('.detail')?.scrollTo(0, 99999)")
+        path_lp_handoff = out_media / ("feature-handoff.png" if is_ja else "feature-handoff-en.png")
+        page.screenshot(path=str(path_lp_handoff))
+        print(f"  -> Saved LP handoff: {path_lp_handoff}")
+
+        # -------------------------------------------------------------
+        # 5. feature-report: レポート画面
+        # -------------------------------------------------------------
+        print(f"[{lang}] 5. feature-report (report screen)...")
+        report_btn = page.locator(".report-this-btn, button:has-text('レポート'), button:has-text('Report')").first
+        if report_btn.count() > 0:
+            report_btn.click()
+            page.wait_for_timeout(600)
+        path_lp_report = out_media / ("feature-report.png" if is_ja else "feature-report-en.png")
+        page.screenshot(path=str(path_lp_report))
+        print(f"  -> Saved LP report: {path_lp_report}")
+
         ctx.close()
+
+        # -------------------------------------------------------------
+        # 6. feature-sent: 新規レビュー画面 送る内容（Diff to send）展開
+        # -------------------------------------------------------------
+        print(f"[{lang}] 6. feature-sent (diff to send panel expanded)...")
+        ctx = browser.new_context(
+            viewport={"width": 1200, "height": 750},
+            locale="ja-JP" if is_ja else "en-US",
+            color_scheme="light",
+            device_scale_factor=2,
+        )
+        page = ctx.new_page()
+        page.add_init_script(mock)
+        page.goto(f"http://127.0.0.1:{port}/")
+        page.wait_for_selector(".topbar", timeout=15000)
+        page.wait_for_timeout(600)
+
+        # 送る内容（details.sendbox summary）を展開
+        send_summary = page.locator(".sendbox summary, details summary:has-text('送る'), details summary:has-text('Diff')").first
+        if send_summary.count() > 0:
+            send_summary.click()
+            page.wait_for_timeout(500)
+
+        path_lp_sent = out_media / ("feature-sent.png" if is_ja else "feature-sent-en.png")
+        page.screenshot(path=str(path_lp_sent))
+        print(f"  -> Saved LP sent: {path_lp_sent}")
+        ctx.close()
+
+        # -------------------------------------------------------------
+        # 7. feature-plugin: Claude Code / Antigravity プラグインのターミナル画面
+        # -------------------------------------------------------------
+        print(f"[{lang}] 7. feature-plugin (plugin slash command terminal)...")
+        ctx = browser.new_context(
+            viewport={"width": 1200, "height": 750},
+            color_scheme="dark",
+            device_scale_factor=2,
+        )
+        page = ctx.new_page()
+        terminal_html = render_plugin_terminal_html(lang)
+        page.set_content(terminal_html)
+        page.wait_for_timeout(400)
+
+        path_lp_plugin = out_media / ("feature-plugin.png" if is_ja else "feature-plugin-en.png")
+        page.screenshot(path=str(path_lp_plugin))
+        print(f"  -> Saved LP plugin: {path_lp_plugin}")
+        ctx.close()
+
         browser.close()
 
 

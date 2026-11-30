@@ -258,7 +258,7 @@ def capture_shots(port=1430):
 
         # 1. hero-en.png: Main review screen with findings
         print("Taking hero-en.png...")
-        page.click(".history li >> nth=0 >> .hbody")
+        page.locator(".history li").first.click()
         page.wait_for_timeout(400)
         page.screenshot(path=str(OUTPUT_DIR / "hero-en.png"))
 

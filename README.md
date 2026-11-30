@@ -2,28 +2,33 @@
 
 # MrCodeReview
 
-**Catch the bugs that slip in, before you commit.**  
+**Review before you commit.**  
 An open-source AI code review tool that inspects your uncommitted git changes aspect-by-aspect (bugs, errors, security, performance, tests, consistency, Terraform ×5, documents ×3) and verifies citation accuracy to detect hallucinations.
 
-Provides both a visual **Mac desktop app (GUI)** and a command-line **CLI tool (`mrcr`)**, 100% free with no feature restrictions.
+Provides both a visual **Mac app (GUI)** and a command-line **CLI tool (`mrcr`)**, 100% free with no feature restrictions.
 
 [日本語](README.ja.md)
 
 <p align="center">
-  <img src="art/hero-en.png" alt="MrCodeReview Desktop App Screenshot" width="900">
+  <img src="art/hero-en.png" alt="MrCodeReview Mac App Screenshot" width="900">
 </p>
 
 ---
 
 ## Features
 
-- **GUI or CLI, whatever fits your workflow**: Both licensed under MIT with all features fully unlocked. Review history and triage data are seamlessly shared via a local SQLite database.
+### Core Experience (GUI & CLI): Review before you commit.
 - **Direct BYOK (Bring Your Own Key)**: Direct communication with the Anthropic API using your local environment variables or macOS Keychain. No middleman relay servers (100% local and privacy-safe).
 - **Isolated Aspect Reviews**: Instead of generic code reviews, each aspect is executed independently for maximum focus and depth, then bundled into a single report.
 - **Hallucination Detection**: Strictly verifies quoted lines against actual git diffs, automatically labeling them `Evidence found` or `⚠️ Evidence mismatch`.
-- **Coding Agent Handoff**: Automatically outputs findings to `.mrcodereview/out/review.md` (or structured JSON). Hand off directly to coding agents like `Claude Code` or `agy` for automated fix loops.
-- **Automatic review after each commit (Git hook) & Run Log**: Turn it on from the desktop app (Settings → Git Hook) or with `mrcr hook enable`. Only the commit you just made is reviewed in the background, and the commit is never blocked. Results appear in the initial screen's run log timeline grouped by date, and can be expanded inline without page navigation to inspect and triage findings directly.
+- **Review History Timeline & Inline Inspection**: Review results appear in the initial screen's timeline grouped by date, and can be expanded inline without page navigation to inspect and triage findings directly.
 - **Pure Rust & Tauri v2**: Ultra-lightweight and fast. Native Apple Silicon support (Developer ID signed & Apple notarized).
+
+### Dedicated CLI (`mrcr`) Capabilities for Automation
+- **Claude Code & Antigravity Plugins**: Official plugins allow you to run reviews (`/mrcr`) and automatically fix findings with database reports (`/mrcr-handoff`) directly from chat interfaces.
+- **Git Hook (Background Review after Commit)**: Run `mrcr hook enable` to automatically review only the commit you just made in the background without blocking commits.
+- **Add Unlimited Custom Angles with Markdown**: Place Markdown files in `.mrcodereview/recipes/` to add unlimited custom review angles for terminal and CI/CD runs.
+- **Two-way MCP Server**: Run `mrcr mcp setup` to connect coding agents directly to the local database.
 
 <p align="center">
   <img src="art/runlog-feed-en.png" alt="MrCodeReview Run Log Timeline & Inline Expansion on Initial Screen" width="900">
@@ -33,7 +38,7 @@ Provides both a visual **Mac desktop app (GUI)** and a command-line **CLI tool (
 
 ## Installation
 
-### 1. Mac Desktop App (GUI)
+### 1. Mac App (GUI)
 
 Download the DMG from the official site or GitHub Releases:
 
@@ -76,7 +81,7 @@ cargo install --path crates/mrcr
 
 No relay servers. Your machine communicates directly with the LLM API:
 
-- **Desktop App**: Open Settings (⌘,) from the top right and enter your Anthropic API key (safely stored in macOS Keychain).
+- **Mac App**: Open Settings (⌘,) from the top right and enter your Anthropic API key (safely stored in macOS Keychain).
 - **CLI**: Export via environment variable:
   ```bash
   export ANTHROPIC_API_KEY="sk-ant-..."
@@ -84,7 +89,7 @@ No relay servers. Your machine communicates directly with the LLM API:
 
 ---
 
-### 2. Desktop App Workflow
+### 2. Mac App Workflow
 
 1. Launch the app and add your Git repository from the left sidebar.
 2. Select review angles (e.g., `Latent Bugs`, `Security`) from the top bar and click **"Run Review"**.
@@ -130,7 +135,7 @@ mrcr recipes
 
 ### 4. Automatic Review After Each Commit (Git Hook)
 
-Turn it on in the desktop app (**Settings → Git Hook**, with the repository selected) or from the CLI:
+Turn it on in the Mac app (**Settings → Git Hook**, with the repository selected) or from the CLI:
 
 ```bash
 mrcr hook enable -r bugs,errors   # install the hook and turn it ON (recipes are saved)
@@ -139,7 +144,7 @@ mrcr hook log                     # recent runs: commit, per-recipe findings and
 mrcr hook disable                 # remove the hook (recipe settings are kept)
 ```
 
-- **What it does**: after each `git commit` in that repository, a `post-commit` hook reviews **only that commit** (`mrcr review --commit <hash>`) in the background, one recipe at a time. If one recipe fails, the others still run. Results go into the normal review history, so you can triage them in the desktop app. The commit is **never blocked** (there is no blocking mode yet).
+- **What it does**: after each `git commit` in that repository, a `post-commit` hook reviews **only that commit** (`mrcr review --commit <hash>`) in the background, one recipe at a time. If one recipe fails, the others still run. Results go into the normal review history, so you can triage them in the Mac app. The commit is **never blocked** (there is no blocking mode yet).
 - **Existing hooks are kept**: only a clearly marked block is added to (or removed from) `.git/hooks/post-commit`. Repositories whose `core.hooksPath` points outside `.git` (e.g. husky) are refused instead of being modified.
 - **Recipes that need a spec document** (such as `spec`) require a spec file inside the repository (`.md` / `.txt`, relative path): set it in the Git Hook tab or with `mrcr hook enable -r spec --spec docs/spec.md`.
 - **Settings are stored in the app data directory** (`hooks.json`, and the run log `hooks.log`), not in the repository, so a cloned repository can never change what runs on your commits.
@@ -147,7 +152,7 @@ mrcr hook disable                 # remove the hook (recipe settings are kept)
 **Requirements and limits**
 
 - The `mrcr` CLI must be installed (Homebrew, or `npm i -g @mr-tabata/mrcr`). A copy started with `npx` lives in a temporary cache and cannot be used by the hook.
-- The hook runs the CLI, which reads the **`ANTHROPIC_API_KEY` environment variable**. A key saved in the desktop app (Keychain) is not visible to it. If the key is missing, the run is recorded as a failure in the run log (the commit is not affected).
+- The hook runs the CLI, which reads the **`ANTHROPIC_API_KEY` environment variable**. A key saved in the Mac app (Keychain) is not visible to it. If the key is missing, the run is recorded as a failure in the run log (the commit is not affected).
 - **Every commit calls the LLM API once per selected recipe** (pay-as-you-go). Select only the recipes you need.
 - macOS only. Behavior with `git commit --amend` and rebase has not been verified.
 
@@ -226,7 +231,7 @@ claude "Read .mrcodereview/out/review.md and fix the findings"
 ```
 
 ### 2. Human-in-the-Loop Triage (`mrcr handoff`)
-1. Review findings in the desktop app (or CLI) and mark target issues as **Fix**.
+1. Review findings in the Mac app (or CLI) and mark target issues as **Fix**.
 2. Let the agent fetch only the triaged items:
    ```bash
    mrcr handoff get             # Fetch all items marked Fix
@@ -236,7 +241,7 @@ claude "Read .mrcodereview/out/review.md and fix the findings"
    ```bash
    mrcr handoff report <review_id> 1,2 --did --text "Fixed null check"
    ```
-4. Status and notes update in real-time in the desktop app.
+4. Status and notes update in real-time in the Mac app.
 
 > Claude Code custom skill available in [`skills/mrcr-handoff`](skills/mrcr-handoff).
 
@@ -273,7 +278,7 @@ Update the version in this entry yourself when you upgrade. Newer versions upgra
 Once registered, simply ask your agent in your everyday terminal session:
 > "Check MrCodeReview findings for MrDiff and fix them."
 
-The agent fetches the triaged items, applies the fixes, and records the resolution in the DB. The desktop app updates to "Resolved" in real-time.
+The agent fetches the triaged items, applies the fixes, and records the resolution in the DB. The Mac app updates to "Resolved" in real-time.
 
 ### 4. Plugins for Claude Code & Antigravity (AGY)
 

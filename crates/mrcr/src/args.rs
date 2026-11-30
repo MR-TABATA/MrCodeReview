@@ -38,7 +38,7 @@ pub enum Commands {
         /// 対象シェル (bash, zsh, fish, powershell)
         shell: String,
     },
-    /// エージェントに渡す「対応」の指摘を取り、直した結果を報告する（デスクトップアプリで「対応」にした指摘が対象）
+    /// エージェントに渡す「対応」の指摘を取り、直した結果を報告する（Mac アプリで「対応」にした指摘が対象）
     Handoff {
         #[command(subcommand)]
         action: HandoffAction,
