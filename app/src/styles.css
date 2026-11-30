@@ -217,7 +217,8 @@ button.run:disabled { background: var(--accent-dim); border-color: var(--accent-
 .kvt td { padding: 5px 0; font-variant-numeric: tabular-nums; }
 
 /* 設定画面 */
-.settings { max-width: 860px; }
+.settings { max-width: 960px; margin-inline: auto; }
+.settings-file-note { margin: -6px 0 10px; font-size: 12px; }
 .sbar { position: sticky; top: -18px; z-index: 2; background: var(--bg); padding: 8px 0 10px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
 .sbar .row { align-items: center; gap: 8px; margin-bottom: 6px; }
 .sbar .actions { margin-bottom: 0; }

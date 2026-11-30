@@ -3658,7 +3658,7 @@ function detailView(): HTMLElement {
     };
     return h(
       'main',
-      { class: 'detail' },
+      { class: 'detail page' },
       settingsPanel(
         state.settings,
         {

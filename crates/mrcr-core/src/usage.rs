@@ -205,6 +205,7 @@ mod tests {
             repo_overrides: vec![],
             spec: None,
             specs: Vec::new(),
+            trigger: None,
             settings: None,
             parse_error: None,
             error: None,

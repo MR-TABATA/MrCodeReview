@@ -154,10 +154,56 @@ fn run_recipes(repo: &Path, lang: &str) -> i32 {
 
 const DOC_RECIPES: &[&str] = &["doc-core", "doc-claims", "doc-reality", "doc-steps"];
 
+/// 対象リポジトリの解決（パス優先 ➔ 履歴からの名前解決 ➔ カレントディレクトリ）
+fn resolve_target_repo(data_dir: &Path, raw_repo: &Path) -> Result<PathBuf, (String, i32)> {
+    let raw_str = raw_repo.to_string_lossy();
+    if raw_str == "." {
+        // カレントディレクトリ
+        let top = snapshot::toplevel(".").map_err(|e| (format!("エラー: カレントディレクトリは Git リポジトリではありません: {e}"), 2))?;
+        return Ok(PathBuf::from(top));
+    }
+
+    // パスとして実在するか？
+    if raw_repo.exists() {
+        let top = snapshot::toplevel(&raw_str).map_err(|e| (format!("エラー: 指定されたパス ({}) は有効な Git リポジトリではありません: {e}", raw_repo.display()), 2))?;
+        return Ok(PathBuf::from(top));
+    }
+
+    // 区切り文字（/ や \）を含む場合はパス指定の誤りとみなし、名前検索を行わずにエラーで止める
+    if raw_str.contains('/') || raw_str.contains('\\') {
+        return Err((
+            format!("エラー: 指定されたパス ({}) が見つかりません。", raw_repo.display()),
+            2,
+        ));
+    }
+
+    // パス区切りを含まない単一の名前の場合のみ、履歴からフォルダ名として検索
+    let name_str = raw_str.as_ref();
+    let matches = store::find_repos_by_name(data_dir, name_str).map_err(|e| (format!("エラー: 履歴の検索に失敗しました: {e}"), 2))?;
+
+    if matches.len() > 1 {
+        let mut msg = format!("エラー: リポジトリ名 '{name_str}' に該当する履歴が複数見つかりました:\n");
+        for m in &matches {
+            msg.push_str(&format!("  - {m}\n"));
+        }
+        msg.push_str("案内: パス（-C <絶対パス>）で明示的に指定してください。");
+        return Err((msg, 2));
+    } else if matches.len() == 1 {
+        let top = snapshot::toplevel(&matches[0]).map_err(|e| (format!("エラー: 履歴のリポジトリ ({}) を開けません: {e}", matches[0]), 2))?;
+        return Ok(PathBuf::from(top));
+    }
+
+    Err((
+        format!("エラー: リポジトリ '{}' が見つかりません。過去のレビュー履歴にも存在しません。\n案内: 初めてレビューするリポジトリは、パス（例: -C /path/to/repo）で指定してください。", raw_repo.display()),
+        2,
+    ))
+}
+
 fn run_review(args: ReviewArgs) -> i32 {
+    let data_dir = resolve_data_dir();
     let is_file_mode = args.file.is_some();
 
-    let (repo_path, snap, base_label) = if let Some(file_path) = &args.file {
+    let (repo_path, snap, base_label, last_review_info) = if let Some(file_path) = &args.file {
         let snap = match snapshot::take_file(file_path) {
             Ok(s) => s,
             Err(e) => {
@@ -166,13 +212,13 @@ fn run_review(args: ReviewArgs) -> i32 {
             }
         };
         let repo_dir = PathBuf::from(&snap.repo);
-        (repo_dir, snap, "ファイル直接指定".to_string())
+        (repo_dir, snap, "ファイル直接指定".to_string(), None)
     } else {
-        let repo_path = match args.repo.canonicalize() {
+        let repo_path = match resolve_target_repo(&data_dir, &args.repo) {
             Ok(p) => p,
-            Err(e) => {
-                eprintln!("エラー: リポジトリパスが見つかりません ({}): {e}", args.repo.display());
-                return 2;
+            Err((msg, code)) => {
+                eprintln!("{msg}");
+                return code;
             }
         };
 
@@ -184,15 +230,54 @@ fn run_review(args: ReviewArgs) -> i32 {
             }
         };
 
-        let base_label = match args.commit.as_deref() {
-            Some("HEAD") => "直近のコミット".to_string(),
-            Some(rev) => format!("コミット {}", rev.chars().take(12).collect::<String>()),
-            None => args.base.clone(),
-        };
-        let taken = if let Some(rev) = args.commit.as_deref() {
-            snapshot::take_commit(&repo_str, &snapshot::Limits::default(), rev)
+        let repo_name = repo_path.file_name().and_then(|f| f.to_str()).unwrap_or(&repo_str);
+        eprintln!("対象リポジトリ: {repo_name} ({repo_str})");
+
+        let (base_label, base_ref, last_info) = if args.since_last {
+            match store::last_review_filtered(&data_dir, &repo_str, true) {
+                Ok(None) => {
+                    eprintln!("前回レビュー履歴なし → 未コミット差分を対象にします");
+                    ("未コミット差分（前回レビュー履歴なし）".to_string(), "HEAD".to_string(), None)
+                }
+                Ok(Some(last)) => {
+                    match snapshot::last_review_option(&repo_path, &last, &args.lang) {
+                        Ok(Some(base_opt)) => {
+                            let short: String = base_opt.value.chars().take(7).collect();
+                            eprintln!("前回レビュー ({short}) 以降の差分を対象にします");
+                            (format!("前回レビュー ({short}) 以降"), base_opt.value, Some(last))
+                        }
+                        Ok(None) => {
+                            let short: String = last.head.chars().take(7).collect();
+                            eprintln!("エラー: 前回レビューの基準コミット ({short}) が現在のブランチ履歴に見つかりません（rebase やブランチ切替の可能性があります）。");
+                            eprintln!("案内: 差分範囲を指定して実行してください（例: mrcr review -b main）");
+                            return 2;
+                        }
+                        Err(e) => {
+                            eprintln!("エラー: 前回レビューの検証に失敗しました: {e}");
+                            return 2;
+                        }
+                    }
+                }
+                Err(e) => {
+                    eprintln!("エラー: 履歴の読み込みに失敗しました: {e}");
+                    return 2;
+                }
+            }
+        } else if let Some(rev) = args.commit.as_deref() {
+            let label = if rev == "HEAD" {
+                "直近のコミット".to_string()
+            } else {
+                format!("コミット {}", rev.chars().take(12).collect::<String>())
+            };
+            (label, rev.to_string(), None)
         } else {
-            snapshot::take_with_base(&repo_str, &snapshot::Limits::default(), Some(&args.base))
+            (args.base.clone(), args.base.clone(), None)
+        };
+
+        let taken = if !args.since_last && args.commit.is_some() {
+            snapshot::take_commit(&repo_str, &snapshot::Limits::default(), &base_ref)
+        } else {
+            snapshot::take_with_base(&repo_str, &snapshot::Limits::default(), Some(&base_ref))
         };
         let snap = match taken {
             Ok(s) => s,
@@ -201,7 +286,7 @@ fn run_review(args: ReviewArgs) -> i32 {
                 return 2;
             }
         };
-        (repo_path, snap, base_label)
+        (repo_path, snap, base_label, last_info)
     };
 
     let repo_str = repo_path.to_string_lossy().to_string();
@@ -213,6 +298,29 @@ fn run_review(args: ReviewArgs) -> i32 {
             eprintln!("変更されているファイルがありません（差分 0 件）。レビューをスキップしました。");
         }
         return 0;
+    }
+
+    if !is_file_mode {
+        let mut added_lines = 0usize;
+        let mut removed_lines = 0usize;
+        for line in snap.diff_text.lines() {
+            if line.starts_with('+') && !line.starts_with("+++") {
+                added_lines += 1;
+            } else if line.starts_with('-') && !line.starts_with("---") {
+                removed_lines += 1;
+            }
+        }
+        let total_diff_lines = added_lines + removed_lines;
+        eprintln!(
+            "差分: {} files changed, +{}, -{} (対象範囲: {})",
+            snap.files.len(),
+            added_lines,
+            removed_lines,
+            base_label
+        );
+        if total_diff_lines > 2000 {
+            eprintln!("警告: 差分が巨大です（計 {total_diff_lines} 行）。LLM のトークン消費や実行時間が大きくなる可能性があります。");
+        }
     }
 
     let recipe_str = if is_file_mode {
@@ -252,6 +360,13 @@ fn run_review(args: ReviewArgs) -> i32 {
         return 2;
     }
 
+    if let Some(last) = &last_review_info {
+        let uncovered: Vec<_> = target_recipes.iter().filter(|r| !last.covered.contains(&r.id)).map(|r| r.id.as_str()).collect();
+        if !uncovered.is_empty() {
+            eprintln!("警告: 今回の観点のうち [{}] は前回未実施のため、前回のコミット以前の差分が含まれていない可能性があります。", uncovered.join(", "));
+        }
+    }
+
     let model_name = args.model.unwrap_or_else(|| byok::DEFAULT_MODEL.to_string());
 
     let (provider_box, provider_id, provider_label): (Box<dyn Provider>, String, String) = if args.mock {
@@ -276,7 +391,6 @@ fn run_review(args: ReviewArgs) -> i32 {
     };
 
     let mut results: Vec<RecipeReviewResult> = Vec::new();
-    let data_dir = resolve_data_dir();
 
     // 設計書コンテキストの事前構築（標準入力の2重読み込み防止・ループ外で1度だけ解決）
     if !args.spec.is_empty() && args.spec_text.is_some() {
@@ -414,6 +528,7 @@ fn run_review(args: ReviewArgs) -> i32 {
                 repo_overrides: Vec::new(),
                 spec: spec_ctxs.first().cloned(),
                 specs: spec_ctxs.clone(),
+                trigger: Some(args.trigger.clone().unwrap_or_else(|| "cli".into())),
                 settings: None,
                 parse_error: parse_err,
                 error: None,

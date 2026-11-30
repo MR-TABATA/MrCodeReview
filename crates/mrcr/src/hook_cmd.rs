@@ -301,7 +301,7 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool) -> i32 {
         let t = Instant::now();
         say(format!("[{}/{}] {recipe} を実行中…", i + 1, total));
         let mut cmd = Command::new(&exe);
-        cmd.args(["review", "--commit", &full, "--format", "json", "--stdout", "-C", &key, "-r", recipe]);
+        cmd.args(["review", "--commit", &full, "--format", "json", "--stdout", "-C", &key, "-r", recipe, "--trigger", "hook"]);
         for sp in entry.spec_list() {
             cmd.args(["--spec", &sp]);
         }
