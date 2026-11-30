@@ -9,9 +9,9 @@
 class Mrcr < Formula
   desc "On-demand, inspectable AI code review CLI for uncommitted changes"
   homepage "https://mrktools.app/en/codereview/"
-  url "https://github.com/MR-TABATA/MrCodeReview/releases/download/v2.0.0/mrcr-2.0.0-macos.zip"
-  sha256 "04361a547bd6207a5178e5addc39983beffad67dbaf6fc3a317c6a830e826a35"
-  version "2.0.0"
+  url "https://github.com/MR-TABATA/MrCodeReview/releases/download/v2.1.0/mrcr-2.1.0-macos.zip"
+  sha256 "e93eecd436b9b6a9d8462cb65f0b7484c148b169eeb3c15b4d2ed5df394e2de4"
+  version "2.1.0"
   license "MIT"
 
   depends_on :macos => :ventura
@@ -26,7 +26,7 @@ class Mrcr < Formula
   end
 
   test do
-    assert_match "mrcr 2.0.0", shell_output("#{bin}/mrcr --version")
+    assert_match "mrcr 2.1.0", shell_output("#{bin}/mrcr --version")
     assert_match "bugs", shell_output("#{bin}/mrcr recipes")
     assert_match "compdef mrcr", (zsh_completion/"_mrcr").read
   end
