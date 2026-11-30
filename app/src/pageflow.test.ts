@@ -1536,6 +1536,10 @@ describe('上部タブでページを切り替える', () => {
       const results = ['a', 'b', 'c'].slice(0, count).map((id) => ({ id, reviewId: `rv-${id}`, title: `観点${id}`, ok: true, note: '' }));
       state.batch.last = results as never;
       state.batch.run = null;
+      // 前の試験が始めた、帯の件数の読み込みは、終わる時機が決まらない。その結果（読めた印・件数・失敗）を、次の試験に持ち越さない
+      state.batchCounts = {};
+      state.batchCountsReady = false;
+      state.batchCountsError = '';
       state.history = results.map((r) => summary(r.reviewId, { recipe_title: r.title, findings: 2, counts: { open: 1, pending: 1, done: 0, wait: 0, dismiss: 0 } })) as never;
       state.selected = selectedId ? mkReview(selectedId, `観点${selectedId.slice(3)}`) : null;
       state.page = 'newreview';
