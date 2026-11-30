@@ -187,7 +187,7 @@ fn resolve_target_repo(data_dir: &Path, raw_repo: &Path) -> Result<PathBuf, (Str
             msg.push_str(&format!("  - {m}\n"));
         }
         msg.push_str("案内: パス（-C <絶対パス>）で明示的に指定してください。");
-        return Err((msg, 1));
+        return Err((msg, 2));
     } else if matches.len() == 1 {
         let top = snapshot::toplevel(&matches[0]).map_err(|e| (format!("エラー: 履歴のリポジトリ ({}) を開けません: {e}", matches[0]), 2))?;
         return Ok(PathBuf::from(top));

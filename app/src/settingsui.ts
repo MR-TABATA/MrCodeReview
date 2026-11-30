@@ -313,12 +313,14 @@ export function settingsPanel(st: SettingsPanelState, act: SettingsActions, extr
     'div',
     { class: 'settings' },
     h(
-      'div',
-      { class: 'd-head' },
-      h('h2', {}, ui.title),
-      h('p', { class: 'muted' }, ui.intro1),
-      h('p', { class: 'muted' }, ui.introFile(v.path, v.exists)),
+      'header',
+      { class: 'page-head' },
+      h('h2', { class: 'page-title' }, ui.title),
+      h('span', { class: 'muted page-note' }, ui.intro1),
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'hbtn noic', type: 'button', onclick: () => requestClose() }, ui.close),
     ),
+    h('p', { class: 'muted settings-file-note' }, ui.introFile(v.path, v.exists)),
     v.repo.path
       ? v.repo.error
         ? h('p', { class: 'err' }, ui.repoInvalid(v.repo.path, v.repo.error))

@@ -30,6 +30,16 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
 }
 
+fn rev_parse(dir: &Path, rev: &str) -> String {
+    let o = Command::new("git")
+        .args(["rev-parse", rev])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+    String::from_utf8(o.stdout).unwrap().trim().to_string()
+}
+
 fn setup_repo(name: &str) -> (Tmp, PathBuf) {
     let parent = Tmp::new("parent");
     let repo = parent.0.join(name);
@@ -68,9 +78,11 @@ fn since_last_targets_commit_after_previous_review() {
     let (_parent, repo) = setup_repo("RepoWithHist");
     let data = Tmp::new("data");
 
-    // 1. 初回コミットと --commit でレビュー実行（履歴に記録）
-    std::fs::write(repo.join("a.txt"), "line 2\n").unwrap();
+    // 1. 初回コミット（a.txt の変更）を作り、--commit でレビュー実行（履歴に記録）
+    std::fs::write(repo.join("a.txt"), "line 2\nline 3\nline 4\n").unwrap();
     git(&repo, &["commit", "-q", "-am", "commit 1"]);
+    let c1 = rev_parse(&repo, "HEAD");
+    let c1_short: String = c1.chars().take(7).collect();
 
     let o1 = Command::new(env!("CARGO_BIN_EXE_mrcr"))
         .args(["review", "--commit", "HEAD", "--mock", "-C"])
@@ -80,12 +92,15 @@ fn since_last_targets_commit_after_previous_review() {
         .unwrap();
     assert_eq!(o1.status.code(), Some(1));
 
-    // 2. 次のコミットを作成
-    std::fs::write(repo.join("a.txt"), "line 3\n").unwrap();
-    git(&repo, &["commit", "-q", "-am", "commit 2"]);
-    std::fs::write(repo.join("a.txt"), "line 4 (uncommitted)\n").unwrap();
+    // 2. コミット 2 で別ファイル b.txt（2 行）を追加
+    std::fs::write(repo.join("b.txt"), "b1\nb2\n").unwrap();
+    git(&repo, &["add", "b.txt"]);
+    git(&repo, &["commit", "-q", "-m", "commit 2"]);
 
-    // 3. --since-last で実行
+    // 3. 作業ツリーで未コミットの別ファイル c.txt（3 行）を追加
+    std::fs::write(repo.join("c.txt"), "c1\nc2\nc3\n").unwrap();
+
+    // 4. --since-last で実行
     let o2 = Command::new(env!("CARGO_BIN_EXE_mrcr"))
         .args(["review", "--since-last", "--mock", "-C"])
         .arg(&repo)
@@ -95,8 +110,104 @@ fn since_last_targets_commit_after_previous_review() {
 
     let stderr = String::from_utf8_lossy(&o2.stderr);
     assert_eq!(o2.status.code(), Some(1), "stderr: {stderr}");
-    assert!(stderr.contains("以降の差分を対象にします"), "{stderr}");
-    assert!(stderr.contains("差分: 1 files changed"), "{stderr}");
+    // 前回の基準コミット（commit 1）以降が対象になっていること
+    assert!(stderr.contains(&format!("前回レビュー ({c1_short}) 以降の差分を対象にします")), "{stderr}");
+    // a.txt は含まれず、b.txt (+2) と c.txt (+3) の計 2 files changed, +5, -0 だけが対象になっていること
+    assert!(stderr.contains("差分: 2 files changed, +5, -0"), "{stderr}");
+}
+
+#[test]
+fn since_last_skips_hook_reviews_and_targets_manual_review() {
+    let (_parent, repo) = setup_repo("RepoHookSkip");
+    let data = Tmp::new("data");
+
+    // 1. 手動レビュー用コミット A（file_a.txt: 2行）を作成し、手動レビュー実行
+    std::fs::write(repo.join("file_a.txt"), "a1\na2\n").unwrap();
+    git(&repo, &["add", "file_a.txt"]);
+    git(&repo, &["commit", "-q", "-m", "commit A"]);
+    let c_a = rev_parse(&repo, "HEAD");
+    let c_a_short: String = c_a.chars().take(7).collect();
+
+    let o_manual = Command::new(env!("CARGO_BIN_EXE_mrcr"))
+        .args(["review", "--commit", "HEAD", "--mock", "-C"])
+        .arg(&repo)
+        .env("MRCR_DATA_DIR", &data.0)
+        .output()
+        .unwrap();
+    assert_eq!(o_manual.status.code(), Some(1));
+
+    // 2. フック用コミット B（file_b.txt: 1行）を作成し、--trigger hook でフックレビュー実行
+    std::fs::write(repo.join("file_b.txt"), "b1\n").unwrap();
+    git(&repo, &["add", "file_b.txt"]);
+    git(&repo, &["commit", "-q", "-m", "commit B"]);
+    let c_b = rev_parse(&repo, "HEAD");
+    let c_b_short: String = c_b.chars().take(7).collect();
+
+    let o_hook = Command::new(env!("CARGO_BIN_EXE_mrcr"))
+        .args(["review", "--commit", "HEAD", "--trigger", "hook", "--mock", "-C"])
+        .arg(&repo)
+        .env("MRCR_DATA_DIR", &data.0)
+        .output()
+        .unwrap();
+    assert_eq!(o_hook.status.code(), Some(1));
+
+    // 3. 作業ツリーで未コミット変更（file_c.txt: 3行）を追加
+    std::fs::write(repo.join("file_c.txt"), "c1\nc2\nc3\n").unwrap();
+
+    // 4. --since-last を実行
+    let o_since = Command::new(env!("CARGO_BIN_EXE_mrcr"))
+        .args(["review", "--since-last", "--mock", "-C"])
+        .arg(&repo)
+        .env("MRCR_DATA_DIR", &data.0)
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8_lossy(&o_since.stderr);
+    assert_eq!(o_since.status.code(), Some(1), "stderr: {stderr}");
+    // 起点がフック（コミット B）ではなく、手動レビュー（コミット A）になっていること
+    assert!(stderr.contains(&format!("前回レビュー ({c_a_short}) 以降の差分を対象にします")), "{stderr}");
+    assert!(!stderr.contains(&c_b_short), "フックのコミット B が起点になってはいけない: {stderr}");
+    // コミット A 以降の全差分（file_b.txt +1行 と file_c.txt +3行 = 2 files, +4行）が対象になっていること
+    // （もしフック B が起点なら file_c.txt のみ 1 file, +3行 になってしまう）
+    assert!(stderr.contains("差分: 2 files changed, +4, -0"), "{stderr}");
+}
+
+#[test]
+fn hook_trigger_is_saved_as_hook_and_excluded_from_since_last() {
+    let (_parent, repo) = setup_repo("RepoHookRecord");
+    let data = Tmp::new("data");
+
+    // 1. フックでレビューを実行
+    std::fs::write(repo.join("hook.txt"), "hook content\n").unwrap();
+    git(&repo, &["add", "hook.txt"]);
+    git(&repo, &["commit", "-q", "-m", "hook commit"]);
+
+    let o = Command::new(env!("CARGO_BIN_EXE_mrcr"))
+        .args(["review", "--commit", "HEAD", "--trigger", "hook", "--mock", "-C"])
+        .arg(&repo)
+        .env("MRCR_DATA_DIR", &data.0)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1));
+
+    // 2. store から最新の記録を取り出し、trigger が 'hook' になっていることを確認
+    let records = mrcr_core::store::load_all(&data.0);
+    assert!(!records.is_empty(), "レビュー記録が保存されていること");
+    let last_rec = records.last().unwrap();
+    assert_eq!(last_rec.trigger.as_deref(), Some("hook"), "DB に trigger: 'hook' が記録されていること");
+
+    // 3. この状態（フックの履歴のみ）で --since-last を呼ぶと、フックが除外され「前回レビュー履歴なし」として未コミットを対象にする
+    std::fs::write(repo.join("work.txt"), "uncommitted work\n").unwrap();
+    let o2 = Command::new(env!("CARGO_BIN_EXE_mrcr"))
+        .args(["review", "--since-last", "--mock", "-C"])
+        .arg(&repo)
+        .env("MRCR_DATA_DIR", &data.0)
+        .output()
+        .unwrap();
+    let stderr2 = String::from_utf8_lossy(&o2.stderr);
+    assert_eq!(o2.status.code(), Some(1), "stderr: {stderr2}");
+    assert!(stderr2.contains("前回レビュー履歴なし → 未コミット差分を対象にします"), "{stderr2}");
+    assert!(stderr2.contains("差分: 1 files changed, +1, -0"), "{stderr2}");
 }
 
 #[test]
@@ -207,13 +318,13 @@ fn resolve_repo_by_folder_name_and_fails_on_duplicate() {
         .unwrap();
     assert_eq!(o3.status.code(), Some(1));
 
-    // 再度 "MyEditor" で指定すると重複エラーで Exit 1 になる
+    // 再度 "MyEditor" で指定すると重複エラーで Exit 2 になる
     let o4 = Command::new(env!("CARGO_BIN_EXE_mrcr"))
         .args(["review", "--mock", "-C", "MyEditor"])
         .env("MRCR_DATA_DIR", &data.0)
         .output()
         .unwrap();
-    assert_eq!(o4.status.code(), Some(1));
+    assert_eq!(o4.status.code(), Some(2));
     let stderr4 = String::from_utf8_lossy(&o4.stderr);
     assert!(stderr4.contains("該当する履歴が複数見つかりました"), "{stderr4}");
     assert!(stderr4.contains("案内: パス（-C <絶対パス>）で明示的に指定してください"), "{stderr4}");

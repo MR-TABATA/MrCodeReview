@@ -455,52 +455,47 @@ pub fn last_review(dir: &Path, repo: &str) -> Result<Option<crate::snapshot::Las
 /// フック除外オプションつきの `last_review`。`exclude_hooks = true` の場合、フック実行（`trigger == "hook"`）を除外する。
 pub fn last_review_filtered(dir: &Path, repo: &str, exclude_hooks: bool) -> Result<Option<crate::snapshot::LastReview>, String> {
     let conn = db::open(dir)?;
-    let w = |e: rusqlite::Error| format!("履歴を読めません: {e}");
-    let mut stmt = conn
-        .prepare("SELECT rowid, recipe_id, created_at FROM reviews WHERE repo = ?1 AND ok = 1 ORDER BY created_at DESC, rowid DESC")
-        .map_err(w)?;
-    let rows = stmt
-        .query_map([repo], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))
-        .map_err(w)?;
-
-    let is_hook = |rowid: i64| -> Result<bool, String> {
-        conn.query_row(
-            "SELECT json_extract(record, '$.trigger') FROM reviews WHERE rowid = ?1",
-            [rowid],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .map(|t| t.as_deref() == Some("hook"))
-        .map_err(|e| format!("履歴の記録を読めません: {e}"))
+    let w = |e: rusqlite::Error| format!("履歴の記録を読めません: {e}");
+    let sql = if exclude_hooks {
+        "SELECT recipe_id, created_at, json_extract(record, '$.snapshot.head') \
+         FROM reviews \
+         WHERE repo = ?1 AND ok = 1 AND (json_extract(record, '$.trigger') IS NULL OR json_extract(record, '$.trigger') != 'hook') \
+         ORDER BY created_at DESC, rowid DESC"
+    } else {
+        "SELECT recipe_id, created_at, json_extract(record, '$.snapshot.head') \
+         FROM reviews \
+         WHERE repo = ?1 AND ok = 1 \
+         ORDER BY created_at DESC, rowid DESC"
     };
+    let mut stmt = conn.prepare(sql).map_err(w)?;
+    let rows = stmt
+        .query_map([repo], |r| {
+            let recipe_id = r.get::<_, String>(0)?;
+            let created_at = r.get::<_, i64>(1)?;
+            let head = r.get::<_, Option<String>>(2)?.unwrap_or_default().trim().to_string();
+            Ok((recipe_id, created_at, head))
+        })
+        .map_err(w)?;
 
-    let mut latest: Option<(i64, u64)> = None;
+    let mut latest: Option<(String, u64)> = None;
     // 観点ごとの、最新の行（新しい順に読むので、最初に出たものが最新）
-    let mut per_recipe: Vec<(String, i64)> = Vec::new();
+    let mut per_recipe: Vec<(String, String)> = Vec::new();
     for row in rows {
-        let (rowid, recipe_id, created_at) = row.map_err(w)?; // 行の読み取りに失敗したら、飛ばさずに返す
-        if exclude_hooks && is_hook(rowid)? {
-            continue;
-        }
+        let (recipe_id, created_at, head) = row.map_err(w)?;
         if latest.is_none() {
-            latest = Some((rowid, created_at.max(0) as u64));
+            latest = Some((head.clone(), created_at.max(0) as u64));
         }
         if !per_recipe.iter().any(|(r, _)| *r == recipe_id) {
-            per_recipe.push((recipe_id, rowid));
+            per_recipe.push((recipe_id, head));
         }
     }
-    let Some((latest_rowid, created_at)) = latest else { return Ok(None) };
-    let head_of = |rowid: i64| -> Result<String, String> {
-        conn.query_row("SELECT json_extract(record, '$.snapshot.head') FROM reviews WHERE rowid = ?1", [rowid], |r| r.get::<_, Option<String>>(0))
-            .map(|h| h.unwrap_or_default().trim().to_string())
-            .map_err(|e| format!("履歴の記録を読めません: {e}"))
-    };
-    let head = head_of(latest_rowid)?;
+    let Some((head, created_at)) = latest else { return Ok(None) };
     if head.is_empty() {
         return Ok(None);
     }
     let mut covered = Vec::new();
-    for (recipe_id, rowid) in per_recipe {
-        if head_of(rowid)? == head {
+    for (recipe_id, r_head) in per_recipe {
+        if r_head == head {
             covered.push(recipe_id);
         }
     }
