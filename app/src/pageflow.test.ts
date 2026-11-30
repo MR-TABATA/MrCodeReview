@@ -670,7 +670,7 @@ describe('上部タブでページを切り替える', () => {
     });
 
     it('同時に開くのは 1 件だけ。開いている行をもう一度押すと閉じる。別の行を押すと、前の行は閉じる', async () => {
-      invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => (cmd === 'get_review' ? fakeReview(args.id ?? 'x') : cmd === 'build_handoff' ? '' : null));
+      invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => (cmd === 'get_review' ? fakeReview(args.id ?? 'x') : cmd === 'build_handoff' ? '' : cmd === 'list_reviews' || cmd === 'review_counts' ? [] : null));
       state.history = [summary('a'), summary('b', { created_at: 1_795_775_717_000 - 1000 })] as never;
       state.page = 'history';
       render();
@@ -720,7 +720,7 @@ describe('上部タブでページを切り替える', () => {
 
     it('「前回」へ移ったとき、その行が、折りたたまれた日付の中にあっても、開く（日付を開く）', async () => {
       const old = { created_at: new Date(2026, 9, 1, 10, 0, 0).getTime() };
-      invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => (cmd === 'get_review' ? fakeReview(args.id ?? 'x') : cmd === 'build_handoff' ? '' : null));
+      invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => (cmd === 'get_review' ? fakeReview(args.id ?? 'x') : cmd === 'build_handoff' ? '' : cmd === 'list_reviews' || cmd === 'review_counts' ? [] : null));
       state.history = [summary('new1'), ...Array.from({ length: 8 }, (_, i) => summary(`o${i}`, old))] as never;
       state.page = 'history';
       state.historyDays = new Set();
@@ -1536,6 +1536,10 @@ describe('上部タブでページを切り替える', () => {
       const results = ['a', 'b', 'c'].slice(0, count).map((id) => ({ id, reviewId: `rv-${id}`, title: `観点${id}`, ok: true, note: '' }));
       state.batch.last = results as never;
       state.batch.run = null;
+      // 前の試験が始めた、帯の件数の読み込みは、終わる時機が決まらない。その結果（読めた印・件数・失敗）を、次の試験に持ち越さない
+      state.batchCounts = {};
+      state.batchCountsReady = false;
+      state.batchCountsError = '';
       state.history = results.map((r) => summary(r.reviewId, { recipe_title: r.title, findings: 2, counts: { open: 1, pending: 1, done: 0, wait: 0, dismiss: 0 } })) as never;
       state.selected = selectedId ? mkReview(selectedId, `観点${selectedId.slice(3)}`) : null;
       state.page = 'newreview';
@@ -1552,7 +1556,7 @@ describe('上部タブでページを切り替える', () => {
     });
 
     it('押すと、下の結果が、その観点に切り替わる。ページは、新規レビューのまま', async () => {
-      invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => (cmd === 'get_review' ? mkReview(args.id ?? 'x', '観点b') : cmd === 'build_handoff' ? '' : null));
+      invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => (cmd === 'get_review' ? mkReview(args.id ?? 'x', '観点b') : cmd === 'build_handoff' ? '' : cmd === 'list_reviews' || cmd === 'review_counts' ? [] : null));
       setup('rv-a');
       (document.querySelectorAll('.bresults button.bres')[1] as HTMLElement).click();
       await flush();
@@ -1658,7 +1662,7 @@ describe('上部タブでページを切り替える', () => {
 
     it('結果を閉じても、帯は残る（終わった一覧へ戻れる）。別のタブへ行って戻っても残る。「閉じる」で消える。残った帯から、結果を、また開ける', async () => {
       // list_reviews は、実アプリでは、配列を返すか例外になるだけ（null は返らない）。null を返す偽物だと、結果を開いたあとの履歴の読み直しが、state.history を null にして、後から描画が落ちる
-      invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => (cmd === 'get_review' ? mkReview(args.id ?? 'x', '観点a') : cmd === 'build_handoff' ? '' : cmd === 'list_reviews' ? [] : null));
+      invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => (cmd === 'get_review' ? mkReview(args.id ?? 'x', '観点a') : cmd === 'build_handoff' ? '' : cmd === 'list_reviews' || cmd === 'review_counts' ? [] : null));
       setup(null); // 結果を閉じた状態
       expect(document.querySelector('.bresults')).not.toBeNull();
       expect(document.querySelector('.result-anchor')).toBeNull();
