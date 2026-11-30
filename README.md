@@ -297,6 +297,51 @@ Commands available in Claude Code:
 - `/mrcr`: Run review on uncommitted diff or changes since last review (`--since-last`).
 - `/mrcr-handoff`: Fetch triaged findings from MrCodeReview, fix code, and report resolutions.
 
+##### Command Arguments & Options
+
+You can pass standard CLI arguments directly after slash commands:
+
+**`/mrcr` arguments**
+- `-r, --recipe <angles>`: Review specific angles, comma-separated (e.g. `/mrcr -r bugs,security`)
+- `--all`: Run all review angles at once, including custom recipes (e.g. `/mrcr --all`)
+- `-C <path>`: Target repository directory (e.g. `/mrcr -C ../other-repo`)
+- `-b, --base <commit>`: Base commit to diff against (e.g. `/mrcr -b main`)
+- `--commit [rev]`: Review only a single commit (commit hash or `HEAD`. e.g. `/mrcr --commit a1b2c3d`)
+- `--spec <path[:section]>`: Cross-check diff against a spec document (e.g. `/mrcr --spec docs/spec.md:##Auth`)
+- `-f, --format <md|json>`: Output format (e.g. `/mrcr -f json`)
+- `-l, --lang <ja|en>`: Output language (e.g. `/mrcr -l en`)
+- `[file]`: Directly review an entire Markdown/text document instead of a git diff (e.g. `/mrcr docs/design.md`)
+
+**`/mrcr-handoff` arguments**
+- `-C <path>`: Target repository directory (e.g. `/mrcr-handoff -C ../other-repo`)
+- `[review_id]`: Fetch findings from a specific review ID (defaults to all unresolved items)
+
+###### Common Examples
+
+```bash
+# 1. Standard review (uncommitted diff or changes since last review)
+/mrcr
+
+# 2. Focus on specific angles (bugs & security)
+/mrcr -r bugs,security
+
+# 3. Cross-check diff against a specification document
+/mrcr --spec docs/spec.md
+
+# 4. Target a specific section within the spec
+/mrcr --spec docs/spec.md:##Auth
+
+# 5. Review a specific commit (by commit hash or HEAD)
+/mrcr --commit a1b2c3d
+/mrcr --commit HEAD
+
+# 6. Review another repository directory
+/mrcr -C ../shop-api -r bugs
+
+# 7. Let agent autonomously fix triaged findings and update the DB
+/mrcr-handoff
+```
+
 #### Antigravity (AGY)
 
 Clone or link this repository into your Antigravity plugins directory:

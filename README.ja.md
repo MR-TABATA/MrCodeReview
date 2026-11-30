@@ -298,6 +298,51 @@ claude plugin install mrcr
 - `/mrcr`: 未コミット変更または前回以降の差分（`--since-last`）をレビューします。
 - `/mrcr-handoff`: MCR で手配された「直す」指摘を取得し、修正して報告します。
 
+##### コマンド引数・オプション
+
+スラッシュコマンドの後ろに、CLI と同様のオプションをそのまま渡せます：
+
+**`/mrcr` の引数**
+- `-r, --recipe <観点>`: レビュー観点を指定（例: `/mrcr -r bugs,security`）
+- `--all`: 組み込み観点＋リポジトリの独自観点をすべて一括実行（例: `/mrcr --all`）
+- `-C <パス>`: 対象リポジトリのパス（例: `/mrcr -C ../other-repo`）
+- `-b, --base <コミット>`: 比較元コミットを指定（例: `/mrcr -b main`）
+- `--commit [コミット]`: 特定のコミット 1 つだけをレビュー（ハッシュ指定や省略時 `HEAD`。例: `/mrcr --commit a1b2c3d`）
+- `--spec <パス[:節]>`: 設計書・仕様書と差分を照合（例: `/mrcr --spec docs/spec.md:##認証`）
+- `-f, --format <md|json>`: 出力形式を指定（例: `/mrcr -f json`）
+- `-l, --lang <ja|en>`: 言語を指定（例: `/mrcr -l en`）
+- `[ファイルパス]`: Git 差分ではなく指定文書全文を直接レビュー（例: `/mrcr docs/design.md`）
+
+**`/mrcr-handoff` の引数**
+- `-C <パス>`: 対象リポジトリのパスを指定（例: `/mrcr-handoff -C ../other-repo`）
+- `[review_id]`: 特定のレビュー ID の指摘のみを取得（未指定時は未対応の全指摘を自動取得）
+
+###### よく使う実行例
+
+```bash
+# 1. 普段のレビュー（未コミットまたは前回以降の差分を自動レビュー）
+/mrcr
+
+# 2. 観点を絞ってレビュー（潜在バグとセキュリティに集中）
+/mrcr -r bugs,security
+
+# 3. 設計書と差分を突き合わせて仕様漏れ・矛盾を検証
+/mrcr --spec docs/spec.md
+
+# 4. 設計書の特定の節（見出し）に絞って照合
+/mrcr --spec docs/spec.md:##認証仕様
+
+# 5. 特定のコミットをレビュー（コミットハッシュ指定、または直前コミット HEAD）
+/mrcr --commit a1b2c3d
+/mrcr --commit HEAD
+
+# 6. 別フォルダのリポジトリをレビュー
+/mrcr -C ../shop-api -r bugs
+
+# 7. 手配された「対応」の指摘をエージェントに自動修正＆DB報告させる
+/mrcr-handoff
+```
+
 #### Antigravity（AGY）
 
 プラグイン用ディレクトリにクローンまたはシンボリックリンクを配置します：
