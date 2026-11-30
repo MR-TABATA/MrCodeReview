@@ -55,7 +55,7 @@ brew install mr-tabata/tap/mrcr
 Node.js 18 以降が要ります。版は固定してください。版を付けないと、`npx` は起動のたびに最新のコードを実行します。
 
 ```bash
-npx @mr-tabata/mrcr@2.0.0 --help
+npx @mr-tabata/mrcr@2.1.0 --help
 ```
 
 いまは macOS だけです。バイナリは universal（Apple Silicon と Intel）ですが、動作を確かめたのは Apple Silicon だけです。
@@ -253,7 +253,7 @@ mrcr mcp setup
 `mrcr` をインストールせずに、`npx` でも使えます。ここでも版を固定してください。
 
 ```bash
-npx @mr-tabata/mrcr@2.0.0 mcp setup
+npx @mr-tabata/mrcr@2.1.0 mcp setup
 ```
 
 設定を自分で書く場合（たとえば `.vscode/mcp.json`）:
@@ -263,7 +263,7 @@ npx @mr-tabata/mrcr@2.0.0 mcp setup
   "mcpServers": {
     "mrcodereview": {
       "command": "npx",
-      "args": ["-y", "@mr-tabata/mrcr@2.0.0", "mcp"]
+      "args": ["-y", "@mr-tabata/mrcr@2.1.0", "mcp"]
     }
   }
 }
@@ -275,6 +275,33 @@ npx @mr-tabata/mrcr@2.0.0 mcp setup
 > 「MrDiff の指摘を確認して直して」
 
 エージェントが自動で指摘一覧を読み取り、コードを修正し、MCR の DB に「対応完了」を書き戻します。デスクトップアプリの画面もリアルタイムに「対応済み」に同期します。
+
+### 4. Claude Code および Antigravity（AGY）向けプラグイン
+
+MrCodeReview をプラグインとして導入することで、`/mrcr`（前回以降の差分レビュー）や `/mrcr-handoff`（手配された指摘の修正・報告）をスラッシュコマンドとして直接実行できます。
+
+#### Claude Code
+
+マーケットプレイスを追加してプラグインをインストールします：
+
+```bash
+claude plugin marketplace add MR-TABATA/MrCodeReview
+claude plugin install mrcr
+```
+
+利用可能なコマンド:
+- `/mrcr`: 未コミット変更または前回以降の差分（`--since-last`）をレビューします。
+- `/mrcr-handoff`: MCR で手配された「直す」指摘を取得し、修正して報告します。
+
+#### Antigravity（AGY）
+
+プラグイン用ディレクトリにクローンまたはシンボリックリンクを配置します：
+
+```bash
+git clone https://github.com/MR-TABATA/MrCodeReview.git ~/.gemini/config/plugins/mrcr
+```
+
+Antigravity が `.antigravity-plugin/plugin.json` を通じてスキル（`mrcr`, `mrcr-handoff`）を自動検出します。
 
 ---
 

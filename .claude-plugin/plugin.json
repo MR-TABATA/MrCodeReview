@@ -1,10 +1,18 @@
 {
   "name": "mrcr",
+  "description": "MrCodeReview (MCR) CLI integration: run reviews with /mrcr and handle triage handoffs with /mrcr-handoff",
   "version": "2.1.0",
-  "description": "MrCodeReview (MCR) CLI integration: run reviews and handle triage handoffs",
   "author": {
     "name": "MR-TABATA"
   },
   "homepage": "https://mrktools.app",
-  "repository": "https://github.com/MR-TABATA/MrCodeReview"
+  "repository": "https://github.com/MR-TABATA/MrCodeReview",
+  "license": "MIT",
+  "keywords": [
+    "code-review",
+    "review",
+    "triage",
+    "handoff",
+    "developer-tools"
+  ]
 }

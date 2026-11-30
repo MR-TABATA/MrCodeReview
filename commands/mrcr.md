@@ -1,0 +1,14 @@
+---
+description: MCR（MrCodeReview）を使って前回以降の差分（または未コミット変更）をコードレビューします
+---
+
+# /mrcr コマンド
+
+ユーザーが `/mrcr` を実行しました。以下の手順でレビューを実行してください。
+
+1. コマンド引数 `$ARGUMENTS` を確認します。
+   - `-C <リポジトリ>` や観点などの指定があれば、それを `mrcr review --since-last` の引数として渡します。
+   - 指定がなければ、カレントディレクトリに対して実行します:
+     `mrcr review --since-last`
+2. `mrcr` コマンドが存在しない場合は、Homebrew（`brew install mr-tabata/tap/mrcr`）または npm（`npm install -g @mr-tabata/mrcr`、または `npx -y @mr-tabata/mrcr@2.1.0 review --since-last`）のインストールを案内してください。
+3. 実行結果の指摘事項（コード指摘）を要約してユーザーに報告し、修正を行うか確認してください。
