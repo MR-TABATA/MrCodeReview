@@ -1657,7 +1657,8 @@ describe('上部タブでページを切り替える', () => {
     });
 
     it('結果を閉じても、帯は残る（終わった一覧へ戻れる）。別のタブへ行って戻っても残る。「閉じる」で消える。残った帯から、結果を、また開ける', async () => {
-      invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => (cmd === 'get_review' ? mkReview(args.id ?? 'x', '観点a') : cmd === 'build_handoff' ? '' : null));
+      // list_reviews は、実アプリでは、配列を返すか例外になるだけ（null は返らない）。null を返す偽物だと、結果を開いたあとの履歴の読み直しが、state.history を null にして、後から描画が落ちる
+      invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => (cmd === 'get_review' ? mkReview(args.id ?? 'x', '観点a') : cmd === 'build_handoff' ? '' : cmd === 'list_reviews' ? [] : null));
       setup(null); // 結果を閉じた状態
       expect(document.querySelector('.bresults')).not.toBeNull();
       expect(document.querySelector('.result-anchor')).toBeNull();
