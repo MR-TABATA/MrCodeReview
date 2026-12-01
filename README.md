@@ -18,7 +18,7 @@ Provides both a visual **Mac app (GUI)** and a command-line **CLI tool (`mrcr`)*
 ## Features
 
 ### Core Experience (GUI & CLI): Review before you commit.
-- **Direct BYOK (Bring Your Own Key)**: Direct communication with the Anthropic API using your local environment variables or macOS Keychain. No middleman relay servers (100% local and privacy-safe).
+- **Direct BYOK (Bring Your Own Key)**: Direct communication with the Anthropic API using your local environment variables or macOS Keychain. No middleman relay servers: your diff is sent directly from your machine to the Anthropic API (it is not an offline tool).
 - **Isolated Aspect Reviews**: Instead of generic code reviews, each aspect is executed independently for maximum focus and depth, then bundled into a single report.
 - **Hallucination Detection**: Strictly verifies quoted lines against actual git diffs, automatically labeling them `Evidence found` or `⚠️ Evidence mismatch`.
 - **Review History Timeline & Inline Inspection**: Review results appear in the initial screen's timeline grouped by date, and can be expanded inline without page navigation to inspect and triage findings directly.
@@ -45,7 +45,7 @@ Download the DMG from the official site or GitHub Releases:
 - **[Download from Official Site (mrktools.app)](https://mrktools.app/en/mrcodereview/download/)**
 - **[Download from GitHub Releases](https://github.com/MR-TABATA/MrCodeReview/releases)**
 
-> **Requirements**: macOS 13.0 or later (Apple Silicon)
+> **Requirements**: macOS 13.0 or later (tested on Apple Silicon only)
 
 ### 2. CLI Tool (`mrcr`)
 
