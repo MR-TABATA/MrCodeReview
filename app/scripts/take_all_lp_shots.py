@@ -140,9 +140,144 @@ def add_continuity_data(d, lang):
         finding["source"] = src
 
 
+JA_HANDOFF = (
+    "以下のコードレビュー指摘を修正してください。\n"
+    "(MrCodeReview / セキュリティ / HEAD 6dae70c8)\n"
+    "ID: mrcr:r1\n\n"
+    "## 対応\n\n"
+    "1. [high] ユーザー入力を SQL に直接つないでいる\n"
+    "   場所: db.js:4\n"
+    "   引用: pool.query('SELECT * FROM users WHERE id = ' + id)\n"
+    "   壊れ方: id をそのまま SQL に連結しているため、`1 OR 1=1` のような入力で全ユーザーの行が返ります。\n\n"
+    "2. [high] 秘密の値がソースに直書きされている\n"
+    "   場所: config.js:3\n"
+    "   引用: secret: 'demo-not-a-real-secret'\n\n"
+    "## 今回は見送り\n\n"
+    "3. リトライの上限が無い (app.py:12)"
+)
+
+EN_HANDOFF = (
+    "Please fix the following code review findings.\n"
+    "(MrCodeReview / Security / HEAD 6dae70c8)\n"
+    "ID: mrcr:r1\n\n"
+    "## Fix\n\n"
+    "1. [high] Direct SQL string concatenation from user input\n"
+    "   Location: db.js:4\n"
+    "   Quote: pool.query('SELECT * FROM users WHERE id = ' + id)\n"
+    "   Scenario: Passing '1 OR 1=1' as id returns all user records\n\n"
+    "2. [high] Hardcoded secret in source code\n"
+    "   Location: config.js:3\n"
+    "   Quote: secret: 'demo-not-a-real-secret'\n\n"
+    "## Not now\n\n"
+    "3. Unbounded retry loop (app.py:12)"
+)
+
+
+def make_report_data(lang):
+    ja = lang == "ja"
+    if ja:
+        html = """<div class="report">
+  <h1>コードレビュー記録 — shop-api</h1>
+  <table class="rsum">
+    <tbody>
+      <tr><th>対象リポジトリ</th><td>/Users/me/Git/shop-api (main)</td></tr>
+      <tr><th>レビュー回数</th><td class="n">1 回（失敗 0 回）</td></tr>
+      <tr><th>指摘件数</th><td class="n">3 件（対応 2 / 待ち 1 / 無視 0）</td></tr>
+      <tr><th>トークン合計</th><td class="n">入力 1,500 / 出力 320 / キャッシュ読込 3,200</td></tr>
+    </tbody>
+  </table>
+  <h2>指摘一覧</h2>
+  <table class="rlist">
+    <thead>
+      <tr><th>#</th><th>重要度</th><th>ファイル</th><th>タイトル</th><th>根拠</th><th>判断</th></tr>
+    </thead>
+    <tbody>
+      <tr><td class="n">1</td><td><span class="sev sev-high">high</span></td><td>db.js:4</td><td>ユーザー入力を SQL に直接つないでいる</td><td>根拠あり</td><td>対応</td></tr>
+      <tr><td class="n">2</td><td><span class="sev sev-high">high</span></td><td>config.js:3</td><td>秘密の値がソースに直書きされている</td><td>根拠あり</td><td>対応</td></tr>
+      <tr><td class="n">3</td><td><span class="sev sev-medium">medium</span></td><td>app.py:12</td><td>リトライの上限が無い</td><td>根拠不一致</td><td>待ち</td></tr>
+    </tbody>
+  </table>
+  <h2>詳細</h2>
+  <div class="rfinding s-fix">
+    <h4><span class="sev sev-high">high</span> #1 ユーザー入力を SQL に直接つないでいる — db.js:4</h4>
+    <p>id をそのまま SQL に連結しているため、<code>1 OR 1=1</code> のような入力で全ユーザーの行が返ります。プレースホルダ（$1）に戻してください。</p>
+    <p class="ev-label">引用（根拠あり）</p>
+    <pre>pool.query('SELECT * FROM users WHERE id = ' + id)</pre>
+  </div>
+  <div class="rfinding s-fix">
+    <h4><span class="sev sev-high">high</span> #2 秘密の値がソースに直書きされている — config.js:3</h4>
+    <p>コミットすると履歴に残ります。環境変数から読む形にしてください。</p>
+    <p class="ev-label">引用（根拠あり）</p>
+    <pre>secret: 'demo-not-a-real-secret'</pre>
+  </div>
+</div>"""
+    else:
+        html = """<div class="report">
+  <h1>Code Review Report — shop-api</h1>
+  <table class="rsum">
+    <tbody>
+      <tr><th>Repository</th><td>/Users/me/Git/shop-api (main)</td></tr>
+      <tr><th>Reviews</th><td class="n">1 run (0 failed)</td></tr>
+      <tr><th>Findings</th><td class="n">3 total (Fix 2 / Wait 1 / Dismiss 0)</td></tr>
+      <tr><th>Tokens</th><td class="n">Input 1,500 / Output 320 / Cache read 3,200</td></tr>
+    </tbody>
+  </table>
+  <h2>Findings Summary</h2>
+  <table class="rlist">
+    <thead>
+      <tr><th>#</th><th>Severity</th><th>Location</th><th>Title</th><th>Evidence</th><th>Triage</th></tr>
+    </thead>
+    <tbody>
+      <tr><td class="n">1</td><td><span class="sev sev-high">high</span></td><td>db.js:4</td><td>Direct SQL string concatenation from user input</td><td>Verified</td><td>Fix</td></tr>
+      <tr><td class="n">2</td><td><span class="sev sev-high">high</span></td><td>config.js:3</td><td>Hardcoded secret in source code</td><td>Verified</td><td>Fix</td></tr>
+      <tr><td class="n">3</td><td><span class="sev sev-medium">medium</span></td><td>app.py:12</td><td>Unbounded retry loop</td><td>Mismatch</td><td>Wait</td></tr>
+    </tbody>
+  </table>
+  <h2>Details</h2>
+  <div class="rfinding s-fix">
+    <h4><span class="sev sev-high">high</span> #1 Direct SQL string concatenation from user input — db.js:4</h4>
+    <p>The <code>id</code> parameter is concatenated directly into the SQL query without parameterization. Use a placeholder ($1) instead.</p>
+    <p class="ev-label">Cited line (Verified)</p>
+    <pre>pool.query('SELECT * FROM users WHERE id = ' + id)</pre>
+  </div>
+  <div class="rfinding s-fix">
+    <h4><span class="sev sev-high">high</span> #2 Hardcoded secret in source code — config.js:3</h4>
+    <p>Committing this file will expose secrets in git history. Read this from an environment variable instead.</p>
+    <p class="ev-label">Cited line (Verified)</p>
+    <pre>secret: 'demo-not-a-real-secret'</pre>
+  </div>
+</div>"""
+    return {
+        "html": html,
+        "summary": {
+            "reviews": 1,
+            "failed": 0,
+            "findings": 3,
+            "fix": 2,
+            "wait": 1,
+            "dismiss": 0,
+            "new": 0,
+            "done": 0,
+            "input": 1500,
+            "output": 320,
+            "cache_read": 3200,
+            "cache_write": 410,
+            "unreported": 0,
+        },
+    }
+
+
 def get_demo_data(lang):
     d = copy.deepcopy(lp.make_demo_data())
     ja = lang == "ja"
+    base_obj = {
+        "spec": "HEAD",
+        "hash": "6dae70c8",
+        "subject": "ユーザー検索エンドポイントを追加" if ja else "Add user search endpoint",
+    }
+    d["snap"]["base"] = base_obj
+    d["review"]["snapshot"]["base"] = base_obj
+    d["review"]["snapshot"]["branch"] = "main"
     if ja:
         for f, (t, det) in zip(d["review"]["findings"], JA_FINDINGS):
             f["title"], f["detail"] = t, det
@@ -155,13 +290,24 @@ def get_demo_data(lang):
         d["hist"][2]["provider_label"] = "Anthropic API"
         d["settings"]["values"]["language"] = "ja"
     add_continuity_data(d, lang)
+    d["hist"][0]["counts"] = {"open": 2, "done": 0, "wait": 1, "dismiss": 0}
+    heads = ["6dae70c8", "a4f82bc1", "8c21e0f4", "3b91a2d0"]
+    for item, head in zip(d["hist"], heads):
+        item["head"] = head
+        item["branch"] = "main"
     d["hook_status"] = make_hook_status(lang)
+    d["report"] = make_report_data(lang)
+    d["handoff_text"] = JA_HANDOFF if ja else EN_HANDOFF
+    d["handoff_prompt"] = (
+        ".mrcodereview/out/handoff.md を読んで、「対応」に書かれた指摘を修正してください。「今回は見送り」には触れないでください。"
+        if ja
+        else 'Read .mrcodereview/out/handoff.md and fix the findings listed under "Fix". Do not touch "Not now".'
+    )
     return d
 
 
 def build_mock_script(lang):
     data = get_demo_data(lang)
-    handoff_escaped = lp.HANDOFF.replace("'", "\\'")
     s = f"""
 window.__DATA = {json.dumps(data, ensure_ascii=False)};
 window.__TAURI_INTERNALS__ = {{
@@ -169,7 +315,9 @@ window.__TAURI_INTERNALS__ = {{
   invoke: async (cmd, args) => {{
     const D = window.__DATA;
     switch (cmd) {{
+      case 'app_name': return 'MrCodeReview';
       case 'list_providers': return D.providers;
+      case 'list_agents': return [];
       case 'list_bases': return [
         {{value: 'HEAD', label: '{("コミット前の変更" if lang == "ja" else "Uncommitted changes")}', hint: '{("作業ツリーの変更" if lang == "ja" else "Changes in working tree")}'}},
         {{value: 'HEAD~1', label: '{("直前のコミット" if lang == "ja" else "Latest commit")}', hint: '{("直前のコミットと、未コミットの変更" if lang == "ja" else "Last commit and uncommitted")}'}}
@@ -178,24 +326,39 @@ window.__TAURI_INTERNALS__ = {{
       case 'preview_snapshot': return D.snap;
       case 'list_reviews': return D.hist;
       case 'get_review': return D.review;
+      case 'get_agent_reports': return D.review.agent_reports;
       case 'hook_status': return D.hook_status;
-      case 'get_usage': return D.usage;
+      case 'get_usage':
+      case 'usage_summary': return D.usage;
       case 'get_settings': return D.settings;
-      case 'get_report': return D.report;
+      case 'get_report':
+      case 'report_preview': return D.report;
       case 'repos_load': return {{repos: [{{id:'a',path:'/Users/me/Git/shop-api'}},{{id:'b',path:'/Users/me/Git/blog-engine'}},{{id:'c',path:'/Users/me/Git/dotfiles'}}], limit: 3, warnings: []}};
       case 'repo_status': return (args.paths||[]).map(p => ({{path: p, state: 'ok', root: null}}));
       case 'repo_data': return (args.paths||[]).map((p, i) => ({{path: p, reviews: 3, findings: 9, triaged: 5, memos: 2, open: [24, 7, 13][i] ?? 0}}));
+      case 'repo_branches': return {{'/Users/me/Git/shop-api': 'main', '/Users/me/Git/blog-engine': 'main', '/Users/me/Git/dotfiles': 'main'}};
+      case 'repo_hooks': return {{'/Users/me/Git/shop-api': {{enabled: true, installed: true, blocked: null}}, '/Users/me/Git/blog-engine': {{enabled: false, installed: false, blocked: null}}, '/Users/me/Git/dotfiles': {{enabled: false, installed: false, blocked: null}}}};
       case 'byok_status': return {{supported:true,key_set:true,key_last4:'a1B2',key_error:null,model:'claude-sonnet-5-5',max_tokens:8192,config_error:null}};
-      case 'build_handoff': return '{handoff_escaped}';
-      case 'write_handoff': return {{text: '{handoff_escaped}', path: '/Users/me/Git/shop-api/.mrcodereview/out/handoff.md', rel: '.mrcodereview/out/handoff.md', count: 2, prompt: 'Read .mrcodereview/out/handoff.md and fix the findings listed under "Fix". Do not touch "Not now".'}};
+      case 'build_handoff': return D.handoff_text;
+      case 'write_handoff': return {{text: D.handoff_text, path: '/Users/me/Git/shop-api/.mrcodereview/out/handoff.md', rel: '.mrcodereview/out/handoff.md', count: 2, prompt: D.handoff_prompt}};
       case 'set_triage': {{
         window.__TRI = window.__TRI || D.review.triage.slice();
         window.__TRI[args.index] = args.status;
         return {{triage: window.__TRI.slice(), notes: D.review.finding_notes}};
       }}
-      case 'update_handling': return {{triage: D.review.triage, notes: D.review.finding_notes}};
-      case 'update_finding_memo': return {{triage: D.review.triage, notes: D.review.finding_notes}};
+      case 'set_memo':
+      case 'set_done':
+      case 'update_handling':
+      case 'update_finding_memo':
       case 'toggle_finding_done': return {{triage: D.review.triage, notes: D.review.finding_notes}};
+      case 'agent_log_consent': return false;
+      case 'list_spec_files': return [];
+      case 'data_dir_notice':
+      case 'update_check':
+      case 'set_menu_language':
+      case 'find_repo_icon':
+      case 'continue_info':
+      case 'duration_stats': return null;
       default: return null;
     }}
   }},
@@ -396,9 +559,9 @@ def capture(lang, port):
         browser = p.chromium.launch(executable_path=EXE)
 
         # -------------------------------------------------------------
-        # 1. runlog-feed: 初期画面 実行ログタイムライン ＆ 2階層インライン展開
+        # 1. runlog-feed: 履歴・ログ画面（フック実行 + レビュー履歴のインライン展開）
         # -------------------------------------------------------------
-        print(f"[{lang}] 1. runlog-feed (initial screen + inline expansion)...")
+        print(f"[{lang}] 1. runlog-feed (history timeline + inline expansion)...")
         ctx = browser.new_context(
             viewport={"width": 1200, "height": 750},
             locale="ja-JP" if is_ja else "en-US",
@@ -409,54 +572,36 @@ def capture(lang, port):
         page.add_init_script(mock)
         page.goto(f"http://127.0.0.1:{port}/")
         page.wait_for_selector(".topbar", timeout=15000)
-        page.wait_for_timeout(800)
+        page.wait_for_timeout(400)
 
-        card_btn = page.locator(".runlog-card .primary").first
-        if card_btn.count() > 0:
-            card_btn.click()
-            page.wait_for_timeout(600)
+        page.locator('button[data-page="history"]').click()
+        page.wait_for_selector("section.history-section .history > li", timeout=10000)
+        page.wait_for_timeout(300)
+
+        # 履歴一覧の先頭レビュー行を押してインライン展開（.hdetail）を開く
+        page.locator("section.history-section .history > li").first.click()
+        page.wait_for_selector(".hdetail .result-compact", timeout=10000)
+        page.wait_for_timeout(400)
 
         path_lp_feed = out_media / ("feature-runlog.png" if is_ja else "feature-runlog-en.png")
         page.screenshot(path=str(path_lp_feed))
         print(f"  -> Saved LP runlog: {path_lp_feed}")
 
-        page.set_viewport_size({"width": 1440, "height": 1100})
-        page.wait_for_timeout(400)
+        page.set_viewport_size({"width": 1440, "height": 1050})
+        page.wait_for_timeout(350)
         path_art_feed = out_art / ("runlog-feed.png" if is_ja else "runlog-feed-en.png")
         page.screenshot(path=str(path_art_feed))
         print(f"  -> Saved README runlog: {path_art_feed}")
-        ctx.close()
 
         # -------------------------------------------------------------
-        # 2. hero: レビュー詳細画面（指摘カード・差分・つなぎ帯・仕分け）
+        # 2. hero: レビュー結果ページ（KPI 帯・指摘テーブル・前回からの変化）
         # -------------------------------------------------------------
-        print(f"[{lang}] 2. hero (review detail screen)...")
-        ctx = browser.new_context(
-            viewport={"width": 1200, "height": 750},
-            locale="ja-JP" if is_ja else "en-US",
-            color_scheme="light",
-            device_scale_factor=2,
-        )
-        page = ctx.new_page()
-        page.add_init_script(mock)
-        page.goto(f"http://127.0.0.1:{port}/")
-        page.wait_for_selector(".topbar", timeout=15000)
-        page.wait_for_timeout(600)
-
-        hist_tab = page.locator('button[data-page="history"]')
-        if hist_tab.count() > 0:
-            hist_tab.click()
-            page.wait_for_timeout(600)
-
-        hist_item = page.locator(".history li").first
-        if hist_item.count() > 0:
-            hist_item.click()
-            page.wait_for_timeout(600)
-
-        open_page_btn = page.locator(".open-page-btn")
-        if open_page_btn.count() > 0:
-            open_page_btn.click()
-            page.wait_for_timeout(600)
+        print(f"[{lang}] 2. hero (review result page)...")
+        page.set_viewport_size({"width": 1200, "height": 750})
+        page.wait_for_timeout(200)
+        page.locator(".hdetail .open-page-btn").click()
+        page.wait_for_selector(".ftable", timeout=10000)
+        page.wait_for_timeout(500)
 
         path_lp_hero = out_media / ("hero-v2.png" if is_ja else "hero-v2-en.png")
         page.screenshot(path=str(path_lp_hero))
@@ -466,18 +611,35 @@ def capture(lang, port):
         page.screenshot(path=str(path_shots_hero))
         print(f"  -> Saved hero-shots: {path_shots_hero}")
 
-        page.set_viewport_size({"width": 1440, "height": 1100})
-        page.wait_for_timeout(400)
+        page.set_viewport_size({"width": 1440, "height": 1050})
+        page.wait_for_timeout(350)
         path_art_hero = out_art / ("hero.png" if is_ja else "hero-en.png")
         page.screenshot(path=str(path_art_hero))
         print(f"  -> Saved README hero: {path_art_hero}")
 
         # -------------------------------------------------------------
-        # 3. feature-evidence: 指摘カード一覧と根拠照合
+        # 3. feature-evidence: 指摘の展開（根拠あり引用 & 根拠不一致）
         # -------------------------------------------------------------
-        print(f"[{lang}] 3. feature-evidence (findings with quote checks)...")
+        print(f"[{lang}] 3. feature-evidence (findings with verified & mismatch quote checks)...")
         page.set_viewport_size({"width": 1200, "height": 750})
-        page.wait_for_timeout(400)
+        page.wait_for_timeout(250)
+        rows = page.locator(".ftable .frow:not(.frow-head)")
+        # #3（根拠不一致）を展開して根拠照合と引用不一致を見せる
+        if rows.count() >= 3:
+            rows.nth(2).click()
+            page.wait_for_timeout(350)
+        page.evaluate("""() => {
+            const tbl = document.querySelector('.ftable');
+            const detail = document.querySelector('.detail') || document.scrollingElement;
+            const bc = document.querySelector('.page-head, .crumb');
+            if (tbl && detail) {
+                const bcBottom = bc ? bc.getBoundingClientRect().bottom : 104;
+                const delta = tbl.getBoundingClientRect().top - bcBottom - 14;
+                detail.scrollTop += delta;
+                window.scrollBy(0, delta);
+            }
+        }""")
+        page.wait_for_timeout(250)
         path_lp_evidence = out_media / ("feature-evidence.png" if is_ja else "feature-evidence-en.png")
         page.screenshot(path=str(path_lp_evidence))
         print(f"  -> Saved LP evidence: {path_lp_evidence}")
@@ -486,11 +648,31 @@ def capture(lang, port):
         # 4. feature-handoff: エージェント引き渡しパネル
         # -------------------------------------------------------------
         print(f"[{lang}] 4. feature-handoff (agent handoff panel)...")
-        handoff_toggle = page.locator("summary:has-text('まとめて渡す内容を見る'), summary:has-text('See all that will be handed over')")
+        # 展開していた指摘を閉じてから引き渡しパネルを見やすく表示
+        if rows.count() >= 3:
+            rows.nth(2).click()
+            page.wait_for_timeout(250)
+        send_all_btn = page.locator(".handoffall button.run.copy")
+        if send_all_btn.count() > 0:
+            send_all_btn.first.click()
+            page.wait_for_selector(".handoffall .confirm.done", timeout=5000)
+            page.wait_for_timeout(300)
+        handoff_toggle = page.locator(".handoffprev > summary")
         if handoff_toggle.count() > 0:
             handoff_toggle.first.click()
-            page.wait_for_timeout(400)
-            page.evaluate("document.querySelector('.detail')?.scrollTo(0, 99999)")
+            page.wait_for_timeout(300)
+        page.evaluate("""() => {
+            const h = document.querySelector('.handoffall');
+            const detail = document.querySelector('.detail') || document.scrollingElement;
+            const bc = document.querySelector('.page-head, .crumb');
+            if (h && detail) {
+                const bcBottom = bc ? bc.getBoundingClientRect().bottom : 104;
+                const delta = h.getBoundingClientRect().top - bcBottom - 14;
+                detail.scrollTop += delta;
+                window.scrollBy(0, delta);
+            }
+        }""")
+        page.wait_for_timeout(250)
         path_lp_handoff = out_media / ("feature-handoff.png" if is_ja else "feature-handoff-en.png")
         page.screenshot(path=str(path_lp_handoff))
         print(f"  -> Saved LP handoff: {path_lp_handoff}")
@@ -499,10 +681,11 @@ def capture(lang, port):
         # 5. feature-report: レポート画面
         # -------------------------------------------------------------
         print(f"[{lang}] 5. feature-report (report screen)...")
-        report_btn = page.locator(".report-this-btn, button:has-text('レポート'), button:has-text('Report')").first
-        if report_btn.count() > 0:
-            report_btn.click()
-            page.wait_for_timeout(600)
+        page.evaluate("window.scrollTo(0, 0); document.querySelector('.detail')?.scrollTo(0, 0);")
+        page.wait_for_timeout(150)
+        page.locator(".report-this-btn").first.click()
+        page.wait_for_selector(".rpreview .report", timeout=10000)
+        page.wait_for_timeout(400)
         path_lp_report = out_media / ("feature-report.png" if is_ja else "feature-report-en.png")
         page.screenshot(path=str(path_lp_report))
         print(f"  -> Saved LP report: {path_lp_report}")
@@ -523,13 +706,13 @@ def capture(lang, port):
         page.add_init_script(mock)
         page.goto(f"http://127.0.0.1:{port}/")
         page.wait_for_selector(".topbar", timeout=15000)
-        page.wait_for_timeout(600)
+        page.wait_for_selector("details.sendbox > summary", timeout=10000)
+        page.wait_for_timeout(400)
 
-        # 送る内容（details.sendbox summary）を展開
-        send_summary = page.locator(".sendbox summary, details summary:has-text('送る'), details summary:has-text('Diff')").first
-        if send_summary.count() > 0:
-            send_summary.click()
-            page.wait_for_timeout(500)
+        # 送る内容（details.sendbox > summary）だけを正確に展開
+        page.locator("details.sendbox > summary").first.click()
+        page.wait_for_selector("details.sendbox[open] .files", timeout=5000)
+        page.wait_for_timeout(350)
 
         path_lp_sent = out_media / ("feature-sent.png" if is_ja else "feature-sent-en.png")
         page.screenshot(path=str(path_lp_sent))
