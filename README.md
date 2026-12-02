@@ -28,6 +28,7 @@ Provides both a visual **Mac app (GUI)** and a command-line **CLI tool (`mrcr`)*
 - **Claude Code & Antigravity Plugins**: Official plugins allow you to run reviews (`/mrcr`) and automatically fix findings with database reports (`/mrcr-handoff`) directly from chat interfaces.
 - **Git Hook (Background Review after Commit)**: Run `mrcr hook enable` to automatically review only the commit you just made in the background without blocking commits.
 - **Add Unlimited Custom Angles with Markdown**: Place Markdown files in `.mrcodereview/recipes/` to add unlimited custom review angles for terminal and CI/CD runs.
+- **Fail CI / pre-push by severity (`--fail-on`)**: `mrcr review --fail-on high` exits with code 1 only when a verified finding at or above the threshold (`high` / `medium` / `low`) exists, so low-severity noise does not break your pipeline.
 - **Two-way MCP Server**: Run `mrcr mcp setup` to connect coding agents directly to the local database.
 
 <p align="center">
@@ -148,7 +149,7 @@ mrcr hook log                     # recent runs: commit, per-recipe findings and
 mrcr hook disable                 # remove the hook (recipe settings are kept)
 ```
 
-- **What it does**: after each `git commit` in that repository, a `post-commit` hook reviews **only that commit** (`mrcr review --commit <hash>`) in the background, one recipe at a time. If one recipe fails, the others still run. Results go into the normal review history, so you can triage them in the Mac app. The commit is **never blocked** (there is no blocking mode yet).
+- **What it does**: after each `git commit` in that repository, a `post-commit` hook reviews **only that commit** (`mrcr review --commit <hash>`) in the background, one recipe at a time. If one recipe fails, the others still run. Results go into the normal review history, so you can triage them in the Mac app. The hook **never blocks** the commit. To stop on severity, run `mrcr review --fail-on high` from your own `pre-push` hook or CI.
 - **Existing hooks are kept**: only a clearly marked block is added to (or removed from) `.git/hooks/post-commit`. Repositories whose `core.hooksPath` points outside `.git` (e.g. husky) are refused instead of being modified.
 - **Recipes that need a spec document** (such as `spec`) require a spec file inside the repository (`.md` / `.txt`, relative path): set it in the Git Hook tab or with `mrcr hook enable -r spec --spec docs/spec.md`.
 - **Settings are stored in the app data directory** (`hooks.json`, and the run log `hooks.log`), not in the repository, so a cloned repository can never change what runs on your commits.
