@@ -245,6 +245,10 @@ pub struct ReviewArgs {
     #[arg(long, value_name = "TEXT")]
     pub spec_text: Option<String>,
 
+    /// 重大度のしきい値（high | medium | low）。付けると、終了コードが「しきい値以上の、根拠一致の指摘があれば 1、なければ 0」になる（CI・pre-push 向け）。付けなければ、指摘が 1 件でもあれば 1
+    #[arg(long, value_name = "SEVERITY", value_parser = ["high", "medium", "low"])]
+    pub fail_on: Option<String>,
+
     /// 試験用: 外部 API を呼ばずにモック応答を使用する
     #[arg(long, hide = true)]
     pub mock: bool,
