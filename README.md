@@ -116,6 +116,10 @@ mrcr review -r bugs --stdout
 # Output in JSON format (for CI/CD or scripts)
 mrcr review -r bugs -f json --stdout
 
+# Exit code by severity (for CI / pre-push): 1 only if a verified finding at or above the threshold exists
+# (high | medium | low). Without --fail-on, any finding makes the exit code 1. Errors are always 2.
+mrcr review -r bugs --fail-on high
+
 # Specify comparison base (e.g. changes since HEAD~1)
 mrcr review -b HEAD~1
 

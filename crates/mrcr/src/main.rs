@@ -613,6 +613,26 @@ fn run_review(args: ReviewArgs) -> i32 {
         }
     }
 
+    // `--fail-on`: しきい値以上の、根拠一致の指摘があるときだけ 1。付けなければ、指摘が 1 件でもあれば 1（従来どおり）。
+    // 全観点の指摘を合算して判定する。出力（md / json）は、`--fail-on` の有無で変わらない。
+    if let Some(level) = args.fail_on.as_deref().and_then(findings::Severity::parse) {
+        let b = findings::blocking(report.results.iter().flat_map(|r| &r.findings), level);
+        if !b.unknown_severities.is_empty() {
+            eprintln!("{}", fill(cli_texts.fail_on_unknown_severity, &[("values", &b.unknown_severities.join(", "))]));
+        }
+        if b.count > 0 {
+            eprintln!(
+                "{}",
+                fill(
+                    cli_texts.fail_on_blocked,
+                    &[("n", &b.count.to_string()), ("level", args.fail_on.as_deref().unwrap_or_default())]
+                )
+            );
+            return 1;
+        }
+        return 0;
+    }
+
     if total_findings > 0 {
         1
     } else {

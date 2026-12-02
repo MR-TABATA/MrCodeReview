@@ -93,6 +93,58 @@ pub fn parse(text: &str) -> Result<Vec<Finding>, String> {
         .collect())
 }
 
+/// 重大度の段階。しきい値の判定（`--fail-on`）に使う。順序は Low < Medium < High。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
+    Low,
+    Medium,
+    High,
+}
+
+impl Severity {
+    /// `high` / `medium` / `low`（小文字）だけを読む。それ以外は None。
+    pub fn parse(s: &str) -> Option<Severity> {
+        match s {
+            "high" => Some(Severity::High),
+            "medium" => Some(Severity::Medium),
+            "low" => Some(Severity::Low),
+            _ => None,
+        }
+    }
+}
+
+/// しきい値の判定の結果。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Blocking {
+    /// しきい値以上の、根拠一致（`verified`）の指摘の件数。
+    pub count: usize,
+    /// 3 段階以外の重大度の値（重複なし・出てきた順）。これらは `low` として数えた。
+    pub unknown_severities: Vec<String>,
+}
+
+/// しきい値以上の指摘を数える。
+///
+/// - 数えるのは `verified`（根拠一致）の指摘だけ。根拠不一致（幻覚の疑い）の指摘では止めない。
+/// - 重大度が 3 段階以外（`critical` など）の指摘は `low` として数え、その値を `unknown_severities` に集める
+///   （根拠不一致の指摘の値も集める。重大度の語彙がずれたことに気づけるように）。
+///   空の重大度は、`parse` が `low` にしているので、ここには来ない。
+pub fn blocking<'a>(findings: impl IntoIterator<Item = &'a Finding>, threshold: Severity) -> Blocking {
+    let mut out = Blocking::default();
+    for f in findings {
+        let sev = Severity::parse(&f.severity).unwrap_or_else(|| {
+            let v = f.severity.clone();
+            if !out.unknown_severities.contains(&v) {
+                out.unknown_severities.push(v);
+            }
+            Severity::Low
+        });
+        if f.verified && sev >= threshold {
+            out.count += 1;
+        }
+    }
+    out
+}
+
 pub(crate) fn same_file(finding: &str, path: &str) -> bool {
     let f = finding.trim_start_matches("./").trim_start_matches("a/").trim_start_matches("b/");
     !f.is_empty() && (f == path || path.ends_with(&format!("/{f}")) || f.ends_with(&format!("/{path}")))
@@ -414,6 +466,56 @@ mod tests {
             verify_spec(&mut one, text);
             verify_specs(&mut many, &[("s.md", text)]);
             assert_eq!(one[0].spec_verified, many[0].spec_verified, "{q:?}");
+        }
+    }
+
+    fn sev(severity: &str, verified: bool) -> Finding {
+        Finding { severity: severity.into(), verified, ..Default::default() }
+    }
+
+    #[test]
+    fn blocking_counts_only_verified_findings_at_or_above_the_threshold() {
+        let v = vec![sev("high", true), sev("medium", true), sev("low", true), sev("high", false)];
+        assert_eq!(blocking(&v, Severity::High).count, 1, "verified の high だけ");
+        assert_eq!(blocking(&v, Severity::Medium).count, 2, "medium 以上");
+        assert_eq!(blocking(&v, Severity::Low).count, 3, "verified の全部。根拠不一致は数えない");
+    }
+
+    #[test]
+    fn blocking_does_not_count_unverified_findings_even_when_high() {
+        let v = vec![sev("high", false), sev("high", false)];
+        assert_eq!(blocking(&v, Severity::High), Blocking::default());
+    }
+
+    #[test]
+    fn blocking_counts_unknown_severities_as_low_and_reports_each_value_once() {
+        let v = vec![sev("critical", true), sev("critical", true), sev("blocker", false), sev("high", true)];
+        let b = blocking(&v, Severity::High);
+        assert_eq!(b.count, 1, "critical は low 扱い。high だけが数えられる");
+        assert_eq!(b.unknown_severities, vec!["critical", "blocker"], "重複なし・出てきた順。根拠不一致の値も拾う");
+        assert_eq!(blocking(&v, Severity::Low).count, 3, "low のしきい値では、critical も数えられる（verified の 3 件）");
+    }
+
+    #[test]
+    fn an_empty_severity_is_low_after_parse_and_never_blocks_at_high() {
+        let text = r#"{"findings":[{"file":"a","severity":"","title":"t","evidence":"e"},{"file":"a","title":"t","evidence":"e"}]}"#;
+        let mut v = parse(text).unwrap();
+        assert!(v.iter().all(|f| f.severity == "low"));
+        for f in v.iter_mut() {
+            f.verified = true;
+        }
+        let b = blocking(&v, Severity::High);
+        assert_eq!(b, Blocking::default(), "空は low。警告も出ない");
+        assert_eq!(blocking(&v, Severity::Low).count, 2);
+    }
+
+    #[test]
+    fn severity_parse_accepts_only_the_three_lowercase_values() {
+        assert_eq!(Severity::parse("high"), Some(Severity::High));
+        assert_eq!(Severity::parse("medium"), Some(Severity::Medium));
+        assert_eq!(Severity::parse("low"), Some(Severity::Low));
+        for bad in ["", "HIGH", "critical", " high"] {
+            assert_eq!(Severity::parse(bad), None, "{bad:?}");
         }
     }
 

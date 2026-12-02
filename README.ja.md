@@ -116,6 +116,10 @@ mrcr review -r bugs --stdout
 # JSON 形式で出力（CI / スクリプト用）
 mrcr review -r bugs -f json --stdout
 
+# 重大度で終了コードを変える（CI・pre-push 用）: しきい値（high | medium | low）以上の、根拠一致の指摘があるときだけ 1
+# --fail-on を付けなければ、指摘が 1 件でもあれば 1。エラーは常に 2
+mrcr review -r bugs --fail-on high
+
 # 差分の比較元を指定（例: HEAD~1 からの変更）
 mrcr review -b HEAD~1
 

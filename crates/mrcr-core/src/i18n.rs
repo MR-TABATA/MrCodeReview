@@ -209,6 +209,8 @@ pub struct CliTexts {
     pub review_done: &'static str,
     pub review_total: &'static str,
     pub review_history: &'static str,
+    pub fail_on_blocked: &'static str,
+    pub fail_on_unknown_severity: &'static str,
 }
 
 /// `{name}` 形式のプレースホルダを順に埋める。
@@ -1049,6 +1051,8 @@ pub static TEXTS_JA: Texts = Texts {
         review_done: "✅ レビュー完了: {path}",
         review_total: "合計指摘数: {total} 件（根拠一致: {verified} 件、根拠不一致: {unverified} 件）",
         review_history: "履歴保存先: {path} (GUI アプリと共有)",
+        fail_on_blocked: "しきい値以上の指摘が {n} 件（--fail-on {level}）",
+        fail_on_unknown_severity: "警告: 重大度が high / medium / low 以外の指摘があります（{values}）。low として数えます",
     },
 };
 
@@ -1268,6 +1272,8 @@ pub static TEXTS_EN: Texts = Texts {
         review_done: "✅ Review complete: {path}",
         review_total: "Total findings: {total} ({verified} verified, {unverified} unverified)",
         review_history: "History saved to: {path} (shared with the GUI app)",
+        fail_on_blocked: "{n} finding(s) at or above the threshold (--fail-on {level})",
+        fail_on_unknown_severity: "Warning: findings with a severity other than high / medium / low ({values}); counted as low",
     },
 };
 

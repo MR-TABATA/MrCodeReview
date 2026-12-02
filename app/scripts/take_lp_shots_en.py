@@ -258,7 +258,13 @@ def capture_shots(port=1430):
 
         # 1. hero-en.png: Main review screen with findings
         print("Taking hero-en.png...")
-        page.locator(".history li").first.click()
+        # 履歴の一覧は「履歴」タブの中にある（トップ画面は「新しいレビュー」）。タブ → 行 → 結果ページ、の順に開く（take_all_lp_shots.py と同じ手順）
+        page.locator('button[data-page="history"]').click()
+        page.wait_for_selector("section.history-section .history > li", timeout=10000)
+        page.locator("section.history-section .history > li").first.click()
+        page.wait_for_selector(".hdetail .open-page-btn", timeout=10000)
+        page.locator(".hdetail .open-page-btn").click()
+        page.wait_for_selector(".ftable", timeout=10000)
         page.wait_for_timeout(400)
         page.screenshot(path=str(OUTPUT_DIR / "hero-en.png"))
 
