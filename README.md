@@ -134,6 +134,13 @@ mrcr review docs/spec.md -r doc-core,doc-claims
 
 # List available review angles
 mrcr recipes
+
+# Show the body of an angle (for a repository recipe with a built-in id: the override that is actually used)
+mrcr recipes show errors
+
+# Check the recipe files in .mrcodereview/recipes/ (no LLM is called)
+mrcr recipes check
+mrcr recipes check my-angle --strict
 ```
 
 ---
@@ -221,6 +228,36 @@ Add custom recipes by creating Markdown files in `.mrcodereview/recipes/<id>.md`
 - **New ID**: Adds a custom review angle.
 
 Built-in prompt templates can be inspected in [`recipes/`](recipes) (Japanese) and [`recipes/en/`](recipes/en) (English).
+
+#### Writing a good recipe
+
+You can have an AI (such as Claude Code) write a recipe, or write it yourself. The built-in recipes are the model.
+
+- **id (file name)**: ASCII letters, digits, `-` and `_` only, up to 40 characters, lowercase. Non-ASCII characters and spaces cannot be used by the Git hook.
+- **The first `# heading`** becomes the recipe's name.
+- **Order**: role (one aim only: "a reviewer who focuses only on X") → what to look for (concrete bullets) → rules (only the diff and its surroundings, no speculation, what this recipe does not cover, no style comments) → **severity criteria** (`high` / `medium` / `low`, in terms of this recipe).
+- **Severity criteria are required.** Without them, severities vary and so does the `--fail-on` decision.
+- **Do not write the JSON output format or the quoting rule.** MCR appends them to the end of the recipe automatically.
+- After writing, check it with `mrcr recipes check` (see below).
+- The Claude Code plugin includes a guide for having an AI write recipes (the `mrcr-recipes` skill).
+
+#### Checking recipes (`mrcr recipes check`)
+
+```bash
+mrcr recipes check             # all repository recipes (built-in ones are not checked)
+mrcr recipes check my-angle    # one recipe
+mrcr recipes check --strict    # warnings also make the exit code 1
+mrcr recipes check --json      # machine-readable result
+mrcr recipes show my-angle     # the body that is actually used
+```
+
+No LLM is called and no API key is needed. Recipe files are never modified.
+
+- **Errors** (exit code 1): the id cannot be used by the Git hook (not ASCII letters, digits, `-`, `_`, or over 40 characters), the body is empty, or the file cannot be read.
+- **Warnings**: no severity criteria (`high` / `medium` / `low`), a misspelled marker (for example `<!--spec-->`, which is ignored), no `# title`, or an override of a built-in recipe.
+- **Exit codes**: 0 = no problems (or warnings only), 1 = errors (or warnings with `--strict`), 2 = the check could not run (repository not found, unknown id, or a built-in id).
+- **`--ai`** also asks an LLM to look for typos, contradictions and instructions that cannot be carried out. **It calls an external LLM API and costs money** (an API key is required, and the text of the recipe file is sent). Without `--ai`, no LLM is called. The findings are counted as warnings, and findings whose quoted line is not in the file are dropped. In our small test (9 deliberate faults, 3 runs each, `claude-sonnet-5-5`), all faults were found, plus one extra finding (a wording inconsistency that really was in the test text); the faults were obvious ones, so subtle problems are not covered. Treat it as an aid, not a guarantee.
+- In the Mac app, the Angles page lists the repository's recipes with their check results, and has "Edit" (opens the file in the default app) and "Show in Finder".
 
 ---
 
