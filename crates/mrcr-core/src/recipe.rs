@@ -34,13 +34,17 @@ pub fn builtin_for(lang: &str) -> &'static [(&'static str, &'static str)] {
     crate::i18n::Lang::from_code(lang).unwrap_or_default().texts().builtin_recipes
 }
 
-fn parse(id: &str, source: &str, text: &str) -> Recipe {
-    let title = text
-        .lines()
+/// 観点の本文から、タイトル（最初の `# ` の行）を取り出す。無い・空なら None（読み込み側は、id で代える）。
+/// 読み込み（`parse`）と、観点の検査（`recipe_check`）で、同じ規則を使う。
+pub fn title_of(text: &str) -> Option<String> {
+    text.lines()
         .find_map(|l| l.strip_prefix("# "))
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| id.to_string());
+}
+
+fn parse(id: &str, source: &str, text: &str) -> Recipe {
+    let title = title_of(text).unwrap_or_else(|| id.to_string());
     Recipe {
         id: id.into(),
         title,
@@ -50,6 +54,20 @@ fn parse(id: &str, source: &str, text: &str) -> Recipe {
         needs_related: text.contains(RELATED_MARKER),
         needs_spec: text.contains(SPEC_MARKER),
     }
+}
+
+/// 観点の id の長さの上限。ASCII だけを通すので、バイト数と文字数は同じ。
+pub const RECIPE_ID_MAX_LEN: usize = 40;
+
+/// 観点の id として使える形か。形だけを見る（その観点があるかは見ない）。
+///
+/// 英数字・`-`・`_` だけで、1〜`RECIPE_ID_MAX_LEN` 字。スクリプトやコマンドへ渡すので、厳しめにしてある。
+/// Git フックの検査（`hooks::validate_recipes`）と、この関数を共有する。
+///
+/// 大文字（A-Z）は通る。ただし、リポジトリ側の観点は、ファイル名を小文字にして id にする（`repo_recipe_files`）ので、
+/// ファイル名から来る id に大文字は現れない。`-r Bugs` のように大文字で指定した id は、規則を通っても、一致する観点が無い。
+pub fn is_valid_recipe_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= RECIPE_ID_MAX_LEN && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 pub fn repo_recipe_files(repo: &Path) -> Vec<(String, String)> {
@@ -156,6 +174,38 @@ pub fn compose_with_lang(recipe: &Recipe, related_block: &str, diff_text: &str, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn valid_recipe_ids_are_ascii_alphanumerics_hyphen_and_underscore_up_to_40() {
+        for ok in ["bugs", "tf-state", "my_recipe", "a", "A1", "x-_9", &"x".repeat(40)] {
+            assert!(is_valid_recipe_id(ok), "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_recipe_ids_are_rejected() {
+        for bad in ["", "a b", " bugs", "bugs ", "a;b", "$(x)", "a/b", "a\\b", "a.b", "a:b", "日本語", "ｂｕｇｓ", "a\nb", &"x".repeat(41)] {
+            assert!(!is_valid_recipe_id(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn uppercase_passes_the_rule_but_matches_no_recipe_because_ids_are_lowercase() {
+        // 規則は、フックの検査と同じ（大文字を通す）。読み込み側が小文字にするので、大文字の id は、観点に一致しない
+        assert!(is_valid_recipe_id("Bugs"));
+        assert!(find_with_lang(None, "Bugs", "ja").is_none());
+        assert!(find_with_lang(None, "bugs", "ja").is_some());
+    }
+
+    #[test]
+    fn every_builtin_recipe_id_is_a_valid_id_in_both_languages() {
+        for lang in ["ja", "en"] {
+            for r in list_with_lang(None, lang) {
+                assert!(is_valid_recipe_id(&r.id), "{lang}: {}", r.id);
+                assert_eq!(r.id, r.id.to_lowercase(), "組み込みの id は小文字: {lang}: {}", r.id);
+            }
+        }
+    }
 
     #[test]
     fn parses_recipe_with_spec_marker() {

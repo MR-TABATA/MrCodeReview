@@ -13,6 +13,7 @@ pub mod notes;
 pub mod proc;
 pub mod provider;
 pub mod recipe;
+pub mod recipe_check;
 pub mod related;
 pub mod snapshot;
 pub mod spec;

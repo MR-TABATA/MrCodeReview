@@ -91,9 +91,9 @@ pub fn validate_recipes(recipes: &[String]) -> Result<(), String> {
         return Err("観点が 1 つも選ばれていません".into());
     }
     for r in recipes {
-        let ok = !r.is_empty() && r.len() <= 40 && r.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        if !ok {
-            return Err(format!("観点の名前 `{}` は使えません（英数字・ハイフン・下線だけ。40 文字まで）", r.chars().take(40).collect::<String>()));
+        if !crate::recipe::is_valid_recipe_id(r) {
+            let max = crate::recipe::RECIPE_ID_MAX_LEN;
+            return Err(format!("観点の名前 `{}` は使えません（英数字・ハイフン・下線だけ。{max} 文字まで）", r.chars().take(max).collect::<String>()));
         }
     }
     Ok(())
@@ -862,6 +862,14 @@ mod tests {
         for bad in ["", "a b", "a;b", "$(x)", "a/b", "日本語", &"x".repeat(41)] {
             assert!(validate_recipes(&[bad.to_string()]).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_invalid_recipe_message_is_unchanged_and_truncates_long_names() {
+        let e = validate_recipes(&["a b".into()]).unwrap_err();
+        assert_eq!(e, "観点の名前 `a b` は使えません（英数字・ハイフン・下線だけ。40 文字まで）");
+        let long = validate_recipes(&["x".repeat(50)]).unwrap_err();
+        assert!(long.contains(&format!("`{}`", "x".repeat(40))) && !long.contains(&"x".repeat(41)), "{long}");
     }
 
     #[test]

@@ -3,7 +3,7 @@ mod handoff_cmd;
 mod hook_cmd;
 mod mcp_cmd;
 
-use args::{Cli, Commands, ReviewArgs};
+use args::{Cli, Commands, RecipesAction, ReviewArgs};
 use clap::{CommandFactory, Parser};
 use clap_complete::{generate, Shell};
 use mrcr_core::byok;
@@ -105,7 +105,14 @@ fn main() {
             print_completions(&shell);
             0
         }
-        Some(Commands::Recipes { repo, lang }) => run_recipes(&repo, &lang),
+        Some(Commands::Recipes(a)) => match a.action {
+            None | Some(RecipesAction::List) => run_recipes(&a.repo, &a.lang),
+            Some(RecipesAction::Show { id }) => run_recipes_show(&a.repo, &a.lang, &id),
+            Some(RecipesAction::Check { id, strict, json, ai, model, timeout, mock }) => {
+                let ai = ai.then(|| AiOpts { model: model.unwrap_or_else(|| byok::DEFAULT_MODEL.to_string()), timeout, mock });
+                run_recipes_check(&a.repo, &a.lang, id.as_deref(), strict, json, ai)
+            }
+        },
         Some(Commands::Handoff { action }) => handoff_cmd::run(action),
         Some(Commands::Mcp { action }) => mcp_cmd::run(action),
         Some(Commands::Hook { action }) => hook_cmd::run(action),
@@ -129,6 +136,120 @@ fn print_completions(shell_str: &str) {
     };
     let mut cmd = Cli::command();
     generate(shell, &mut cmd, "mrcr", &mut std::io::stdout());
+}
+
+/// `check --ai` の設定。
+struct AiOpts {
+    model: String,
+    timeout: u64,
+    mock: bool,
+}
+
+/// `mrcr recipes check [id]`。`--ai` を付けなければ、LLM は呼ばない。終了コード: エラーがあれば 1・警告だけなら 0（`strict` で 1）・検査できないとき 2。
+/// `--ai` の指摘は警告として数える。LLM の呼び出しが失敗したら、結果は出さず、理由を標準エラーに出して 2。
+fn run_recipes_check(repo: &Path, lang: &str, only: Option<&str>, strict: bool, json: bool, ai: Option<AiOpts>) -> i32 {
+    let lang = Lang::from_code(lang).unwrap_or_default();
+    let repo = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
+    let mut report = match mrcr_core::recipe_check::check(&repo, only) {
+        Ok(r) => r,
+        Err(f) => {
+            eprintln!("{}", mrcr_core::recipe_check::failure_message(&f, lang));
+            return 2;
+        }
+    };
+    let mut ai_summary = None;
+    if let Some(o) = ai {
+        let provider: Box<dyn Provider> = if o.mock {
+            Box::new(provider::Mock)
+        } else {
+            let api_key = match resolve_api_key() {
+                Ok(k) => k,
+                Err(e) => {
+                    eprintln!("エラー: {e}");
+                    return 2;
+                }
+            };
+            Box::new(AnthropicApi::new(
+                byok::Config { model: o.model.clone(), max_tokens: byok::DEFAULT_MAX_TOKENS },
+                std::time::Duration::from_secs(o.timeout),
+                Some(api_key),
+            ))
+        };
+        if lang == Lang::Ja {
+            eprintln!("AI で確認します（外部の LLM（{}）を呼びます。料金がかかります。送るのは、観点ファイルの本文です）", o.model);
+        } else {
+            eprintln!("Checking with AI (calls an external LLM ({}); charges apply; the recipe file text is sent)", o.model);
+        }
+        // 数本ずつ同時に送る（観点どうしは独立）。モックは、返事の順番を固定するため、1 本ずつ
+        let concurrency = if o.mock { 1 } else { 4 };
+        let progress = |n: usize, total: usize, id: &str| eprintln!("[{n}/{total}] {id}");
+        match mrcr_core::recipe_check::apply_ai(&mut report, provider.as_ref(), lang, concurrency, &progress) {
+            Ok(s) => ai_summary = Some(s),
+            Err(e) => {
+                eprintln!("{}: {e}", if lang == Lang::Ja { "エラー: AI の確認に失敗しました" } else { "Error: the AI check failed" });
+                return 2;
+            }
+        }
+    }
+    if json {
+        let mut v = mrcr_core::recipe_check::to_json(&report, lang);
+        if let Some(s) = &ai_summary {
+            v["ai"] = serde_json::json!({ "model": s.model, "checked": s.checked, "skipped": s.skipped, "dropped": s.dropped, "cost_usd": s.cost_usd });
+        }
+        match serde_json::to_string_pretty(&v) {
+            Ok(s) => println!("{s}"),
+            Err(e) => {
+                eprintln!("Error: {e}");
+                return 2;
+            }
+        }
+    } else {
+        print!("{}", mrcr_core::recipe_check::render(&report, lang));
+        if let Some(s) = &ai_summary {
+            println!("{}", mrcr_core::recipe_check::ai_summary_line(s, lang));
+        }
+    }
+    report.exit_code(strict)
+}
+
+/// `mrcr recipes show <id>`。実際に使われる観点（リポジトリ側の上書き後）のヘッダと本文を、標準出力へ。無い id は、標準エラーに理由を出して 2。
+fn run_recipes_show(repo: &Path, lang: &str, id: &str) -> i32 {
+    let l = Lang::from_code(lang).unwrap_or_default();
+    let repo = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
+    let all = recipe::list_with_lang(Some(&repo), lang);
+    let Some(r) = all.iter().find(|r| r.id == id) else {
+        let known: Vec<&str> = all.iter().map(|r| r.id.as_str()).collect();
+        if l == Lang::Ja {
+            eprintln!("エラー: 観点「{id}」が見つかりません。ある観点: {}", known.join(", "));
+        } else {
+            eprintln!("Error: no recipe `{id}`. Available: {}", known.join(", "));
+        }
+        return 2;
+    };
+    let c = &l.texts().cli;
+    let overrides = r.source != "builtin" && mrcr_core::recipe_check::builtin_ids().contains(&r.id.as_str());
+    let src = if r.source == "builtin" { c.recipes_src_builtin.to_string() } else { c.recipes_src_repo.to_string() };
+    let src = match (overrides, l) {
+        (true, Lang::Ja) => format!("{src}（組み込みを上書き）"),
+        (true, Lang::En) => format!("{src} (overrides the built-in)"),
+        (false, _) => src,
+    };
+    let mut markers: Vec<&str> = Vec::new();
+    if r.needs_related {
+        markers.push("related");
+    }
+    if r.needs_spec {
+        markers.push("spec");
+    }
+    let markers = if markers.is_empty() { "-".to_string() } else { markers.join(", ") };
+    if l == Lang::Ja {
+        println!("ID: {}\nタイトル: {}\n提供元: {src}\nマーカー: {markers}", r.id, r.title);
+    } else {
+        println!("ID: {}\nTitle: {}\nSource: {src}\nMarkers: {markers}", r.id, r.title);
+    }
+    println!("---");
+    println!("{}", r.prompt.trim_end_matches('\n'));
+    0
 }
 
 fn run_recipes(repo: &Path, lang: &str) -> i32 {

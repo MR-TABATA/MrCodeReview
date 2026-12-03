@@ -23,16 +23,8 @@ pub struct Cli {
 pub enum Commands {
     /// 変更をレビューする（既定コマンド）
     Review(ReviewArgs),
-    /// 利用可能な観点（レシピ）の一覧を表示する
-    Recipes {
-        /// 対象リポジトリのパス
-        #[arg(short = 'C', long, default_value = ".")]
-        repo: PathBuf,
-
-        /// 表示言語 (ja | en)
-        #[arg(short = 'l', long, default_value = "ja")]
-        lang: String,
-    },
+    /// 利用可能な観点（レシピ）の一覧を表示する（サブコマンドを省くと一覧）
+    Recipes(RecipesArgs),
     /// シェル補完スクリプトを出力する
     Completions {
         /// 対象シェル (bash, zsh, fish, powershell)
@@ -52,6 +44,62 @@ pub enum Commands {
     Hook {
         #[command(subcommand)]
         action: HookAction,
+    },
+}
+
+/// `mrcr recipes`。サブコマンドを省くと、観点の一覧（`list` と同じ）。
+/// `-C` と `-l` は `global`: `mrcr recipes -C <repo> list` と `mrcr recipes list -C <repo>` のどちらでも効く。
+#[derive(Args, Debug)]
+pub struct RecipesArgs {
+    #[command(subcommand)]
+    pub action: Option<RecipesAction>,
+
+    /// 対象リポジトリのパス
+    #[arg(short = 'C', long, default_value = ".", global = true)]
+    pub repo: PathBuf,
+
+    /// 表示言語 (ja | en)
+    #[arg(short = 'l', long, default_value = "ja", global = true)]
+    pub lang: String,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum RecipesAction {
+    /// 観点の一覧を表示する（サブコマンドを省いたときと同じ）
+    List,
+    /// 観点の本文を表示する。実際に使われる側（リポジトリ側に同じ id があれば、その上書き）を出し、提供元を添える
+    Show {
+        /// 表示する観点の id
+        id: String,
+    },
+    /// リポジトリ側の観点（.mrcodereview/recipes/*.md）を検査する。`--ai` を付けなければ LLM は呼ばない。エラーがあれば終了コード 1、警告だけなら 0（--strict で 1）、検査できないとき 2
+    Check {
+        /// 検査する観点の id。省くと、リポジトリ側の観点すべて（組み込みの観点は対象外）
+        id: Option<String>,
+
+        /// 警告があるときも、終了コードを 1 にする
+        #[arg(long)]
+        strict: bool,
+
+        /// 結果を JSON で標準出力に出す（終了コードは同じ。検査できないときは、標準出力は空で、理由は標準エラー）
+        #[arg(long)]
+        json: bool,
+
+        /// さらに、LLM で、誤字・内容の矛盾・実現できない指示を確かめる。外部の LLM の API を呼び、料金がかかる（API キーが要る。観点ファイルの本文を送る）。付けなければ、LLM は呼ばない。指摘は警告として数える（引用が観点ファイルに無い指摘は、除く）。エラーのある観点は、送らない
+        #[arg(long)]
+        ai: bool,
+
+        /// `--ai` で使う LLM モデル名（未指定時: claude-sonnet-5-5）
+        #[arg(short = 'm', long, requires = "ai")]
+        model: Option<String>,
+
+        /// `--ai` で、LLM の返事を待つ時間の上限（秒。10〜3600）
+        #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(10..=3600), requires = "ai")]
+        timeout: u64,
+
+        /// 試験用: 外部 API を呼ばずにモック応答を使う
+        #[arg(long, hide = true, requires = "ai")]
+        mock: bool,
     },
 }
 
@@ -267,6 +315,48 @@ mod tests {
             Some(Commands::Review(r)) => r.timeout,
             _ => cli.review.timeout,
         })
+    }
+
+    fn recipes_of(args: &[&str]) -> Result<RecipesArgs, clap::Error> {
+        let mut argv = vec!["mrcr", "recipes"];
+        argv.extend_from_slice(args);
+        match Cli::try_parse_from(argv)?.command {
+            Some(Commands::Recipes(a)) => Ok(a),
+            other => panic!("recipes に読まれなかった: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_whole_command_definition_is_consistent() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn recipes_without_a_subcommand_keeps_the_old_options_and_defaults() {
+        let a = recipes_of(&[]).unwrap();
+        assert!(a.action.is_none());
+        assert_eq!(a.repo, PathBuf::from("."));
+        assert_eq!(a.lang, "ja");
+        let a = recipes_of(&["-C", "x", "-l", "en"]).unwrap();
+        assert!(a.action.is_none());
+        assert_eq!((a.repo, a.lang.as_str()), (PathBuf::from("x"), "en"));
+        let a = recipes_of(&["--repo", "x", "--lang", "en"]).unwrap();
+        assert_eq!((a.repo, a.lang.as_str()), (PathBuf::from("x"), "en"));
+    }
+
+    #[test]
+    fn recipes_list_takes_the_same_options_before_or_after_the_subcommand() {
+        for argv in [&["list", "-C", "x", "-l", "en"][..], &["-C", "x", "-l", "en", "list"][..], &["-C", "x", "list", "-l", "en"][..]] {
+            let a = recipes_of(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+            assert!(matches!(a.action, Some(RecipesAction::List)), "{argv:?}");
+            assert_eq!((a.repo.as_path(), a.lang.as_str()), (std::path::Path::new("x"), "en"), "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn recipes_rejects_an_unknown_subcommand() {
+        assert!(recipes_of(&["nonexistent"]).is_err());
     }
 
     #[test]

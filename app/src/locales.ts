@@ -441,6 +441,18 @@ export interface Messages {
       toolBadge: string;
       ignoreTitle: string;
       breakdownTitle: (open: number, pending: number, done: number, wait: number, dismiss: number) => string;
+      repoHeading: string;
+      repoHint: string;
+      recheck: string;
+      edit: string;
+      editTitle: string;
+      reveal: string;
+      revealTitle: string;
+      checkOk: string;
+      errorCount: (n: number) => string;
+      warningCount: (n: number) => string;
+      checkFailed: (err: string) => string;
+      openFailed: (err: string) => string;
     };
     hookRunsHeading: string;
     repoSwitchFailed: (err: string) => string;
@@ -1116,6 +1128,18 @@ export const MESSAGES: Record<Lang, Messages> = {
         toolBadge: 'Tool',
         ignoreTitle: '無視 ÷（済み＋待ち＋無視）。「未」は、まだ判断していないので、入れません。',
         breakdownTitle: (o, p, d, w, i) => `未 ${o}${p ? `・判断待ち ${p}` : ''}・済み ${d}・待ち ${w}・無視 ${i}`,
+        repoHeading: 'このリポジトリの観点',
+        repoHint: '.mrcodereview/recipes/ の観点ファイルを、LLM を使わずに検査した結果です。ファイルを直したら、「もう一度検査」を押してください。',
+        recheck: 'もう一度検査',
+        edit: '編集',
+        editTitle: 'このファイルを、標準のアプリで開く',
+        reveal: 'Finder で開く',
+        revealTitle: 'このファイルを、Finder で選んだ状態で開く',
+        checkOk: '問題なし',
+        errorCount: (n) => `エラー ${n}`,
+        warningCount: (n) => `警告 ${n}`,
+        checkFailed: (err) => `観点を検査できませんでした: ${err}`,
+        openFailed: (err) => `ファイルを開けませんでした: ${err}`,
       },
       hookRunsHeading: 'フックの実行',
       repoSwitchFailed: (err) => `リポジトリを切り替えられませんでした（ページは、そのままです）: ${err}`,
@@ -1961,6 +1985,18 @@ export const MESSAGES: Record<Lang, Messages> = {
         empty: 'No reviews yet.',
         scope: (n) => `Totals cover ${n} review(s) (capped by the "history size" setting; older records are not included).`,
         unreadable: (n) => `${n} review(s) had an unreadable triage breakdown (counted in findings, left out of the breakdown and the dismissed share).`,
+        repoHeading: 'Recipes in this repository',
+        repoHint: 'The result of checking the recipe files in .mrcodereview/recipes/ without using an LLM. After you fix a file, press "Check again".',
+        recheck: 'Check again',
+        edit: 'Edit',
+        editTitle: 'Open this file in the default app',
+        reveal: 'Show in Finder',
+        revealTitle: 'Show this file in Finder',
+        checkOk: 'No problems',
+        errorCount: (n) => `${n} error${n === 1 ? '' : 's'}`,
+        warningCount: (n) => `${n} warning${n === 1 ? '' : 's'}`,
+        checkFailed: (err) => `Could not check the recipes: ${err}`,
+        openFailed: (err) => `Could not open the file: ${err}`,
         toolBadge: 'Tool',
         ignoreTitle: 'Dismissed ÷ (done + waiting + dismissed). "Open" is left out: not decided yet.',
         breakdownTitle: (o, p, d, w, i) => `open ${o}${p ? ` · to decide ${p}` : ''} · done ${d} · waiting ${w} · dismissed ${i}`,

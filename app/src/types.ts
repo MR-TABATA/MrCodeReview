@@ -13,6 +13,25 @@ export interface Recipe {
 }
 
 /** ボタンにするレシピと、気づいてほしいこと（設定の間違いなど）。 */
+/** `check` の結果（CLI の `mrcr recipes check --json` と同じ形）。 */
+export interface RecipeCheckIssue {
+  level: 'error' | 'warning';
+  code: string;
+  message: string;
+}
+export interface RecipeCheckItem {
+  id: string;
+  file: string;
+  issues: RecipeCheckIssue[];
+}
+export interface RecipeCheckReport {
+  dir: string;
+  checked: number;
+  errors: number;
+  warnings: number;
+  recipes: RecipeCheckItem[];
+}
+
 export interface RecipeList {
   recipes: Recipe[];
   warnings: string[];

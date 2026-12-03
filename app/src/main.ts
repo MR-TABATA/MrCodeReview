@@ -93,6 +93,7 @@ import type {
   Recipe,
   ReportPreview,
   RecipeList,
+  RecipeCheckReport,
   Related,
   ReviewSummary,
   ReviewView,
@@ -205,6 +206,10 @@ const state = {
   recipes: [] as Recipe[],
   /** レシピの一覧に添えて返される警告 */
   recipeWarnings: [] as string[],
+  /** このリポジトリの観点の検査の結果（観点ページに出す） */
+  recipeCheck: null as RecipeCheckReport | null,
+  recipeCheckError: '',
+  recipeOpenError: '',
   preview: null as SnapshotInfo | null,
   previewError: '',
   history: [] as ReviewSummary[],
@@ -348,6 +353,31 @@ async function loadRecipes(repo: string | null): Promise<void> {
   state.recipes = list.recipes;
   if (!list.recipes.some((r) => r.id === state.recipeId)) state.recipeId = list.recipes[0]?.id ?? '';
   state.recipeWarnings = list.warnings;
+  void loadRecipeCheck(repo);
+}
+
+/** このリポジトリの観点ファイルを検査する（LLM は呼ばない）。結果は、観点ページに出す。 */
+async function loadRecipeCheck(repo: string | null = state.repo || null): Promise<void> {
+  try {
+    state.recipeCheck = await invoke<RecipeCheckReport>('recipe_check_report', { repo, lang: getAppLang() });
+    state.recipeCheckError = '';
+  } catch (e) {
+    state.recipeCheck = null;
+    state.recipeCheckError = String(e);
+  }
+  if (state.page === 'aspects') render();
+}
+
+/** 観点ファイルを、標準のアプリ（または Finder）で開く。 */
+async function openRecipeFile(file: string, reveal: boolean): Promise<void> {
+  if (!state.repo) return;
+  try {
+    await invoke('open_recipe_file', { repo: state.repo, file, reveal });
+    state.recipeOpenError = '';
+  } catch (e) {
+    state.recipeOpenError = String(e);
+  }
+  render();
 }
 
 /** 見る範囲の候補を読む。読めなかったら、候補は空にして（別のリポジトリの候補を残さない）、理由を返す（読めたら空文字）。 */
@@ -1698,6 +1728,8 @@ function goPage(page: Page): void {
   // ページを変えたら、開いている結果は閉じる（履歴・ログの行の下と、新規レビューの下の結果は、別の入口。持ち越さない）
   if (page !== state.page) state.selected = null;
   state.page = page;
+  // 観点ページを開くたびに、観点ファイルを検査し直す（ファイルを直したあとの表示が、古くならないように）
+  if (page === 'aspects') void loadRecipeCheck();
   render();
 }
 
@@ -3712,7 +3744,13 @@ function detailView(): HTMLElement {
       { class: 'detail page page-aside' },
       pageHeader(pm.pageTabAspects, { actions: pillButton('chart', msg(lang).mainUi.usageBtn, () => void toggleUsage(), { title: msg(lang).mainUi.usageTitle, cls: 'usage-open-btn' }) }),
       state.historyError ? h('p', { class: 'err history-load-error' }, state.historyError) : null,
-      aspectsPanel(aspectStats(), state.history.length, lang, tools, openHistoryOfAspect),
+      aspectsPanel(aspectStats(), state.history.length, lang, tools, openHistoryOfAspect, {
+        report: state.recipeCheck,
+        error: state.recipeCheckError,
+        openError: state.recipeOpenError,
+        onOpen: (file, reveal) => void openRecipeFile(file, reveal),
+        onRecheck: () => void loadRecipeCheck(),
+      }),
     );
   }
   if (state.page === 'history') {

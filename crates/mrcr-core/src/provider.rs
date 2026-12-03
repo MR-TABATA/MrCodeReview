@@ -140,6 +140,10 @@ impl Provider for Mock {
         // n 回目の呼び出しには `MRCR_MOCK_RESPONSE_<n>`（1 始まり）を優先し、無ければ `MRCR_MOCK_RESPONSE`
         static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        // 失敗の試験: n 回目に `MRCR_MOCK_ERROR_<n>`、または毎回 `MRCR_MOCK_ERROR` があれば、その文面で失敗する
+        if let Ok(e) = std::env::var(format!("MRCR_MOCK_ERROR_{n}")).or_else(|_| std::env::var("MRCR_MOCK_ERROR")) {
+            return Err(e);
+        }
         if let Ok(custom) = std::env::var(format!("MRCR_MOCK_RESPONSE_{n}")).or_else(|_| std::env::var("MRCR_MOCK_RESPONSE")) {
             return Ok(LlmResponse {
                 text: custom,
