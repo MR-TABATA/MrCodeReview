@@ -7,8 +7,8 @@
   "plugins": [
     {
       "name": "mrcr",
-      "description": "MrCodeReview (MCR) CLI integration: run reviews with /mrcr and handle triage handoffs with /mrcr-handoff",
-      "version": "2.1.0",
+      "description": "MrCodeReview (MCR) CLI integration: run reviews with /mrcr, handle triage handoffs with /mrcr-handoff, and write review recipes with the mrcr-recipes skill",
+      "version": "2.3.0",
       "source": "./",
       "author": {
         "name": "MR-TABATA"
