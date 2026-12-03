@@ -1801,6 +1801,18 @@ button.small.run {
 }
 
 .aspect-hist { justify-self: end; font-size: 12px; padding: 4px 10px; }
+.rrecipe-btn { font-size: 12px; padding: 4px 10px; }
+.rrecipes { margin: 0 0 18px; }
+.rrecipes-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rrecipes-title h3 { margin: 0; font-size: 14px; }
+.rrecipe-row { padding: 8px 0; border-top: 1px solid var(--border, rgba(127, 127, 127, 0.25)); }
+.rrecipe-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rrecipe-head .hint { margin: 0; }
+.rrecipe-actions { margin-left: auto; display: flex; gap: 6px; }
+.rrecipe-counts { display: flex; gap: 6px; }
+.rrecipe-issue { margin: 4px 0 0 4px; font-size: 12px; }
+.rrecipe-err { background: rgba(220, 70, 70, 0.18); }
+.rrecipe-warn { background: rgba(230, 170, 40, 0.2); }
 
 @media (max-width: 900px) {
   .aspect-cards, .fsum-cards, .fsum-info { grid-template-columns: repeat(2, minmax(0, 1fr)); }

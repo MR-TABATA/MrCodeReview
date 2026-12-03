@@ -290,6 +290,73 @@ fn recipe_list_with_lang(_data_dir: &Path, repo: Option<&str>, lang: &str) -> Re
     RecipeList { recipes, warnings }
 }
 
+/// リポジトリ側の観点（`.mrcodereview/recipes/*.md`）の検査の結果。CLI の `mrcr recipes check --json` と同じ形。LLM は呼ばない。
+/// リポジトリが指定されていない・見つからないときは、観点が 0 件の結果を返す。検査そのものが失敗したときは、理由をエラーで返す。
+#[tauri::command]
+fn recipe_check_report(repo: Option<String>, lang: Option<String>) -> Result<Value, String> {
+    let l = i18n::Lang::from_code(lang.as_deref().unwrap_or("ja")).unwrap_or_default();
+    let Some(root) = repo.filter(|r| !r.is_empty()).and_then(|r| snapshot::toplevel(&r).ok()) else {
+        return Ok(serde_json::json!({ "dir": "", "checked": 0, "errors": 0, "warnings": 0, "recipes": [] }));
+    };
+    match mrcr_core::recipe_check::check(Path::new(&root), None) {
+        Ok(report) => Ok(mrcr_core::recipe_check::to_json(&report, l)),
+        Err(f) => Err(mrcr_core::recipe_check::failure_message(&f, l)),
+    }
+}
+
+/// 開いてよい観点ファイルか確かめて、実際のパスを返す。`<repo>/.mrcodereview/recipes/` の直下の `.md` だけ。
+/// ファイル名にパスの区切りや `..` があるもの、シンボリックリンクで外を指すものは、断る。
+fn recipe_file_path(root: &Path, file: &str) -> Result<PathBuf, String> {
+    if file.is_empty() || file.contains(['/', '\\', '\0']) || file == "." || file == ".." || !file.ends_with(".md") {
+        return Err(format!("観点のファイル名が正しくありません: {file}"));
+    }
+    let dir = root.join(".mrcodereview").join("recipes");
+    let dir = dir.canonicalize().map_err(|e| format!("観点の置き場を開けません（{}）: {e}", dir.display()))?;
+    let p = dir.join(file).canonicalize().map_err(|e| format!("観点のファイルが見つかりません（{file}）: {e}"))?;
+    if p.parent() != Some(dir.as_path()) || !p.is_file() {
+        return Err(format!("観点の置き場の外のファイルは開けません: {file}"));
+    }
+    Ok(p)
+}
+
+/// `open` に渡す引数。`reveal` なら、Finder でそのファイルを選んだ状態で開く（`-R`）。
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn opener_args(p: &Path, reveal: bool) -> Vec<std::ffi::OsString> {
+    let mut a: Vec<std::ffi::OsString> = Vec::new();
+    if reveal {
+        a.push("-R".into());
+    }
+    a.push(p.as_os_str().to_owned());
+    a
+}
+
+/// 開く道具（macOS の `open`）を実行して、終了コードを結果にする。起動できない・0 以外で終わったときは、理由つきの Err。
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn run_opener(program: &str, p: &Path, reveal: bool) -> Result<(), String> {
+    let st = std::process::Command::new(program).args(opener_args(p, reveal)).status().map_err(|e| format!("開けませんでした: {e}"))?;
+    if st.success() {
+        Ok(())
+    } else {
+        Err(format!("開けませんでした（{program} の終了コード {}）", st.code().unwrap_or(-1)))
+    }
+}
+
+/// 観点ファイルを、標準のアプリで開く。`reveal` なら、Finder でそのファイルを選んだ状態で開く。
+#[tauri::command]
+fn open_recipe_file(repo: String, file: String, reveal: bool) -> Result<(), String> {
+    let root = snapshot::toplevel(&repo).map_err(|e| format!("リポジトリを開けません: {e}"))?;
+    let p = recipe_file_path(Path::new(&root), &file)?;
+    #[cfg(target_os = "macos")]
+    {
+        run_opener("open", &p, reveal)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (p, reveal);
+        Err("この OS では、まだ対応していません".to_string())
+    }
+}
+
 /// トークン使用量の集計（記録した、測った値だけ）。`since_ms` 以降だけを数える。None なら、すべて。
 #[tauri::command]
 async fn usage_summary(state: tauri::State<'_, AppState>, since_ms: Option<u64>) -> Result<usage::Summary, String> {
@@ -1930,6 +1997,8 @@ pub fn run() {
             hook_status,
             hook_set,
             list_recipes,
+            recipe_check_report,
+            open_recipe_file,
             usage_summary,
             fetch_agent_reports,
             get_agent_reports,
@@ -2371,6 +2440,113 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&repo);
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    fn recipes_dir_with(files: &[&str]) -> std::path::PathBuf {
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let root = std::env::temp_dir().join(format!("mrcr-gui-recipes-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join(".mrcodereview").join("recipes");
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in files {
+            std::fs::write(dir.join(f), "# t\n").unwrap();
+        }
+        root
+    }
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    #[test]
+    fn recipe_file_path_accepts_only_md_files_directly_inside_the_recipes_dir() {
+        let root = recipes_dir_with(&["mine.md", "notes.txt"]);
+        std::fs::write(root.join("outside.md"), "x").unwrap();
+        assert!(recipe_file_path(&root, "mine.md").unwrap().ends_with("mine.md"));
+        for bad in ["", ".", "..", "../outside.md", "a/b.md", "a\\b.md", "notes.txt", "nothing.md", "mine.MD", "mine.md\0"] {
+            assert!(recipe_file_path(&root, bad).is_err(), "{bad:?}");
+        }
+        // 置き場の外を指すシンボリックリンクは断る
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("outside.md"), root.join(".mrcodereview/recipes/link.md")).unwrap();
+            assert!(recipe_file_path(&root, "link.md").is_err());
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn opener_args_put_dash_r_first_only_when_revealing() {
+        let p = Path::new("/r/.mrcodereview/recipes/a.md");
+        assert_eq!(opener_args(p, false), vec![std::ffi::OsString::from("/r/.mrcodereview/recipes/a.md")]);
+        assert_eq!(opener_args(p, true), vec![std::ffi::OsString::from("-R"), std::ffi::OsString::from("/r/.mrcodereview/recipes/a.md")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_opener_maps_the_exit_status_and_a_missing_program_to_a_reason() {
+        let p = Path::new("/x/a.md");
+        assert_eq!(run_opener("true", p, true), Ok(()));
+        assert_eq!(run_opener("true", p, false), Ok(()));
+        let e = run_opener("false", p, false).unwrap_err();
+        assert!(e.contains("開けませんでした") && e.contains("false") && e.contains("終了コード 1"), "{e}");
+        let e = run_opener("mrcr-no-such-opener-xyz", p, true).unwrap_err();
+        assert!(e.contains("開けませんでした"), "{e}");
+    }
+
+    #[test]
+    fn open_recipe_file_refuses_a_bad_file_name_before_running_anything() {
+        let root = recipes_dir_with(&["a.md"]);
+        let r = root.to_string_lossy().into_owned();
+        // git のリポジトリでないフォルダは、リポジトリとして開けない
+        let e = open_recipe_file(r.clone(), "a.md".into(), false).unwrap_err();
+        assert!(e.contains("リポジトリを開けません"), "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn git_init(dir: &Path) {
+        let ok = std::process::Command::new("git").args(["init", "-q"]).arg(dir).status().unwrap().success();
+        assert!(ok);
+    }
+
+    #[test]
+    fn recipe_check_report_has_the_cli_json_shape_and_is_empty_without_a_repo() {
+        let none = recipe_check_report(None, None).unwrap();
+        assert_eq!((none["checked"].as_u64(), none["recipes"].as_array().map(|a| a.len())), (Some(0), Some(0)));
+        let nonrepo = recipe_check_report(Some("/definitely/not/a/repo/mrcr-xyz".into()), None).unwrap();
+        assert_eq!(nonrepo["checked"].as_u64(), Some(0));
+    }
+
+    #[test]
+    fn recipe_check_report_for_a_real_repo_lists_the_recipes_with_their_problems() {
+        let root = recipes_dir_with(&["good.md"]);
+        std::fs::write(root.join(".mrcodereview/recipes/good.md"), "# 良い\n本文\n`high` `medium` `low`\n").unwrap();
+        std::fs::write(root.join(".mrcodereview/recipes/empty.md"), "").unwrap();
+        git_init(&root);
+        let v = recipe_check_report(Some(root.to_string_lossy().into_owned()), Some("en".into())).unwrap();
+        assert_eq!((v["checked"].as_u64(), v["errors"].as_u64(), v["warnings"].as_u64()), (Some(2), Some(1), Some(0)));
+        let r = v["recipes"].as_array().unwrap();
+        assert_eq!((r[0]["id"].as_str(), r[0]["file"].as_str()), (Some("empty"), Some("empty.md")));
+        assert_eq!((r[0]["issues"][0]["level"].as_str(), r[0]["issues"][0]["code"].as_str()), (Some("error"), Some("empty_body")));
+        assert_eq!(r[0]["issues"][0]["message"], "The body is empty", "言語は、引数のとおり");
+        assert_eq!(r[1]["id"], "good");
+        assert_eq!(r[1]["issues"].as_array().unwrap().len(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recipe_check_report_returns_the_reason_as_an_error_when_the_folder_cannot_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = recipes_dir_with(&["a.md"]);
+        git_init(&root);
+        let dir = root.join(".mrcodereview/recipes");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable_anyway = std::fs::read_dir(&dir).is_ok();
+        let r = recipe_check_report(Some(root.to_string_lossy().into_owned()), None);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !readable_anyway {
+            let e = r.unwrap_err();
+            assert!(e.contains("観点の置き場を読めません"), "{e}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

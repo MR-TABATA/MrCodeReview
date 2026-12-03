@@ -2,6 +2,7 @@ import { h } from './dom';
 import { displayRecipeTitle } from './historyview';
 import { msg, type Lang } from './i18n';
 import type { AspectRow, AspectStats } from './aspectstats';
+import type { RecipeCheckItem, RecipeCheckReport } from './types';
 
 const pct = (p: number | null): string => (p === null ? '−' : `${p}%`);
 
@@ -41,16 +42,80 @@ function aspectRow(r: AspectRow, lang: Lang, tools: ReadonlySet<string>, onHisto
   );
 }
 
+/** リポジトリ側の観点の節に渡すもの。 */
+export interface RepoRecipes {
+  report: RecipeCheckReport | null;
+  /** 検査できなかった理由（空なら、なし） */
+  error: string;
+  /** ファイルを開けなかった理由（空なら、なし） */
+  openError: string;
+  onOpen: (file: string, reveal: boolean) => void;
+  onRecheck: () => void;
+}
+
+/** 問題の重さの順（エラーあり → 警告だけ → 問題なし）。同じ段の中では、元の順（id の順）のまま。 */
+export function sortByProblem(items: readonly RecipeCheckItem[]): RecipeCheckItem[] {
+  const rank = (it: RecipeCheckItem): number => (it.issues.some((i) => i.level === 'error') ? 0 : it.issues.length > 0 ? 1 : 2);
+  return items.map((it, n) => ({ it, n })).sort((a, b) => rank(a.it) - rank(b.it) || a.n - b.n).map((x) => x.it);
+}
+
+function repoRecipeRow(item: RecipeCheckItem, lang: Lang, onOpen: (file: string, reveal: boolean) => void): HTMLElement {
+  const m = msg(lang).mainUi.aspects;
+  const errors = item.issues.filter((i) => i.level === 'error').length;
+  const warnings = item.issues.length - errors;
+  return h(
+    'div',
+    { class: 'rrecipe-row', 'data-recipe-file': item.file },
+    h(
+      'div',
+      { class: 'rrecipe-head' },
+      h('b', {}, item.id),
+      item.file === `${item.id}.md` ? null : h('span', { class: 'hint rrecipe-file' }, item.file),
+      item.issues.length === 0
+        ? h('span', { class: 'hint rrecipe-ok' }, m.checkOk)
+        : h(
+            'span',
+            { class: 'rrecipe-counts' },
+            errors > 0 ? h('span', { class: 'badge rrecipe-err' }, m.errorCount(errors)) : null,
+            warnings > 0 ? h('span', { class: 'badge rrecipe-warn' }, m.warningCount(warnings)) : null,
+          ),
+      h('span', { class: 'rrecipe-actions' },
+        h('button', { class: 'btn rrecipe-btn', type: 'button', title: m.editTitle, onclick: () => onOpen(item.file, false) }, m.edit),
+        h('button', { class: 'btn rrecipe-btn', type: 'button', title: m.revealTitle, onclick: () => onOpen(item.file, true) }, m.reveal),
+      ),
+    ),
+    ...item.issues.map((i) => h('p', { class: `rrecipe-issue ${i.level === 'error' ? 'err' : 'hint'}` }, i.message)),
+  );
+}
+
+/** このリポジトリの観点（`.mrcodereview/recipes/`）の節。観点が 1 つも無く、失敗もしていなければ、何も出さない。 */
+function repoRecipesSection(r: RepoRecipes, lang: Lang): HTMLElement | null {
+  const m = msg(lang).mainUi.aspects;
+  const items = r.report?.recipes ?? [];
+  if (items.length === 0 && !r.error) return null;
+  return h(
+    'section',
+    { class: 'rrecipes' },
+    h('div', { class: 'rrecipes-title' }, h('h3', {}, m.repoHeading), h('button', { class: 'btn rrecipe-btn', type: 'button', onclick: r.onRecheck }, m.recheck)),
+    h('p', { class: 'hint' }, m.repoHint),
+    r.error ? h('p', { class: 'err' }, m.checkFailed(r.error)) : null,
+    r.openError ? h('p', { class: 'err' }, m.openFailed(r.openError)) : null,
+    ...sortByProblem(items).map((it) => repoRecipeRow(it, lang, r.onOpen)),
+  );
+}
+
 /**
- * 観点のページ。カード 4 枚と、観点ごとの表。履歴・ログへは、観点名で絞り込んで移る。
+ * 観点のページ。このリポジトリの観点（検査の結果つき）と、カード 4 枚と、観点ごとの表。履歴・ログへは、観点名で絞り込んで移る。
  * `tools`: tool 型の観点のタイトル（印を付ける）。
  */
-export function aspectsPanel(stats: AspectStats, total: number, lang: Lang, tools: ReadonlySet<string>, onHistory: (title: string) => void): HTMLElement {
+export function aspectsPanel(stats: AspectStats, total: number, lang: Lang, tools: ReadonlySet<string>, onHistory: (title: string) => void, repo: RepoRecipes): HTMLElement {
   const m = msg(lang).mainUi.aspects;
-  if (stats.rows.length === 0) return h('div', { class: 'aspects' }, h('p', { class: 'hint aspects-empty' }, m.empty));
+  const repoSection = repoRecipesSection(repo, lang);
+  if (stats.rows.length === 0) return h('div', { class: 'aspects' }, repoSection, h('p', { class: 'hint aspects-empty' }, m.empty));
   return h(
     'div',
     { class: 'aspects' },
+    repoSection,
     h(
       'div',
       { class: 'aspect-cards' },
