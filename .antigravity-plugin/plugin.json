@@ -1,7 +1,7 @@
 {
   "name": "mrcr",
   "displayName": "MrCodeReview",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "On-demand, inspectable AI code review CLI: run reviews and handle triage handoffs",
   "category": "Developer Tools",
   "keywords": [
