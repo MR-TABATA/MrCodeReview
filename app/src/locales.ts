@@ -1928,6 +1928,8 @@ export const MESSAGES: Record<Lang, Messages> = {
       '実在性・最新性の要確認': 'Reality & Currency Check',
       'doc-steps': 'Gaps in Steps, Assumptions & Decisions',
       '手順・前提・決定の抜け': 'Gaps in Steps, Assumptions & Decisions',
+      'builder-check': 'Open Questions Before Planning',
+      '計画前の未解決の質問': 'Open Questions Before Planning',
       lint: 'Linters',
       'リンター': 'Linters',
     },

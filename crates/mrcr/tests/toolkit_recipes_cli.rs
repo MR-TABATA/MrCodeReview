@@ -98,3 +98,48 @@ fn all_includes_the_new_recipes() {
         assert!(ids.iter().any(|i| i == id), "--all に {id} が含まれる: {ids:?}");
     }
 }
+
+const PLAN_DOC: &str = "# 新しい同期機能の構想\n\n- 目的: 端末間で、メモを同期する\n- 方式: 後で決める\n- 対象の端末の数: 未定\n";
+
+fn doc_repo() -> (Tmp, Tmp) {
+    let repo = Tmp::new("doc");
+    let data = Tmp::new("docdata");
+    std::fs::write(repo.0.join("plan.md"), PLAN_DOC).unwrap();
+    (repo, data)
+}
+
+#[test]
+fn builder_check_runs_on_a_document_given_directly_and_the_document_is_what_is_sent() {
+    let (repo, data) = doc_repo();
+    let o = mrcr(&repo, &data, &["review", "plan.md", "--mock", "--stdout", "--format", "json", "-r", "builder-check"]);
+    assert!(o.status.code() == Some(0) || o.status.code() == Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+    let recs = mrcr_core::store::load_all(&data.0);
+    assert_eq!(recs.len(), 1);
+    assert_eq!(recs[0].recipe.id, "builder-check");
+    assert!(recs[0].prompt.contains("計画前の未解決の質問") && recs[0].prompt.contains("方式: 後で決める"), "観点の本文と、文書の全文が入る");
+    assert!(recs[0].prompt.contains("`title`") && recs[0].prompt.contains("`evidence`"), "質問を指摘の形に当てはめる指示が入る");
+}
+
+#[test]
+fn builder_check_is_not_in_the_default_for_a_document_but_other_code_recipes_still_refused() {
+    let (repo, data) = doc_repo();
+    // 観点を指定しない: これまでの 4 観点だけ（既定の LLM 呼び出しは増えない）
+    let o = mrcr(&repo, &data, &["review", "plan.md", "--mock", "--stdout", "--format", "json"]);
+    assert!(o.status.code() == Some(0) || o.status.code() == Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+    let mut ids: Vec<String> = mrcr_core::store::load_all(&data.0).into_iter().map(|r| r.recipe.id).collect();
+    ids.sort();
+    assert_eq!(ids, vec!["doc-claims", "doc-core", "doc-reality", "doc-steps"]);
+    // 文書の直接指定で、コードの観点は、これまでどおり断られる
+    let bad = mrcr(&repo, &data, &["review", "plan.md", "--mock", "--stdout", "--format", "json", "-r", "types"]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("builder-check"), "断る案内に、指定できる観点として出る: {}", String::from_utf8_lossy(&bad.stderr));
+}
+
+#[test]
+fn builder_check_english_text_is_used_with_lang_en() {
+    let (repo, data) = doc_repo();
+    let o = mrcr(&repo, &data, &["review", "plan.md", "--mock", "--stdout", "--format", "json", "--lang", "en", "-r", "builder-check"]);
+    assert!(o.status.code() == Some(0) || o.status.code() == Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+    let recs = mrcr_core::store::load_all(&data.0);
+    assert!(recs[0].prompt.contains("Open Questions Before Planning"));
+}

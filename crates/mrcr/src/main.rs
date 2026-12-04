@@ -275,7 +275,10 @@ fn run_recipes(repo: &Path, lang: &str) -> i32 {
     0
 }
 
-const DOC_RECIPES: &[&str] = &["doc-core", "doc-claims", "doc-reality", "doc-steps"];
+/// ファイル直接指定（.md / .txt）で実行できる観点。
+const DOC_RECIPES: &[&str] = &["doc-core", "doc-claims", "doc-reality", "doc-steps", "builder-check"];
+/// ファイル直接指定で、観点を指定しなかったときの既定。`builder-check`（計画前の質問を挙げる観点）は含めない（指定したときだけ走る。含めると、既定の LLM の呼び出しが 1 回増える）。
+const DOC_DEFAULT_RECIPES: &[&str] = &["doc-core", "doc-claims", "doc-reality", "doc-steps"];
 
 /// 対象リポジトリの解決（パス優先 ➔ 履歴からの名前解決 ➔ カレントディレクトリ）
 fn resolve_target_repo(data_dir: &Path, raw_repo: &Path) -> Result<PathBuf, (String, i32)> {
@@ -447,7 +450,7 @@ fn run_review(args: ReviewArgs) -> i32 {
     }
 
     let recipe_str = if is_file_mode {
-        args.recipe.unwrap_or_else(|| DOC_RECIPES.join(","))
+        args.recipe.unwrap_or_else(|| DOC_DEFAULT_RECIPES.join(","))
     } else {
         args.recipe.unwrap_or_else(|| "bugs".to_string())
     };
