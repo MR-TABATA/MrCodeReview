@@ -5,6 +5,7 @@
 // 外したら 1 つも残らないときだけ、従来どおり、全体を止める。
 
 import { getAppLang, msg, type Lang } from './i18n';
+import { CONVENTIONS_ID } from './recipescope';
 import type { Recipe } from './types';
 
 /** 画面の状態から取り出す、判断に要る値。 */
@@ -46,7 +47,8 @@ export const REASON_NO_SPEC = msg('ja').mainUi.runPlan.noSpec;
 export const REASON_BAD_SPEC = msg('ja').mainUi.runPlan.badSpec;
 
 /** 設計書（基準文書）が要る観点か。 */
-export const needsSpecOf = (r: Recipe): boolean => r.id === 'spec' || !!r.needs_spec;
+/** 観点 `conventions` は、リポジトリの規約ファイルを自分で読むので、設計書の指定は要らない（指定すれば、規約ファイルに足される）。 */
+export const needsSpecOf = (r: Recipe): boolean => r.id !== CONVENTIONS_ID && (r.id === 'spec' || !!r.needs_spec);
 
 export function planRun(chosen: Recipe[], i: RunInputs, lang: Lang = getAppLang()): RunPlan {
   const t = msg(lang).mainUi.runPlan;

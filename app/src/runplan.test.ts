@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupSkipped, launchOf, notCovered, planRun, REASON_BAD_SPEC, REASON_NO_LLM, REASON_NO_REPO, REASON_NO_SPEC, type RunInputs } from './runplan';
+import { groupSkipped, launchOf, needsSpecOf, notCovered, planRun, REASON_BAD_SPEC, REASON_NO_LLM, REASON_NO_REPO, REASON_NO_SPEC, type RunInputs } from './runplan';
 import type { Recipe } from './types';
 
 const r = (id: string, over: Partial<Recipe> = {}): Recipe => ({ id, title: id, kind: 'llm', source: 'builtin', prompt: '', ...over });
@@ -168,5 +168,12 @@ describe('planRun の理由は、言語に従う', () => {
     expect(planRun([rec('a')], { ...base, filesCount: 0 }, 'ja').block).toBe('送る差分がありません（未コミットの変更が無い）');
     expect(planRun([rec('a')], { ...base, filesCount: 0, baseIsHead: false }, 'ja').block).toBe('送る差分がありません（この範囲に、変更が無い）');
     expect(planRun([rec('a')], { ...base, hasRepo: false }).block).toBe(REASON_NO_REPO);
+  });
+});
+
+describe('観点 conventions', () => {
+  it('設計書の指定は要らない（規約ファイルを自分で読む）。ほかの設計書が要る観点は、これまでどおり要る', () => {
+    expect(needsSpecOf({ id: 'conventions', title: '規約', source: 'builtin', prompt: '', kind: 'llm', needs_spec: true })).toBe(false);
+    expect(needsSpecOf({ id: 'spec', title: '設計書', source: 'builtin', prompt: '', kind: 'llm', needs_spec: true })).toBe(true);
   });
 });

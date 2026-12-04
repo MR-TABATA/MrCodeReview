@@ -454,7 +454,9 @@ fn run_review(args: ReviewArgs) -> i32 {
 
     // リポジトリ内の観点・指示は、確認が済んでいるときだけ使う（確認のハッシュを取った読み込みから、観点も指示も作る）。
     // フック（--trigger hook）は背景で動くので、その場では聞かない（確認は、フックを ON にするときに聞く）。
-    let gate = trust_cmd::open_for_review(&data_dir, &repo_path, args.trigger.as_deref() != Some("hook"));
+    // 規約ファイルの確認は、`conventions` を選んだときだけ聞く（選んでいなければ、規約ファイルには触れない）
+    let wants_conventions = !is_file_mode && !args.all && recipe_str.split(',').any(|s| normalize_recipe_id(s) == mrcr_core::conventions::RECIPE_ID);
+    let gate = trust_cmd::open_for_review(&data_dir, &repo_path, args.trigger.as_deref() != Some("hook"), wants_conventions);
     for n in gate.notes() {
         eprintln!("注意: {n}");
     }
@@ -475,7 +477,8 @@ fn run_review(args: ReviewArgs) -> i32 {
             eprintln!("エラー: ファイル直接指定（.md / .txt）では全観点（--all）は指定できません。文書レビュー観点（{}）のみ使用できます。", DOC_RECIPES.join(", "));
             return 2;
         }
-        all_recipes
+        // `conventions` は、選んだときだけ規約ファイルを送る観点なので、全観点には含めない
+        all_recipes.into_iter().filter(|r| r.id != mrcr_core::conventions::RECIPE_ID).collect()
     } else {
         let mut list = Vec::new();
         for raw_id in recipe_str.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
@@ -498,6 +501,31 @@ fn run_review(args: ReviewArgs) -> i32 {
         list
     };
 
+    // `conventions`: 規約ファイルが無い・読めない・未確認のときは、走らせず、理由を出して飛ばす（黙って空のレビューにしない）
+    let mut target_recipes = target_recipes;
+    let conv_ctxs: Vec<mrcr_core::spec::SpecContext> = if target_recipes.iter().any(|r| r.id == mrcr_core::conventions::RECIPE_ID) {
+        match gate.conventions_blocked() {
+            Some(why) => {
+                eprintln!("警告: 観点 '{}' は、走らせませんでした: {why}", mrcr_core::conventions::RECIPE_ID);
+                target_recipes.retain(|r| r.id != mrcr_core::conventions::RECIPE_ID);
+                Vec::new()
+            }
+            None => {
+                for n in gate.conv.skipped_notes() {
+                    eprintln!("注意: {n}");
+                }
+                match mrcr_core::conventions::contexts(&gate.conv) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("エラー (観点: {}): {e}", mrcr_core::conventions::RECIPE_ID);
+                        return 2;
+                    }
+                }
+            }
+        }
+    } else {
+        Vec::new()
+    };
     if target_recipes.is_empty() {
         eprintln!("エラー: 実行する観点が指定されていません。");
         return 2;
@@ -592,7 +620,17 @@ fn run_review(args: ReviewArgs) -> i32 {
 
         let started = Instant::now();
 
-        let spec_ctxs: Vec<mrcr_core::spec::SpecContext> = if shared_spec_ctxs.is_empty() && r.needs_spec {
+        // `conventions` は、規約ファイルに、指定された設計書（--spec）を足したものを基準にする（件数・文字数は合わせて数える）。
+        // 規約ファイルは、ほかの観点には渡さない
+        let spec_ctxs: Vec<mrcr_core::spec::SpecContext> = if r.id == mrcr_core::conventions::RECIPE_ID {
+            let mut all = conv_ctxs.clone();
+            all.extend(shared_spec_ctxs.iter().cloned());
+            if let Err(e) = mrcr_core::spec::check_spec_set(&all) {
+                eprintln!("エラー (観点: {}): {e}", r.id);
+                return 2;
+            }
+            all
+        } else if shared_spec_ctxs.is_empty() && r.needs_spec {
             eprintln!("エラー (観点: {}): この観点には設計書（基準の文書）が必要です。--spec <PATH> または --spec-text <TEXT> を指定してください。", r.id);
             return 2;
         } else {

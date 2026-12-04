@@ -142,7 +142,8 @@ export function recipeBar(st: RecipeBarState, acts: RecipeBarActions, lang: Lang
     'button',
     {
       class: 'link-btn',
-      disabled: isBusy || checkedCount === st.recipes.length,
+      // 観点 conventions は「すべて選ぶ」に含まれない（選んだときだけ規約ファイルを送る）ので、それを除いた数と比べる
+      disabled: isBusy || st.recipes.filter((r) => r.id !== 'conventions').every((r) => st.checkedIds.has(r.id)),
       onclick: acts.onSelectAll,
     },
     m.selectAll,

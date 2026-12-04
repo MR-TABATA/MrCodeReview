@@ -314,3 +314,201 @@ fn when_the_log_cannot_be_written_the_hook_says_so_in_its_result_too() {
     assert!(e.contains("注意:") && e.contains("まだ確認していない"), "案内は、画面に出る: {e}");
     assert!(e.contains("hooks.log に書けませんでした"), "実行の結果にも、書けなかったことが添う: {e}");
 }
+
+// ── 規約ファイル（観点 conventions） ──
+
+const CLAUDE: &str = "# 規約\n- 【規約CLAUDE】SQL は db/ の外に置かない\n";
+const AGENTS: &str = "# エージェント向け\n- 【規約AGENTS】テストを先に書く\n";
+
+fn with_conventions(repo: &Tmp) {
+    std::fs::write(repo.0.join("CLAUDE.md"), CLAUDE).unwrap();
+    std::fs::write(repo.0.join("AGENTS.md"), AGENTS).unwrap();
+}
+
+fn all_prompts(data: &Tmp) -> Vec<String> {
+    mrcr_core::store::load_all(&data.0).into_iter().map(|r| r.prompt).collect()
+}
+
+#[test]
+fn conventions_are_not_sent_unless_the_recipe_is_chosen_and_nothing_is_asked_about_them() {
+    let (repo, data) = setup();
+    with_conventions(&repo);
+    assert_eq!(mrcr(&repo, &data, &["trust", "--yes"]).status.code(), Some(0));
+    let o = review(&repo, &data, "bugs", &[]);
+    assert!(o.status.code() == Some(0) || o.status.code() == Some(1), "{}", stderr(&o));
+    assert!(all_prompts(&data).iter().all(|p| !p.contains("規約CLAUDE") && !p.contains("規約AGENTS")), "選んでいない観点には、規約ファイルを送らない");
+    assert!(!stderr(&o).contains("規約ファイル"), "選んでいないので、規約ファイルの案内は出ない: {}", stderr(&o));
+}
+
+#[test]
+fn an_unconfirmed_repo_does_not_send_the_conventions_nor_run_the_recipe_and_says_why() {
+    let (repo, data) = setup();
+    with_conventions(&repo);
+    let o = review(&repo, &data, "conventions", &[]);
+    assert_eq!(o.status.code(), Some(2), "走らせる観点が無くなる: {}", stderr(&o));
+    let e = stderr(&o);
+    assert!(e.contains("conventions") && e.contains("まだ確認していない") && e.contains("CLAUDE.md（") && e.contains("mrcr trust"), "{e}");
+    assert!(mrcr_core::store::load_all(&data.0).is_empty(), "LLM には何も送られない");
+}
+
+#[test]
+fn confirmed_conventions_are_sent_in_full_as_the_reference_documents() {
+    let (repo, data) = setup();
+    with_conventions(&repo);
+    assert_eq!(mrcr(&repo, &data, &["trust", "--yes"]).status.code(), Some(0));
+    let o = review(&repo, &data, "conventions", &[]);
+    assert!(o.status.code() == Some(0) || o.status.code() == Some(1), "{}", stderr(&o));
+    let recs = mrcr_core::store::load_all(&data.0);
+    assert_eq!(recs.len(), 1);
+    assert!(recs[0].prompt.contains("規約CLAUDE") && recs[0].prompt.contains("規約AGENTS"));
+    let names: Vec<&str> = recs[0].specs.iter().map(|s| s.display_name.as_str()).collect();
+    assert_eq!(names, vec!["CLAUDE.md", "AGENTS.md"], "引用元のファイル名が、基準の文書として記録される");
+}
+
+#[test]
+fn all_does_not_include_conventions() {
+    let (repo, data) = setup();
+    with_conventions(&repo);
+    assert_eq!(mrcr(&repo, &data, &["trust", "--yes"]).status.code(), Some(0));
+    let o = mrcr(&repo, &data, &["review", "--commit", "HEAD", "--mock", "--stdout", "--format", "json", "--all", "--spec", "CLAUDE.md"]);
+    assert!(o.status.code() == Some(0) || o.status.code() == Some(1), "{}", stderr(&o));
+    let recs = mrcr_core::store::load_all(&data.0);
+    assert!(!recs.is_empty());
+    assert!(recs.iter().all(|r| r.recipe.id != "conventions"), "走った観点: {:?}", recs.iter().map(|r| r.recipe.id.clone()).collect::<Vec<_>>());
+}
+
+#[test]
+fn without_any_convention_file_the_recipe_does_not_run_and_says_why() {
+    let (repo, data) = setup();
+    let o = review(&repo, &data, "conventions", &[]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(stderr(&o).contains("規約ファイル") && stderr(&o).contains("ありません"), "{}", stderr(&o));
+    assert!(mrcr_core::store::load_all(&data.0).is_empty());
+}
+
+#[test]
+fn over_the_size_limit_it_errors_with_the_numbers_instead_of_cutting() {
+    let (repo, data) = setup();
+    std::fs::write(repo.0.join("CLAUDE.md"), "あ".repeat(20_000)).unwrap();
+    std::fs::write(repo.0.join("AGENTS.md"), "い".repeat(20_000)).unwrap();
+    assert_eq!(mrcr(&repo, &data, &["trust", "--yes"]).status.code(), Some(0));
+    let o = review(&repo, &data, "conventions", &[]);
+    assert_eq!(o.status.code(), Some(2));
+    let e = stderr(&o);
+    assert!(e.contains("40000") && e.contains("30000") && e.contains("CLAUDE.md") && e.contains("AGENTS.md"), "合計と内訳つき: {e}");
+    assert!(mrcr_core::store::load_all(&data.0).is_empty());
+}
+
+#[test]
+fn editing_a_convention_file_after_confirming_revokes_only_that_confirmation() {
+    let (repo, data) = setup();
+    with_conventions(&repo);
+    assert_eq!(mrcr(&repo, &data, &["trust", "--yes"]).status.code(), Some(0));
+    std::fs::write(repo.0.join("CLAUDE.md"), "# 規約\n- 書き換えた\n").unwrap();
+    let o = review(&repo, &data, "conventions", &[]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(stderr(&o).contains("内容が変わった"), "{}", stderr(&o));
+    // 観点・指示の確認は、そのまま（規約ファイルの書き換えで、取り消されない）
+    let o2 = review(&repo, &data, "bugs", &[]);
+    assert!(o2.status.code() == Some(0) || o2.status.code() == Some(1), "{}", stderr(&o2));
+    assert!(!stderr(&o2).contains("確認"), "{}", stderr(&o2));
+    assert!(last_prompt(&data).contains("試験用の指示"));
+}
+
+#[test]
+fn an_existing_confirmation_survives_adding_a_convention_file() {
+    let (repo, data) = setup();
+    assert_eq!(mrcr(&repo, &data, &["trust", "--yes"]).status.code(), Some(0));
+    with_conventions(&repo);
+    let o = review(&repo, &data, "bugs", &[]);
+    assert!(!stderr(&o).contains("確認"), "規約ファイルを足しても、観点・指示の確認は取り消されない: {}", stderr(&o));
+    assert!(last_prompt(&data).contains("試験用の指示"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_convention_file_is_not_read_and_the_real_one_is_read_once() {
+    let (repo, data) = setup();
+    std::fs::write(repo.0.join("CLAUDE.md"), CLAUDE).unwrap();
+    std::os::unix::fs::symlink(repo.0.join("CLAUDE.md"), repo.0.join("AGENTS.md")).unwrap();
+    assert_eq!(mrcr(&repo, &data, &["trust", "--yes"]).status.code(), Some(0));
+    let o = review(&repo, &data, "conventions", &[]);
+    assert!(o.status.code() == Some(0) || o.status.code() == Some(1), "{}", stderr(&o));
+    assert!(stderr(&o).contains("AGENTS.md") && stderr(&o).contains("シンボリックリンク"), "読まなかった理由が出る: {}", stderr(&o));
+    let p = last_prompt(&data);
+    assert_eq!(p.matches("規約CLAUDE").count(), 1, "同じ内容を 2 回送らない");
+}
+
+#[test]
+fn the_conventions_go_only_to_the_conventions_recipe_and_are_counted_with_spec_files() {
+    let (repo, data) = setup();
+    with_conventions(&repo);
+    std::fs::create_dir_all(repo.0.join("docs")).unwrap();
+    std::fs::write(repo.0.join("docs/s.md"), "# 設計\n【設計書の本文】\n").unwrap();
+    assert_eq!(mrcr(&repo, &data, &["trust", "--yes"]).status.code(), Some(0));
+    let o = review(&repo, &data, "spec,conventions", &["--spec", "docs/s.md"]);
+    assert!(o.status.code() == Some(0) || o.status.code() == Some(1), "{}", stderr(&o));
+    let recs = mrcr_core::store::load_all(&data.0);
+    let spec = recs.iter().find(|r| r.recipe.id == "spec").unwrap();
+    let conv = recs.iter().find(|r| r.recipe.id == "conventions").unwrap();
+    assert!(spec.prompt.contains("設計書の本文") && !spec.prompt.contains("規約CLAUDE"), "規約は、spec 観点には渡さない");
+    assert!(conv.prompt.contains("設計書の本文") && conv.prompt.contains("規約CLAUDE"), "conventions は、規約と、指定した設計書の両方を基準にする");
+}
+
+#[test]
+fn trust_status_json_reports_the_conventions_separately() {
+    let (repo, data) = setup();
+    with_conventions(&repo);
+    let s = mrcr(&repo, &data, &["trust", "--status", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&s.stdout).unwrap();
+    assert_eq!(v["conventions"]["state"], "never-confirmed");
+    assert_eq!(v["conventions"]["files"][0], "CLAUDE.md（".to_string() + &CLAUDE.trim().chars().count().to_string() + " 文字）");
+    assert_eq!(mrcr(&repo, &data, &["trust", "--yes"]).status.code(), Some(0));
+    let v2: serde_json::Value = serde_json::from_slice(&mrcr(&repo, &data, &["trust", "--status", "--json"]).stdout).unwrap();
+    assert_eq!(v2["state"], "trusted");
+    assert_eq!(v2["conventions"]["state"], "trusted");
+}
+
+#[test]
+fn the_hook_logs_why_the_conventions_recipe_did_not_run() {
+    let (repo, data) = setup();
+    with_conventions(&repo);
+    assert_eq!(mrcr(&repo, &data, &["hook", "enable", "-C", repo.0.to_str().unwrap(), "-r", "conventions"]).status.code(), Some(0));
+    let run = mrcr(&repo, &data, &["hook", "run", "post-commit", "--mock"]);
+    assert_eq!(run.status.code(), Some(0), "コミットは止めない: {}", stderr(&run));
+    let log = mrcr(&repo, &data, &["hook", "log", "--json"]);
+    let text = String::from_utf8_lossy(&log.stdout).into_owned();
+    assert!(text.contains("規約ファイル") && text.contains("まだ確認していない"), "hooks.log に、走らせなかった理由が残る: {text}");
+    assert!(mrcr_core::store::load_all(&data.0).is_empty());
+}
+
+#[test]
+fn the_hook_runs_the_conventions_once_confirmed_and_does_not_log_the_unconfirmed_reason() {
+    let (repo, data) = setup();
+    with_conventions(&repo);
+    assert_eq!(mrcr(&repo, &data, &["hook", "enable", "-C", repo.0.to_str().unwrap(), "-r", "conventions"]).status.code(), Some(0));
+    assert_eq!(mrcr(&repo, &data, &["trust", "--yes"]).status.code(), Some(0));
+    let run = mrcr(&repo, &data, &["hook", "run", "post-commit", "--mock"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    let recs = mrcr_core::store::load_all(&data.0);
+    assert_eq!(recs.len(), 1, "フックから、観点 conventions が走る（空振りしない）");
+    assert!(recs[0].prompt.contains("規約CLAUDE") && recs[0].prompt.contains("規約AGENTS"));
+    assert_eq!(recs[0].trigger.as_deref(), Some("hook"));
+    let log = mrcr(&repo, &data, &["hook", "log", "--json"]);
+    let text = String::from_utf8_lossy(&log.stdout).into_owned();
+    assert!(!text.contains("まだ確認していない") && !text.contains("規約ファイル（"), "確認済みなので、使わなかった理由は出ない: {text}");
+}
+
+#[test]
+fn in_a_mixed_list_an_unconfirmed_conventions_is_skipped_alone_and_the_other_recipe_runs_without_it() {
+    let (repo, data) = setup();
+    with_conventions(&repo);
+    let o = review(&repo, &data, "bugs,conventions", &[]);
+    assert!(o.status.code() == Some(0) || o.status.code() == Some(1), "bugs は走る: {}", stderr(&o));
+    let e = stderr(&o);
+    assert!(e.contains("'conventions'") && e.contains("走らせませんでした") && e.contains("まだ確認していない"), "conventions だけが警告つきで飛ぶ: {e}");
+    let recs = mrcr_core::store::load_all(&data.0);
+    assert_eq!(recs.len(), 1);
+    assert_eq!(recs[0].recipe.id, "bugs");
+    assert!(!recs[0].prompt.contains("規約CLAUDE") && !recs[0].prompt.contains("規約AGENTS"), "規約本文は、どの観点にも送られない");
+}

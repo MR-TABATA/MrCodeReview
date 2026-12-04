@@ -9,7 +9,7 @@
 import { h } from './dom';
 import { formatWhen, shortCommit } from './historyview';
 import { getAppLang, msg, type Lang } from './i18n';
-import { CODE_IDS, DOC_IDS, TERRAFORM_IDS } from './recipescope';
+import { CODE_IDS, CONVENTIONS_ID, DOC_IDS, TERRAFORM_IDS } from './recipescope';
 import type { HookRun, HookStatus, Recipe, RepoTrust } from './types';
 
 export const INSTALL_CMD = 'brew install mr-tabata/tap/mrcr';
@@ -48,6 +48,9 @@ export interface HookActions {
   trustConfirm(hash: string): void;
   /** 確認を取り消す */
   trustRevoke(): void;
+  /** 規約ファイル（CLAUDE.md・AGENTS.md）の確認。観点・指示の確認とは別 */
+  trustConfirmConv(hash: string): void;
+  trustRevokeConv(): void;
   /** 状態と実行ログを、いま読み直す（開いている間は、自動でも読み直される） */
   refresh(): void;
 }
@@ -192,6 +195,40 @@ export function trustStateText(t: RepoTrust, m: ReturnType<typeof msg>['hookUi']
 /** 確認が済んでいないため、リポジトリのファイルが使われない状態か。確認するものが無い・確認済みなら false。読み取りに失敗したときは、確認が済んでいるか分からないので、true（使わない側に倒す）。まだ読んでいない（失敗もしていない）ときは false。 */
 export const trustLocked = (st: HookUiState): boolean => (!!st.trust && st.trust.state !== 'no-files' && st.trust.state !== 'trusted') || (!st.trust && st.trustLoadError !== '');
 
+/** 観点 conventions を、選べない理由（選べるなら null）。規約ファイルが無い・未確認・確認のあとに変わった・状態を読めない。 */
+export function conventionsBlock(st: HookUiState): 'none' | 'unconfirmed' | null {
+  const c = st.trust?.conventions;
+  if (!c) return st.trustLoadError !== '' ? 'unconfirmed' : null;
+  if (c.state === 'trusted') return null;
+  return c.state === 'no-files' ? 'none' : 'unconfirmed';
+}
+
+/** 規約ファイル（観点 conventions が送る）の確認の枠。送るファイルの名前と文字数を見せる。読める規約ファイルも、読まなかった理由も無ければ、何も出さない。 */
+export function conventionsSection(st: HookUiState, act: Pick<HookActions, 'trustConfirmConv' | 'trustRevokeConv'>, lang: Lang = getAppLang()): HTMLElement | null {
+  const m = msg(lang).hookUi;
+  const c = st.trust?.conventions;
+  if (!c || (c.state === 'no-files' && c.notes.length === 0)) return null;
+  const canConfirm = c.state === 'never-confirmed' || c.state === 'changed';
+  const text = { 'no-files': m.convNone, trusted: m.convStateTrusted, 'never-confirmed': m.convStateNever, changed: m.convStateChanged, unreadable: m.convStateUnreadable }[c.state];
+  return h(
+    'div',
+    { class: `hooktrust hooktrust-conventions hooktrust-${c.state}` },
+    h('h4', {}, m.convTitle),
+    h('p', { class: 'muted' }, m.convDesc),
+    h('p', { class: c.state === 'trusted' ? 'muted' : 'err' }, text),
+    c.files.length ? h('div', { class: 'muted' }, m.trustFiles) : null,
+    c.files.length ? h('ul', { class: 'hooktrust-files' }, ...c.files.map((f) => h('li', {}, h('code', {}, f)))) : null,
+    ...c.notes.map((n) => h('p', { class: 'muted' }, n)),
+    h(
+      'div',
+      { class: 'hooktrust-actions' },
+      canConfirm ? h('button', { class: 'primary', disabled: st.trustBusy, onclick: () => act.trustConfirmConv(c.hash) }, m.convConfirm) : null,
+      c.state === 'trusted' ? h('button', { disabled: st.trustBusy, onclick: () => act.trustRevokeConv() }, m.convRevoke) : null,
+    ),
+    st.trustError ? h('p', { class: 'err' }, m.trustFailed(st.trustError)) : null,
+  );
+}
+
 /** 「このリポジトリのファイルを、レビューに使う」。確認するものが無いときは、何も出さない。確認は、画面に見せた内容（ハッシュ）に対してだけ記録される。 */
 export function trustSection(st: HookUiState, act: Pick<HookActions, 'trustConfirm' | 'trustRevoke'>, lang: Lang = getAppLang()): HTMLElement | null {
   const m = msg(lang).hookUi;
@@ -240,13 +277,17 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
   // 確認が済むまで: リポジトリにしかない観点は、使われないので、選べない。組み込みを上書きした観点は、組み込みで走るので、選べるが、印を付ける
   const onlyRepo = (r: Recipe): boolean => locked && r.source !== 'builtin' && groupOf(r) === 'other';
   const overrides = (r: Recipe): boolean => locked && r.source !== 'builtin' && groupOf(r) !== 'other';
+  // 規約ファイルの確認が済むまで（または、規約ファイルが無いあいだ）、観点 conventions は選べない
+  const convBlock = conventionsBlock(st);
+  const convLocked = (r: Recipe): boolean => r.id === CONVENTIONS_ID && convBlock !== null;
+  const lockedRow = (r: Recipe): boolean => onlyRepo(r) || convLocked(r);
   const recipeRow = (r: Recipe): HTMLElement =>
     h(
       'label',
-      { class: `hookrecipe${onlyRepo(r) ? ' hookrecipe-locked' : ''}`, ...(onlyRepo(r) ? { title: m.trustBadgeTitle } : overrides(r) ? { title: m.trustOverrideBadgeTitle } : {}) },
+      { class: `hookrecipe${lockedRow(r) ? ' hookrecipe-locked' : ''}`, ...(convLocked(r) ? { title: convBlock === 'none' ? m.convBadgeNoneTitle : m.convBadgeTitle } : onlyRepo(r) ? { title: m.trustBadgeTitle } : overrides(r) ? { title: m.trustOverrideBadgeTitle } : {}) },
       h('input', {
         type: 'checkbox',
-        disabled: st.busy || onlyRepo(r),
+        disabled: st.busy || lockedRow(r),
         ...(chosen.includes(r.id) ? { checked: true } : {}),
         onchange: (e: Event) => act.pick(pickOf(r.id, (e.target as HTMLInputElement).checked)),
       }),
@@ -254,7 +295,8 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
         'span',
         { class: 'hookrecipe-title' },
         r.title,
-        r.needs_spec ? h('span', { class: 'hookrecipe-badge' }, m.needsSpecBadge) : null,
+        r.needs_spec && r.id !== CONVENTIONS_ID ? h('span', { class: 'hookrecipe-badge' }, m.needsSpecBadge) : null,
+        convLocked(r) ? h('span', { class: 'hookrecipe-badge hookrecipe-badge-warn' }, convBlock === 'none' ? m.convBadgeNone : m.convBadge) : null,
         onlyRepo(r) ? h('span', { class: 'hookrecipe-badge hookrecipe-badge-warn' }, m.trustBadge) : null,
         overrides(r) ? h('span', { class: 'hookrecipe-badge hookrecipe-badge-warn' }, m.trustOverrideBadge) : null,
       ),
@@ -269,17 +311,20 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
   // このリポジトリのファイルの確認は、それで使えるようになる観点（「このリポジトリ・自分で足した観点」）の、すぐ上に置く。
   // 観点が 1 つも出ていなくても（注意書きだけがあるとき）、確認の欄は、観点の一覧の末尾に出す
   const trustBox = trustSection(st, act, lang);
+  const convBox = conventionsSection(st, act, lang);
   const groups = options.length ? groupedRecipes(options) : [];
   const trustInGroup = groups.some((g) => g.key === 'other');
   const boxes = groups.length
     ? groups.map((g) => {
-        const ids = g.items.filter((r) => !onlyRepo(r)).map((r) => r.id);
+        // 観点 conventions は、「すべて選ぶ」に含めない（選んだときだけ、規約ファイルを送るため）
+        const ids = g.items.filter((r) => !onlyRepo(r) && r.id !== CONVENTIONS_ID).map((r) => r.id);
         const picked = ids.filter((id) => chosen.includes(id)).length;
         const t = groupTexts[g.key];
         return h(
           'section',
           { class: `hookgroup hookgroup-${g.key}` },
           g.key === 'other' ? trustBox : null,
+          g.key === 'code' && g.items.some((r) => r.id === CONVENTIONS_ID) ? convBox : null,
           h(
             'div',
             { class: 'hookgroup-head' },
