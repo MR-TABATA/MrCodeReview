@@ -13,7 +13,7 @@ export const TERRAFORM_IDS: readonly string[] = ['tf-state', 'tf-replace', 'tf-r
 export const DOC_EXTS: readonly string[] = ['md', 'mdx', 'txt', 'rst'];
 
 /** 文書の観点（組み込み）。差分に文書のファイルがあるときだけ、追加で出す（コードの観点は、これまでどおり隠さない）。 */
-export const DOC_IDS: readonly string[] = ['doc-core', 'doc-claims', 'doc-reality', 'doc-steps'];
+export const DOC_IDS: readonly string[] = ['doc-core', 'doc-claims', 'doc-reality', 'doc-steps', 'builder-check'];
 
 /** 観点 `conventions`（規約への適合）。選んだときだけ、リポジトリの規約ファイルを送る。「すべて選ぶ」・全観点には含めない。設計書の指定は要らない。 */
 export const CONVENTIONS_ID = 'conventions';

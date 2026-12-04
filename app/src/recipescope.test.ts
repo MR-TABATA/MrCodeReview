@@ -5,7 +5,7 @@ import type { Recipe } from './types';
 const r = (id: string, kind: 'llm' | 'tool' = 'llm'): Recipe => ({ id, title: id, source: 'builtin', prompt: '', kind });
 const CODE = ['bugs', 'errors', 'security', 'performance', 'tests', 'consistency'];
 const TF = ['tf-state', 'tf-replace', 'tf-repro', 'tf-security', 'tf-refs'];
-const DOC = ['doc-core', 'doc-claims', 'doc-reality', 'doc-steps'];
+const DOC = ['doc-core', 'doc-claims', 'doc-reality', 'doc-steps', 'builder-check'];
 const all = [...CODE, ...TF, ...DOC].map((id) => r(id)).concat(r('lint', 'tool'), r('mine'));
 const ids = (files: string[]): string[] => recipesForDiff(all, files.map((path) => ({ path }))).map((x) => x.id);
 
@@ -54,7 +54,7 @@ describe('recipesForDiff', () => {
   });
 
   it('DOC_IDS には文書観点 4 つが含まれる', () => {
-    expect(DOC_IDS).toEqual(['doc-core', 'doc-claims', 'doc-reality', 'doc-steps']);
+    expect(DOC_IDS).toEqual(['doc-core', 'doc-claims', 'doc-reality', 'doc-steps', 'builder-check']);
   });
 });
 

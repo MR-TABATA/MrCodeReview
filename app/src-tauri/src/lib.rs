@@ -1172,7 +1172,7 @@ fn run_review_with_specs(
 ) -> Result<ReviewRecord, String> {
     let is_file = Path::new(repo).is_file();
     let snap = if is_file {
-        const DOC_RECIPES: &[&str] = &["doc-core", "doc-claims", "doc-reality", "doc-steps"];
+        const DOC_RECIPES: &[&str] = &["doc-core", "doc-claims", "doc-reality", "doc-steps", "builder-check"];
         if !DOC_RECIPES.contains(&recipe_id) {
             return Err(format!("ファイル直接指定（.md / .txt）では文書レビュー観点（{}）のみ実行できます。'{}' は指定できません。", DOC_RECIPES.join(", "), recipe_id));
         }
@@ -2489,6 +2489,23 @@ mod tests {
         std::fs::write(&doc, "# 文書\n本文\n").unwrap();
         let rec = run_review_with_specs(&data, doc.to_str().unwrap(), "doc-core", "mock", None, None, &[]).unwrap();
         assert!(!rec.prompt.contains("全ファイルの指示") && !rec.prompt.contains("試験用の指示"), "文書の直接指定には、指示を足さない");
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn builder_check_runs_on_a_document_given_directly_in_the_app() {
+        let repo = demo_repo("builder-check");
+        let data = std::env::temp_dir().join(format!("mrcr-builder-check-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let doc = repo.join("plan.md");
+        std::fs::write(&doc, "# 構想\n\n- 方式: 後で決める\n").unwrap();
+        let rec = run_review_with_specs(&data, doc.to_str().unwrap(), "builder-check", "mock", None, None, &[]).unwrap();
+        assert_eq!(rec.recipe.id, "builder-check");
+        assert!(rec.prompt.contains("方式: 後で決める"));
+        // 文書の直接指定で、コードの観点は、これまでどおり断られる
+        let e = run_review_with_specs(&data, doc.to_str().unwrap(), "types", "mock", None, None, &[]).unwrap_err();
+        assert!(e.contains("文書レビュー観点"), "{e}");
         let _ = std::fs::remove_dir_all(&repo);
         let _ = std::fs::remove_dir_all(&data);
     }
