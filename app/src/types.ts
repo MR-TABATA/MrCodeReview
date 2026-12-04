@@ -537,6 +537,21 @@ export interface HookRun {
   message: string | null;
   findings: number | null;
   ms: number | null;
+  /** この実行に添えられた案内（リポジトリ内の観点・指示を、確認が済んでいないため使わなかった、など）。古い版が返すときは無い */
+  notes?: string[];
+}
+
+/** リポジトリ内の観点（.mrcodereview/recipes/）・パスごとの指示（.mrcodereview/instructions/）の、確認の状態。 */
+export interface RepoTrust {
+  repo: string;
+  /** no-files（確認するものが無い）・trusted・never-confirmed・changed（確認したあとに変わった）・unreadable */
+  state: 'no-files' | 'trusted' | 'never-confirmed' | 'changed' | 'unreadable';
+  /** 対象のファイル（リポジトリの根からの相対パス） */
+  files: string[];
+  /** 使わなかった理由など */
+  notes: string[];
+  /** いま読んだ内容のハッシュ。確認するときに、画面に見せた内容と同じか、突き合わせる */
+  hash: string;
 }
 
 export interface HookStatus {

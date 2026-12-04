@@ -146,6 +146,7 @@ export interface Messages {
     switchLabel: string;
     busy: string;
     recipesLabel: string;
+    recipesIntro: string;
     recipesNote: string;
     saveRecipes: string;
     noRecipes: string;
@@ -174,6 +175,24 @@ export interface Messages {
     blocked: (why: string) => string;
     costNote: string;
     keyNote: string;
+    trustTitle: string;
+    trustDesc: string;
+    trustNone: string;
+    trustFiles: string;
+    trustStateTrusted: string;
+    trustStateNever: string;
+    trustStateChanged: string;
+    trustStateUnreadable: string;
+    trustConfirm: string;
+    trustRevoke: string;
+    trustFailed: (err: string) => string;
+    trustLoadFailed: (err: string) => string;
+    trustKinds: string;
+    trustBadge: string;
+    trustBadgeTitle: string;
+    trustOverrideBadge: string;
+    trustOverrideBadgeTitle: string;
+    runNoteLabel: string;
     lastRunTitle: string;
     lastRunNone: string;
     refresh: string;
@@ -833,13 +852,14 @@ export const MESSAGES: Record<Lang, Messages> = {
       disable: 'OFF にする',
       switchLabel: 'コミットのあとの自動レビュー',
       busy: '処理しています…',
-      recipesLabel: 'レビュー観点',
-      recipesNote: '「設計書が要る」観点を選ぶときは、下で設計書を指定してください。',
+      recipesLabel: 'コミットのたびに走らせる観点',
+      recipesIntro: '下でチェックした観点だけが、コミットの直後に、フックから自動で走ります。手で行う通常のレビュー（新規レビュー画面など）で選ぶ観点とは、別の設定です（そちらは、そのつど自分で選びます）。',
+      recipesNote: '観点を 1 つ増やすごとに、API の呼び出しが 1 回増えます。「設計書が要る」観点を選ぶときは、下で設計書を指定してください。',
       saveRecipes: '保存する',
       noRecipes: '選べる観点がありません。',
       needsSpecBadge: '設計書が要る',
-      specLabel: '設計書（設計書が要る観点に渡します。1 行に 1 つ、最大 5 件）',
-      specHint: 'このリポジトリの中のファイルを、リポジトリからの相対パスで指定します（.md / .txt。章の指定はできません）。リポジトリの外のファイルは、指定できません。',
+      specLabel: '設計書（選んだすべての観点に渡します。1 行に 1 つ、最大 5 件）',
+      specHint: 'このリポジトリの中のファイルを、リポジトリからの相対パスで指定します（.md / .txt。章の指定はできません）。リポジトリの外のファイルは、指定できません。指定すると、設計書が要らない観点にも付きます。「設計書が要る」観点を選ぶときは、必ず指定してください。',
       specPlaceholder: '例:\ndocs/requirements.md\ndocs/design.md',
       groupCode: 'コード',
       groupTf: 'Terraform（tfstate）',
@@ -861,6 +881,24 @@ export const MESSAGES: Record<Lang, Messages> = {
       cliWillUse: (path) => `ON にすると、フックが呼び出す mrcr: ${path}`,
       cliDiffers: (path) => `いま見つかる mrcr は ${path} です。OFF にしてから ON にし直すと、そちらに切り替わります。`,
       blocked: (why) => `このリポジトリには、自動では入れられません: ${why}`,
+      trustTitle: 'このリポジトリのファイルを、レビューに使う',
+      trustDesc: 'このリポジトリには、レビューに使えるファイルが入っています。内容を確かめて、使ってよいときだけ、確認してください。確認するまでは使われず、組み込みの観点だけでレビューします（レビュー画面・フックの両方）。',
+      trustKinds: '観点（.mrcodereview/recipes/）: ここで選べる観点になります。注意書き（.mrcodereview/instructions/）: 特定のファイル（例: *.js）が変わったときだけ、観点に付け足されます。',
+      trustNone: '確認するファイルはありません。',
+      trustFiles: 'ファイル',
+      trustStateTrusted: '確認済み（内容は、確認したときと同じです）',
+      trustStateNever: 'まだ確認していません。確認するまで、下の観点は選べず、注意書きも使われません。ファイルを確かめたら、下の「内容を確かめたので、使う」を押してください。',
+      trustStateChanged: '確認したあとに、内容が変わりました。確認は取り消されたので、もう一度、確かめて、下の「内容を確かめたので、使う」を押してください。',
+      trustStateUnreadable: '確認の記録を読めません（使われていません）',
+      trustConfirm: '内容を確かめたので、使う',
+      trustRevoke: '確認を取り消す',
+      trustFailed: (err) => `確認の操作に失敗しました: ${err}`,
+      trustLoadFailed: (err) => `このリポジトリのファイルの確認の状態を読めません。確認が済んでいるか分からないため、リポジトリにしかない観点は選べず、注意書きも使われません: ${err}`,
+      trustBadge: '未確認',
+      trustBadgeTitle: '上の枠で確認するまで、この観点は使われません',
+      trustOverrideBadge: '未確認・組み込みで実行',
+      trustOverrideBadgeTitle: 'このリポジトリが上書きした観点です。上の枠で確認するまで、組み込みの観点が使われます',
+      runNoteLabel: '注意',
       costNote: 'コミットのたびに、LLM の API を使います（従量課金）。',
       keyNote:
         'フックから呼ばれる mrcr は、環境変数 ANTHROPIC_API_KEY を使います。ターミナルから git を使うなら、そのまま引き継がれます。見えないときは、失敗として下に出ます（コミットは止まりません）。',
@@ -1632,13 +1670,14 @@ export const MESSAGES: Record<Lang, Messages> = {
       disable: 'Turn OFF',
       switchLabel: 'Automatic review after each commit',
       busy: 'Working…',
-      recipesLabel: 'Review recipes',
-      recipesNote: 'When you choose a recipe marked "needs a spec", specify the spec document below.',
+      recipesLabel: 'Recipes to run on every commit',
+      recipesIntro: 'Only the recipes you check below run automatically from the hook, right after each commit. This is separate from the recipes you pick for a manual review (such as on the New review screen), which you choose each time.',
+      recipesNote: 'Each extra recipe adds one API call per commit. When you choose a recipe marked "needs a spec", specify the spec document below.',
       saveRecipes: 'Save changes',
       noRecipes: 'No recipes available.',
       needsSpecBadge: 'needs a spec',
-      specLabel: 'Spec documents (passed to recipes that need one; one per line, up to 5)',
-      specHint: 'Files inside this repository, as paths relative to the repository (.md / .txt; sections cannot be specified). Files outside the repository cannot be used.',
+      specLabel: 'Spec documents (passed to every selected recipe; one per line, up to 5)',
+      specHint: 'Files inside this repository, as paths relative to the repository (.md / .txt; sections cannot be specified). Files outside the repository cannot be used. Once specified, they are added to recipes that do not need one as well. If you pick a recipe marked "needs a spec", you must specify one.',
       specPlaceholder: 'e.g.\ndocs/requirements.md\ndocs/design.md',
       groupCode: 'Code',
       groupTf: 'Terraform (tfstate)',
@@ -1661,6 +1700,24 @@ export const MESSAGES: Record<Lang, Messages> = {
       cliWillUse: (path) => `When turned ON, the hook will call mrcr: ${path}`,
       cliDiffers: (path) => `The mrcr found now is ${path}. Turn the hook OFF and ON again to switch to it.`,
       blocked: (why) => `The hook cannot be installed automatically in this repository: ${why}`,
+      trustTitle: "Use this repository's files in reviews",
+      trustDesc: 'This repository contains files that can be used in reviews. Confirm only after checking their contents and trusting them. Until you confirm, they are not used and reviews use the built-in recipes only (in the app and from the hook).',
+      trustKinds: 'Recipes (.mrcodereview/recipes/): become recipes you can pick here. Notes (.mrcodereview/instructions/): added to a recipe only when matching files (e.g. *.js) change.',
+      trustNone: 'There are no files to confirm.',
+      trustFiles: 'Files',
+      trustStateTrusted: 'Confirmed (the contents are the same as when you confirmed)',
+      trustStateNever: 'Not confirmed yet. Until you confirm, the recipes below cannot be picked and the notes are not used. After checking the files, press "I\'ve checked the contents — use them" below.',
+      trustStateChanged: 'The contents changed after you confirmed. The confirmation was withdrawn; check the files again and press "I\'ve checked the contents — use them" below.',
+      trustStateUnreadable: 'The confirmation record cannot be read (not in use)',
+      trustConfirm: "I've checked the contents — use them",
+      trustRevoke: 'Withdraw the confirmation',
+      trustFailed: (err) => `The confirmation failed: ${err}`,
+      trustLoadFailed: (err) => `Could not read the confirmation state of this repository's files. Since it is unknown whether they were confirmed, repository-only recipes cannot be picked and notes are not used: ${err}`,
+      trustBadge: 'Not confirmed',
+      trustBadgeTitle: 'This recipe is not used until you confirm in the box above',
+      trustOverrideBadge: 'Not confirmed · built-in runs',
+      trustOverrideBadgeTitle: 'This repository overrides this recipe. Until you confirm in the box above, the built-in recipe is used',
+      runNoteLabel: 'Note',
       costNote: 'Every commit uses the LLM API (pay-as-you-go).',
       keyNote:
         'The mrcr called from the hook uses the ANTHROPIC_API_KEY environment variable. If you use git from a terminal it is inherited. If it is not visible, the run is shown below as a failure (the commit is never blocked).',

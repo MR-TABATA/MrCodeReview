@@ -2,6 +2,7 @@ mod args;
 mod handoff_cmd;
 mod hook_cmd;
 mod mcp_cmd;
+mod trust_cmd;
 
 use args::{Cli, Commands, RecipesAction, ReviewArgs};
 use clap::{CommandFactory, Parser};
@@ -116,6 +117,7 @@ fn main() {
         Some(Commands::Handoff { action }) => handoff_cmd::run(action),
         Some(Commands::Mcp { action }) => mcp_cmd::run(action),
         Some(Commands::Hook { action }) => hook_cmd::run(action),
+        Some(Commands::Trust { repo, revoke, yes, status, json }) => trust_cmd::run(&resolve_data_dir(), &repo, revoke, yes, status, json),
         Some(Commands::Review(args)) => run_review(args),
         None => run_review(cli.review),
     };
@@ -450,7 +452,24 @@ fn run_review(args: ReviewArgs) -> i32 {
         args.recipe.unwrap_or_else(|| "bugs".to_string())
     };
 
-    let all_recipes = recipe::list_with_lang(Some(&repo_path), &args.lang);
+    // リポジトリ内の観点・指示は、確認が済んでいるときだけ使う（確認のハッシュを取った読み込みから、観点も指示も作る）。
+    // フック（--trigger hook）は背景で動くので、その場では聞かない（確認は、フックを ON にするときに聞く）。
+    let gate = trust_cmd::open_for_review(&data_dir, &repo_path, args.trigger.as_deref() != Some("hook"));
+    for n in gate.notes() {
+        eprintln!("注意: {n}");
+    }
+    let (all_recipes, skipped_recipes) = recipe::list_gated(&gate, &args.lang);
+    // パスごとの指示。文書の直接指定（.md / .txt）では使わない。確認が済んでいなければ、空（使わなかったことは、上の注意に出ている）
+    let instructions_block = if is_file_mode {
+        String::new()
+    } else {
+        let changed: Vec<String> = snap.files.iter().map(|f| f.path.clone()).collect();
+        let (block, notes) = mrcr_core::instructions::block_for(&gate, &changed, &args.lang);
+        for n in notes {
+            eprintln!("注意: {n}");
+        }
+        block
+    };
     let target_recipes: Vec<Recipe> = if args.all {
         if is_file_mode {
             eprintln!("エラー: ファイル直接指定（.md / .txt）では全観点（--all）は指定できません。文書レビュー観点（{}）のみ使用できます。", DOC_RECIPES.join(", "));
@@ -467,6 +486,9 @@ fn run_review(args: ReviewArgs) -> i32 {
             }
             match all_recipes.iter().find(|r| r.id == id).cloned() {
                 Some(r) => list.push(r),
+                None if skipped_recipes.iter().any(|s| s.as_str() == &*id) => {
+                    eprintln!("警告: 観点 '{raw_id}' は、このリポジトリの観点で、確認が済んでいないため、飛ばしました（`mrcr trust` で確認できます）。");
+                }
                 None => {
                     eprintln!("エラー: 観点 '{}' が見つかりません。`mrcr recipes` で一覧を確認してください。", raw_id);
                     return 2;
@@ -589,7 +611,7 @@ fn run_review(args: ReviewArgs) -> i32 {
             .collect::<Vec<_>>()
             .join("\n");
 
-        let prompt = match recipe::compose_with_lang_and_spec_checked(r, &related_block, &spec_block, &snap.diff_text, &args.lang) {
+        let prompt = match recipe::compose_checked(r, &related_block, &spec_block, &instructions_block, &snap.diff_text, &args.lang) {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("エラー (観点: {}): {e}", r.id);

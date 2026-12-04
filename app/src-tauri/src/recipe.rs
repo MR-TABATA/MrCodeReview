@@ -34,6 +34,8 @@ fn repo_recipe_files(repo: &Path) -> Vec<(String, PathBuf)> {
     paths
         .into_iter()
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("md"))
+        // シンボリックリンクは読まない（core の `repo_recipe_files` と同じ）
+        .filter(|p| std::fs::symlink_metadata(p).map(|m| !m.file_type().is_symlink()).unwrap_or(false))
         .filter_map(|p| {
             let id = p.file_stem().and_then(|s| s.to_str())?.to_string();
             Some((id, p))
@@ -56,6 +58,7 @@ pub fn list_with_lang(repo: Option<&Path>, lang: &str) -> Vec<Recipe> {
     out
 }
 
+#[cfg(test)]
 pub fn find_with_lang(repo: Option<&Path>, id: &str, lang: &str) -> Option<Recipe> {
     list_with_lang(repo, lang).into_iter().find(|r| r.id == id)
 }

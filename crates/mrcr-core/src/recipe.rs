@@ -88,6 +88,11 @@ pub fn repo_recipe_files(repo: &Path) -> Vec<(String, String)> {
         if id.is_empty() {
             continue;
         }
+        // シンボリックリンクは読まない（リンク先がリポジトリの外の秘密でも、確認のハッシュとプロンプトに入れないため）。
+        // 確認の対象にも、観点にもならない（`recipes check` が、理由を出す）
+        if std::fs::symlink_metadata(&p).map(|m| m.file_type().is_symlink()).unwrap_or(true) {
+            continue;
+        }
         if let Ok(content) = std::fs::read_to_string(&p) {
             out.push((id, content));
         }
@@ -97,8 +102,14 @@ pub fn repo_recipe_files(repo: &Path) -> Vec<(String, String)> {
 }
 
 pub fn list_with_lang(repo: Option<&Path>, lang: &str) -> Vec<Recipe> {
-    let t = crate::i18n::Lang::from_code(lang).unwrap_or_default().texts();
     let repo_recipes = repo.map(repo_recipe_files).unwrap_or_default();
+    list_with_files(&repo_recipes, lang)
+}
+
+/// `list_with_lang` の、リポジトリ側のファイルを、呼び出し側が渡す版（`(id, 内容)`）。
+/// 信頼の確認（`trust::Gate`）のあとの読み込みと、同じ内容から作るため。
+pub fn list_with_files(repo_recipes: &[(String, String)], lang: &str) -> Vec<Recipe> {
+    let t = crate::i18n::Lang::from_code(lang).unwrap_or_default().texts();
 
     let mut out = Vec::new();
     // 1. 組み込み観点（リポジトリ側の同名ファイルがあれば上書き）
@@ -111,13 +122,32 @@ pub fn list_with_lang(repo: Option<&Path>, lang: &str) -> Vec<Recipe> {
     }
 
     // 2. リポジトリ側で新規追加されたカスタム観点
-    for (id, text) in &repo_recipes {
+    for (id, text) in repo_recipes {
         if !t.builtin_recipes.iter().any(|(bid, _)| bid == id) {
             out.push(parse(id, "repo", text));
         }
     }
 
     out
+}
+
+/// レビューに使う観点の一覧。**確認が済んでいないリポジトリでは、リポジトリ側の観点を読まない**。
+///
+/// - 組み込みと同じ id の観点: 組み込みを使う
+/// - リポジトリにしかない id の観点: 使わない。その id を、2 つ目（使わなかった観点の id）に返す（呼び出し側が、ログ・画面に出す）
+pub fn list_gated(gate: &crate::trust::Gate, lang: &str) -> (Vec<Recipe>, Vec<String>) {
+    if gate.allowed() {
+        return (list_with_files(&gate.files.recipes, lang), Vec::new());
+    }
+    let list = list_with_files(&[], lang);
+    let skipped = gate
+        .files
+        .recipes
+        .iter()
+        .filter(|(id, _)| !list.iter().any(|r| &r.id == id))
+        .map(|(id, _)| id.clone())
+        .collect();
+    (list, skipped)
 }
 
 pub fn find_with_lang(repo: Option<&Path>, id: &str, lang: &str) -> Option<Recipe> {
@@ -131,16 +161,42 @@ pub fn compose_with_lang_and_spec_checked(
     diff_text: &str,
     lang: &str,
 ) -> Result<String, String> {
+    compose_checked(recipe, related_block, spec_block, "", diff_text, lang)
+}
+
+/// `compose_with_lang_and_spec_checked` に、パスごとの指示（`instructions::block_for` の結果。無ければ空文字）を足す版。
+pub fn compose_checked(
+    recipe: &Recipe,
+    related_block: &str,
+    spec_block: &str,
+    instructions_block: &str,
+    diff_text: &str,
+    lang: &str,
+) -> Result<String, String> {
     if recipe.needs_spec && spec_block.trim().is_empty() {
         return Err("設計書（基準の文書）が指定されていません。ファイルを選択するか要件テキストを貼り付けてください。".into());
     }
-    Ok(compose_with_lang_and_spec(recipe, related_block, spec_block, diff_text, lang))
+    Ok(compose_with_instructions(recipe, related_block, spec_block, instructions_block, diff_text, lang))
 }
 
 pub fn compose_with_lang_and_spec(
     recipe: &Recipe,
     related_block: &str,
     spec_block: &str,
+    diff_text: &str,
+    lang: &str,
+) -> String {
+    compose_with_instructions(recipe, related_block, spec_block, "", diff_text, lang)
+}
+
+/// `compose_with_lang_and_spec` に、パスごとの指示（`instructions::render` の結果。無ければ空文字）を足す。
+///
+/// 足す位置は、観点の本文（設計書を含む）のあと、出力形式の前。指示を足しても、観点の数と LLM の呼び出し回数は変わらない。
+pub fn compose_with_instructions(
+    recipe: &Recipe,
+    related_block: &str,
+    spec_block: &str,
+    instructions_block: &str,
     diff_text: &str,
     lang: &str,
 ) -> String {
@@ -160,9 +216,14 @@ pub fn compose_with_lang_and_spec(
     } else {
         recipe.prompt.replace(SPEC_MARKER, "").trim_end().to_string()
     };
+    let instructions = if instructions_block.trim().is_empty() {
+        String::new()
+    } else {
+        format!("{}\n\n", instructions_block.trim_end())
+    };
 
     format!(
-        "{base_prompt}\n\n{}\n\n{}{diff_title}\n\n```diff\n{}```\n",
+        "{base_prompt}\n\n{instructions}{}\n\n{}{diff_title}\n\n```diff\n{}```\n",
         fmt, related, diff_text
     )
 }
@@ -267,5 +328,62 @@ mod tests {
         let spec = recipes.iter().find(|r| r.id == "spec");
         assert!(spec.is_some());
         assert!(spec.unwrap().needs_spec);
+    }
+
+    #[test]
+    fn instructions_go_after_the_body_and_spec_and_before_the_output_format() {
+        let r = parse("bugs", "builtin", "# バグ\n本文\n");
+        let block = "## パスごとの指示 `sql`（対象: a.sql）\n\n破壊的変更を見る\n";
+        let composed = compose_with_instructions(&r, "", "## 設計書\n仕様", block, "diff_content", "ja");
+        let body = composed.find("本文").unwrap();
+        let spec = composed.find("## 設計書").unwrap();
+        let ins = composed.find("## パスごとの指示").unwrap();
+        let fmt = composed.find(crate::i18n::Lang::Ja.texts().output_format).unwrap();
+        let diff = composed.find("## 差分").unwrap();
+        assert!(body < spec && spec < ins && ins < fmt && fmt < diff);
+    }
+
+    #[test]
+    fn no_instructions_leaves_the_prompt_exactly_as_before() {
+        let r = parse("bugs", "builtin", "# バグ\n本文\n");
+        let before = compose_with_lang_and_spec(&r, "関連\n", "", "diff", "ja");
+        assert_eq!(compose_with_instructions(&r, "関連\n", "", "", "diff", "ja"), before);
+        assert_eq!(compose_with_instructions(&r, "関連\n", "", "  \n", "diff", "ja"), before, "空白だけの指示は足さない");
+    }
+
+    #[test]
+    fn instructions_do_not_change_the_number_of_prompts() {
+        // 指示は、いまのプロンプトの文字列に足すだけ。観点ごとに 1 つのプロンプトを返す形は変わらない。
+        let r = parse("bugs", "builtin", "# バグ\n本文\n");
+        let with = compose_with_instructions(&r, "", "", "## 指示\n\nx\n", "d", "ja");
+        let without = compose_with_instructions(&r, "", "", "", "d", "ja");
+        assert_eq!(with.matches("## 差分").count(), without.matches("## 差分").count());
+        assert!(with.len() > without.len());
+    }
+
+    #[test]
+    fn list_gated_uses_the_repo_recipes_only_when_allowed() {
+        use crate::trust::{Gate, RepoFiles, State};
+        let files = RepoFiles {
+            recipes: vec![("bugs".into(), "# 上書きした bugs\n".into()), ("mine".into(), "# 自分の観点\n".into())],
+            instructions: Vec::new(),
+        };
+        let gate = |state: State| {
+            let mut g = Gate::open(Path::new("/nonexistent-data"), "/r", Path::new("/nonexistent-repo"));
+            g.files = files.clone();
+            g.state = state;
+            g
+        };
+        let (open, skipped) = list_gated(&gate(State::Trusted), "ja");
+        assert!(skipped.is_empty());
+        assert_eq!(open.iter().find(|r| r.id == "bugs").unwrap().source, "repo");
+        assert!(open.iter().any(|r| r.id == "mine"));
+
+        for st in [State::NeverConfirmed, State::Changed, State::Unreadable("x".into())] {
+            let (closed, skipped) = list_gated(&gate(st), "ja");
+            assert_eq!(closed.iter().find(|r| r.id == "bugs").unwrap().source, "builtin", "組み込みと同じ id は、組み込みを使う");
+            assert!(!closed.iter().any(|r| r.id == "mine"), "リポジトリにしかない id は、使わない");
+            assert_eq!(skipped, vec!["mine".to_string()], "使わなかった id を返す");
+        }
     }
 }

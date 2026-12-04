@@ -22,6 +22,9 @@ pub enum IssueKind {
     Unreadable,
     /// 本文が空（空白だけを含む）。
     EmptyBody,
+    /// 観点ファイルが、シンボリックリンク。リンク先（リポジトリの外の、秘密のファイルかもしれない）を、`--ai` で外部の LLM に送らないため、
+    /// AI の確認では読まない。通常のレビューで使われるときの読み込みは、ここでは変えていない。
+    Symlink,
     /// 重大度の基準（high / medium / low）の記述が無い。
     NoSeverityCriteria,
     /// マーカー（`<!-- related -->`・`<!-- spec -->`）の綴りの誤り。読み込み側は、完全一致だけを見るので、無視される。
@@ -50,6 +53,7 @@ impl IssueKind {
             IssueKind::InvalidId => "invalid_id",
             IssueKind::Unreadable => "unreadable",
             IssueKind::EmptyBody => "empty_body",
+            IssueKind::Symlink => "symlink",
             IssueKind::NoSeverityCriteria => "no_severity_criteria",
             IssueKind::MarkerTypo { .. } => "marker_typo",
             IssueKind::NoTitle => "no_title",
@@ -220,6 +224,11 @@ pub fn check_text(file: &str, id: &str, text: Option<&str>, builtin_ids: &[&str]
     RecipeCheck { id: id.to_string(), file: file.to_string(), issues }
 }
 
+/// シンボリックリンクか（リンク先は見ない。読めないときは、リンクではないとは言い切れないので、リンクとして扱う）。
+fn is_symlink(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).map(|m| m.file_type().is_symlink()).unwrap_or(true)
+}
+
 /// リポジトリ側の観点（`<repo>/.mrcodereview/recipes/*.md`）を検査する。`only` があれば、その id だけ。
 /// 組み込みの観点は、検査しない（リポジトリ側の観点だけが対象）。
 pub fn check(repo: &Path, only: Option<&str>) -> Result<Report, Failure> {
@@ -249,6 +258,19 @@ pub fn check(repo: &Path, only: Option<&str>) -> Result<Report, Failure> {
                 None => p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
             };
             if id.is_empty() {
+                continue;
+            }
+            // シンボリックリンクは、リンク先を読まない（`--ai` で、リンク先の中身を外部へ送らないため）。警告にして、本文の検査もしない
+            if is_symlink(&p) {
+                let mut issues = Vec::new();
+                if !is_valid_recipe_id(&id) {
+                    issues.push(Issue { kind: IssueKind::InvalidId });
+                }
+                issues.push(Issue { kind: IssueKind::Symlink });
+                if builtin.contains(&id.as_str()) {
+                    issues.push(Issue { kind: IssueKind::OverridesBuiltin });
+                }
+                items.push(RecipeCheck { id, file, issues });
                 continue;
             }
             let text = std::fs::read_to_string(&p).ok();
@@ -285,6 +307,8 @@ pub fn issue_message(item: &RecipeCheck, issue: &Issue, lang: Lang) -> String {
         ),
         (IssueKind::Unreadable, Lang::Ja) => "ファイルを読めません（UTF-8 のテキストではない、または権限がありません）。この観点は、無視されます".into(),
         (IssueKind::Unreadable, Lang::En) => "The file cannot be read (not UTF-8 text, or no permission). This recipe is ignored".into(),
+        (IssueKind::Symlink, Lang::Ja) => "シンボリックリンクです。リンク先を外部の LLM に送らないため、AI の確認（--ai）では読みません。通常のファイルにしてください".into(),
+        (IssueKind::Symlink, Lang::En) => "This is a symbolic link. The AI check (--ai) does not read it, so that the link target is never sent to an external LLM. Replace it with a regular file".into(),
         (IssueKind::EmptyBody, Lang::Ja) => "本文が空です".into(),
         (IssueKind::EmptyBody, Lang::En) => "The body is empty".into(),
         (IssueKind::NoSeverityCriteria, Lang::Ja) => {
@@ -437,6 +461,11 @@ pub fn apply_ai(
             continue;
         }
         let path = report.dir.join(&item.file);
+        // 検査のあとで、リンクに差し替えられていても、リンク先は読まない・送らない
+        if is_symlink(&path) {
+            s.skipped += 1;
+            continue;
+        }
         let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         jobs.push((idx, item.id.clone(), text));
     }
@@ -1009,5 +1038,68 @@ mod tests {
         assert_eq!(levenshtein("specs", "spec"), 1);
         assert_eq!(levenshtein("", "spec"), 4);
         assert_eq!(levenshtein("relatd", "related"), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_recipe_is_a_warning_and_is_never_read_or_sent_to_the_ai() {
+        let dir = std::env::temp_dir().join(format!("mrcr-rc-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rdir = dir.join(".mrcodereview").join("recipes");
+        std::fs::create_dir_all(&rdir).unwrap();
+        let secret = dir.join("secret.txt");
+        std::fs::write(&secret, "# 秘密\nSECRET-CONTENT high medium low\n").unwrap();
+        std::os::unix::fs::symlink(&secret, rdir.join("leak.md")).unwrap();
+        std::fs::write(rdir.join("ok.md"), "# 通常\n本文 high medium low\n").unwrap();
+
+        let mut report = check(&dir, None).unwrap();
+        let leak = report.items.iter().find(|i| i.id == "leak").unwrap();
+        assert_eq!(leak.issues.iter().map(|i| i.kind.code()).collect::<Vec<_>>(), vec!["symlink"], "リンクは、本文の検査をせず、警告 1 件だけ");
+        assert_eq!(leak.errors(), 0, "警告であって、エラーではない");
+        assert!(issue_message(leak, &leak.issues[0], Lang::Ja).contains("シンボリックリンク"));
+
+        struct Spy(std::sync::Mutex<Vec<String>>);
+        impl crate::provider::Provider for Spy {
+            fn info(&self) -> crate::provider::ProviderInfo {
+                crate::provider::ProviderInfo { id: "spy".into(), label: "spy".into(), note: String::new() }
+            }
+            fn run(&self, prompt: &str) -> Result<crate::provider::LlmResponse, String> {
+                self.0.lock().unwrap().push(prompt.to_string());
+                Ok(crate::provider::LlmResponse { text: "{\"issues\":[]}".into(), model: "spy".into(), usage: Default::default(), cost_usd: None, raw: String::new() })
+            }
+        }
+        let spy = Spy(std::sync::Mutex::new(Vec::new()));
+        let _ = apply_ai(&mut report, &spy, Lang::Ja, 1, &|_, _, _| {});
+        let sent = spy.0.lock().unwrap().join("\n");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!sent.contains("SECRET-CONTENT"), "リンク先の中身は、LLM に送らない");
+        assert!(sent.contains("本文"), "通常のファイルは、送る");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recipe_swapped_for_a_symlink_after_the_check_is_still_not_sent() {
+        let dir = std::env::temp_dir().join(format!("mrcr-rc-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rdir = dir.join(".mrcodereview").join("recipes");
+        std::fs::create_dir_all(&rdir).unwrap();
+        std::fs::write(rdir.join("x.md"), "# x\n本文 high medium low\n").unwrap();
+        let mut report = check(&dir, None).unwrap();
+        let secret = dir.join("secret.txt");
+        std::fs::write(&secret, "SECRET-CONTENT").unwrap();
+        std::fs::remove_file(rdir.join("x.md")).unwrap();
+        std::os::unix::fs::symlink(&secret, rdir.join("x.md")).unwrap();
+        struct Never;
+        impl crate::provider::Provider for Never {
+            fn info(&self) -> crate::provider::ProviderInfo {
+                crate::provider::ProviderInfo { id: "never".into(), label: "never".into(), note: String::new() }
+            }
+            fn run(&self, _prompt: &str) -> Result<crate::provider::LlmResponse, String> {
+                panic!("リンクに差し替えられた観点を、LLM に送ってはいけない")
+            }
+        }
+        let s = apply_ai(&mut report, &Never, Lang::Ja, 1, &|_, _, _| {}).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(s.skipped, 1);
     }
 }
