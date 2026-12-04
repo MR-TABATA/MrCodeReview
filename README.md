@@ -3,7 +3,7 @@
 # MrCodeReview
 
 **Review before you commit.**  
-An open-source AI code review tool that inspects your uncommitted git changes aspect-by-aspect (bugs, errors, security, performance, tests, consistency, Terraform ×5, documents ×3) and verifies citation accuracy to detect hallucinations.
+An open-source AI code review tool that inspects your uncommitted git changes aspect-by-aspect (bugs, errors, security, performance, tests, consistency, type invariants, comment accuracy, readability & duplication, Terraform ×5, documents ×5) and verifies citation accuracy to detect hallucinations.
 
 Provides both a visual **Mac app (GUI)** and a command-line **CLI tool (`mrcr`)**, 100% free with no feature restrictions.
 
@@ -188,7 +188,7 @@ Each finding cites the exact line in the diff, verified against actual changes (
 
 Each recipe focuses on **one specific concern**. Select with `-r <id>` or run all with `--all`.
 
-### Code (6 angles)
+### Code (9 angles)
 
 | ID | Focus |
 |---|---|
@@ -198,6 +198,18 @@ Each recipe focuses on **one specific concern**. Select with `-r <id>` or run al
 | `performance` | Code that degrades under scale: algorithmic complexity, N+1 / loop I/O, serial async, redundant copies, memory growth, UI thread blocking |
 | `tests` | Untested behavioral changes: missing branch/failure tests, stale assertions, flaky tests depending on time/sleep, fixes without regression tests |
 | `consistency` | Inconsistencies with untouched code: stale callers of modified signatures, renamed symbols with leftover references. Inspects related code outside diff |
+| `types` | Type designs that let broken values or invalid states be created: contradictory states, unchecked invariants, leaking internals, easily swapped same-typed values |
+| `comments` | Comments that disagree with the code: stale descriptions, promises the code does not keep ("never fails", "thread-safe"), resolved TODOs |
+| `simplify` | Duplication and hard-to-read code that invites misreadings or missed fixes. Style and "could be shorter" are not reported |
+
+### Against a reference document (2 angles)
+
+These check the diff against a document you provide. They report only what that document says, and every finding quotes both the diff line and the document line (`spec_quote`).
+
+| ID | Focus |
+|---|---|
+| `spec` | Contradictions between the diff and a spec / design document you pass with `--spec` (see the Git Hook notes above) |
+| `conventions` | Contradictions between the diff and the repository's own conventions: `CLAUDE.md` / `AGENTS.md` at the repository root. Sent in full only when you pick it; needs your confirmation once (`mrcr trust`); not part of `--all` or the app's first-launch selection |
 
 ### Terraform / HCL (5 angles)
 
@@ -209,7 +221,7 @@ Each recipe focuses on **one specific concern**. Select with `-r <id>` or run al
 | `tf-security` | Overly permissive IAM, open access (`0.0.0.0/0`, public buckets), disabled encryption/logging, unmasked secrets |
 | `tf-refs` | Cross-file/cross-environment variable, output, and module link validity |
 
-### Documents (3 angles)
+### Documents (5 angles)
 
 Automatically evaluated when `.md`, `.mdx`, `.txt`, or `.rst` files are in the diff.
 
@@ -219,6 +231,7 @@ Automatically evaluated when `.md`, `.mdx`, `.txt`, or `.rst` files are in the d
 | `doc-claims` | Unsubstantiated numbers, claims, or absolutes ("always", "none", "unrelated") |
 | `doc-reality` (Experimental) | Unverified factual assertions regarding external commands, package names, versions, pricing, or limits |
 | `doc-steps` | Gaps preventing reader action: missing preconditions, unmade decisions treated as final, missing rationale |
+| `builder-check` | Open questions a planner still needs answered (scope, order, done-criteria), most important first. Run it explicitly with `-r builder-check`; it is not in the default set when you pass a file directly |
 
 ### Customization
 
