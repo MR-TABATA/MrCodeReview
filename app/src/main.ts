@@ -75,6 +75,7 @@ import { createHistoryView, type HistoryView } from './historyfilter';
 import { runLogDetail } from './runlogdetail';
 import type {
   HookStatus,
+  RepoTrust,
   AgentFetch,
   AgentReport,
   BaseOption,
@@ -695,23 +696,34 @@ async function loadHook(): Promise<void> {
   const repo = state.repo;
   if (!repo || !wantsHook()) return;
   const epoch = hookEpoch;
-  const before = JSON.stringify([state.hook.status, state.hook.loadError]);
+  const before = JSON.stringify([state.hook.status, state.hook.loadError, state.hook.trust, state.hook.trustLoadError]);
   let status: HookStatus | null = null;
+  let trust: RepoTrust | null = null;
   let error = '';
   try {
     status = await invoke<HookStatus>('hook_status', { repo });
   } catch (e) {
     error = String(e);
   }
+  let trustError = '';
+  try {
+    trust = await invoke<RepoTrust>('repo_trust', { repo });
+  } catch (e) {
+    // フックの状態の読み取りの失敗とは、分けて持つ。確認が済んでいるか分からないので、画面は、使わない側に倒して、理由を出す
+    trustError = String(e);
+    console.warn('観点・指示の確認の状態を読めません:', e);
+  }
   if (epoch !== hookEpoch || !wantsHook()) {
     scheduleHookPoll(); // 読んでいる間に、操作があった・閉じた。古い結果は、捨てる
     return;
   }
   if (status) state.hook.status = status;
+  state.hook.trust = trust;
+  state.hook.trustLoadError = trustError;
   // 読み取りのエラーだけを書き換える。操作（ON/OFF・保存）の失敗（state.hook.error）は、自動更新が成功しても、消さない
   state.hook.loadError = error;
   // 変わったときだけ描き直す（入力中の欄を、定期の読み直しで邪魔しない）
-  if (JSON.stringify([state.hook.status, state.hook.loadError]) !== before) render();
+  if (JSON.stringify([state.hook.status, state.hook.loadError, state.hook.trust, state.hook.trustLoadError]) !== before) render();
   scheduleHookPoll();
 }
 
@@ -732,6 +744,32 @@ async function setHook(enabled: boolean, recipes: string[], specs: string[]): Pr
     ui.error = String(e);
   }
   ui.busy = false;
+  hookEpoch++;
+  if (state.settings && state.hook === ui) render();
+  scheduleHookPoll();
+}
+
+/** このリポジトリの観点・指示を、使ってよいと確認する／確認を取り消す。確認は、画面に見せた内容（ハッシュ）と同じときだけ記録される。 */
+async function setTrust(action: 'confirm' | 'revoke', hash = ''): Promise<void> {
+  const repo = state.repo;
+  const ui = state.hook;
+  if (!repo || ui.trustBusy) return;
+  hookEpoch++;
+  ui.trustBusy = true;
+  ui.trustError = '';
+  render();
+  try {
+    ui.trust = await invoke<RepoTrust>(action === 'confirm' ? 'repo_trust_confirm' : 'repo_trust_revoke', action === 'confirm' ? { repo, hash } : { repo });
+  } catch (e) {
+    ui.trustError = String(e);
+    // 内容が変わっていたときは、いまの内容を読み直して見せる
+    try {
+      ui.trust = await invoke<RepoTrust>('repo_trust', { repo });
+    } catch {
+      /* 読み直せなくても、失敗の理由は、上に出ている */
+    }
+  }
+  ui.trustBusy = false;
   hookEpoch++;
   if (state.settings && state.hook === ui) render();
   scheduleHookPoll();
@@ -3683,6 +3721,8 @@ function detailView(): HTMLElement {
             state.hook.draft = recipes;
             render();
           },
+          trustConfirm: (hash) => void setTrust('confirm', hash),
+          trustRevoke: () => void setTrust('revoke'),
           refresh: () => void loadHook(),
         },
         settingsLang,

@@ -3452,3 +3452,13 @@ textarea.hookspec { font-family: var(--font-mono); font-size: 12px; resize: vert
   #print-sheet h1, #print-sheet h2, #print-sheet h3, #print-sheet h4 { break-after: avoid; }
   #print-sheet pre { max-width: 100%; }
 }
+
+/* このリポジトリの観点・指示の確認（設定の「Git フック」） */
+.hooktrust { margin: 14px 0; padding: 10px 12px; border: 1px solid var(--border, #d0d0d0); border-radius: 8px; }
+.hooktrust h4 { margin: 0 0 6px; }
+.hooktrust-files { margin: 4px 0 8px; padding-left: 18px; }
+.hooktrust-actions { display: flex; gap: 8px; margin-top: 8px; }
+.hookrun-note { margin: 2px 0; }
+.hookrecipe-locked { opacity: 0.6; }
+.hookrecipe-badge-warn { color: #a33; border-color: #d99; }
+.hookgroup .hooktrust { margin: 0 0 12px; }

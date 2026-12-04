@@ -1,4 +1,4 @@
-pub use mrcr_core::{agent_report, carry, db, findings, format, hooks, i18n, notes, proc, related, snapshot, spec, store, triage, usage};
+pub use mrcr_core::{agent_report, carry, db, findings, format, hooks, i18n, instructions, notes, proc, related, snapshot, spec, store, triage, trust, usage};
 
 mod applock;
 mod byok;
@@ -293,7 +293,12 @@ fn recipe_list_with_lang(_data_dir: &Path, repo: Option<&str>, lang: &str) -> Re
 /// リポジトリ側の観点（`.mrcodereview/recipes/*.md`）の検査の結果。CLI の `mrcr recipes check --json` と同じ形。LLM は呼ばない。
 /// リポジトリが指定されていない・見つからないときは、観点が 0 件の結果を返す。検査そのものが失敗したときは、理由をエラーで返す。
 #[tauri::command]
-fn recipe_check_report(repo: Option<String>, lang: Option<String>) -> Result<Value, String> {
+async fn recipe_check_report(repo: Option<String>, lang: Option<String>) -> Result<Value, String> {
+    // git の起動と、観点ファイルの読み込みを、画面を動かす本線で待たない（裏の作業用スレッドで行う）
+    tauri::async_runtime::spawn_blocking(move || recipe_check_report_checked(repo, lang)).await.map_err(|e| e.to_string())?
+}
+
+fn recipe_check_report_checked(repo: Option<String>, lang: Option<String>) -> Result<Value, String> {
     let l = i18n::Lang::from_code(lang.as_deref().unwrap_or("ja")).unwrap_or_default();
     let Some(root) = repo.filter(|r| !r.is_empty()).and_then(|r| snapshot::toplevel(&r).ok()) else {
         return Ok(serde_json::json!({ "dir": "", "checked": 0, "errors": 0, "warnings": 0, "recipes": [] }));
@@ -343,7 +348,12 @@ fn run_opener(program: &str, p: &Path, reveal: bool) -> Result<(), String> {
 
 /// 観点ファイルを、標準のアプリで開く。`reveal` なら、Finder でそのファイルを選んだ状態で開く。
 #[tauri::command]
-fn open_recipe_file(repo: String, file: String, reveal: bool) -> Result<(), String> {
+async fn open_recipe_file(repo: String, file: String, reveal: bool) -> Result<(), String> {
+    // `open` の終了を待つので、画面を動かす本線ではなく、裏の作業用スレッドで行う
+    tauri::async_runtime::spawn_blocking(move || open_recipe_file_checked(repo, file, reveal)).await.map_err(|e| e.to_string())?
+}
+
+fn open_recipe_file_checked(repo: String, file: String, reveal: bool) -> Result<(), String> {
     let root = snapshot::toplevel(&repo).map_err(|e| format!("リポジトリを開けません: {e}"))?;
     let p = recipe_file_path(Path::new(&root), &file)?;
     #[cfg(target_os = "macos")]
@@ -621,6 +631,70 @@ fn repo_hooks_checked(data_dir: &Path, paths: &[String]) -> std::collections::Ha
         }))
     });
     paths.iter().cloned().zip(briefs).collect()
+}
+
+/// リポジトリ内の観点（`.mrcodereview/recipes/`）・パスごとの指示（`.mrcodereview/instructions/`）の、確認の状態。
+#[derive(Serialize, Debug, Clone, PartialEq)]
+struct RepoTrust {
+    repo: String,
+    /// `no-files`（確認するものが無い）・`trusted`・`never-confirmed`・`changed`（確認したあとに変わった）・`unreadable`
+    state: String,
+    /// 対象のファイル（リポジトリの根からの相対パス）。
+    files: Vec<String>,
+    /// 使わなかった理由など（画面に出す文）。
+    notes: Vec<String>,
+    /// いま読んだ内容のハッシュ。確認するときに、画面に見せた内容と同じか、突き合わせるのに使う。
+    hash: String,
+}
+
+fn repo_trust_checked(data_dir: &Path, repo: &str) -> Result<RepoTrust, String> {
+    repos::require_registered(data_dir, repo)?;
+    let key = trust::key_for(Path::new(repo));
+    let gate = trust::Gate::open(data_dir, &key, Path::new(repo));
+    let state = match &gate.state {
+        trust::State::NoFiles => "no-files",
+        trust::State::Trusted => "trusted",
+        trust::State::NeverConfirmed => "never-confirmed",
+        trust::State::Changed => "changed",
+        trust::State::Unreadable(_) => "unreadable",
+    };
+    Ok(RepoTrust { repo: key, state: state.into(), files: gate.files.paths(), notes: gate.notes(), hash: gate.hash().to_string() })
+}
+
+/// 確認する。`expected_hash` は、画面に見せた内容のハッシュ。いま読み直した内容と違えば、記録せず、エラーにする（見せていない内容を、確認したことにしない）。
+fn repo_trust_confirm_checked(data_dir: &Path, repo: &str, expected_hash: &str) -> Result<RepoTrust, String> {
+    repos::require_registered(data_dir, repo)?;
+    let key = trust::key_for(Path::new(repo));
+    let mut gate = trust::Gate::open(data_dir, &key, Path::new(repo));
+    if gate.hash() != expected_hash {
+        return Err("画面に出した内容から、ファイルが変わりました。もう一度、内容を確かめてください".into());
+    }
+    gate.confirm(data_dir)?;
+    repo_trust_checked(data_dir, repo)
+}
+
+fn repo_trust_revoke_checked(data_dir: &Path, repo: &str) -> Result<RepoTrust, String> {
+    repos::require_registered(data_dir, repo)?;
+    trust::Gate::revoke(data_dir, &trust::key_for(Path::new(repo)))?;
+    repo_trust_checked(data_dir, repo)
+}
+
+#[tauri::command]
+async fn repo_trust(state: tauri::State<'_, AppState>, repo: String) -> Result<RepoTrust, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || repo_trust_checked(&data_dir, &repo)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn repo_trust_confirm(state: tauri::State<'_, AppState>, repo: String, hash: String) -> Result<RepoTrust, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || repo_trust_confirm_checked(&data_dir, &repo, &hash)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn repo_trust_revoke(state: tauri::State<'_, AppState>, repo: String) -> Result<RepoTrust, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || repo_trust_revoke_checked(&data_dir, &repo)).await.map_err(|e| e.to_string())?
 }
 
 /// 画面の「比較元」に出す選択肢（未コミットの変更・直近のコミット・ブランチの分岐点・最近のコミット）。
@@ -1070,7 +1144,16 @@ fn run_review_with_specs(
             .ok_or_else(|| format!("不正な言語設定: {code}（{} のいずれか）", i18n::Lang::valid_arg_list()))?
             .code(),
     };
-    let recipe = recipe::find_with_lang(Some(Path::new(&snap.repo)), recipe_id, resolved_lang).ok_or_else(|| format!("レシピが見つからない: {recipe_id}"))?;
+    // リポジトリ内の観点・指示は、確認が済んでいるときだけ使う（確認のハッシュを取った読み込みから、観点も指示も作る）
+    let gate = trust::Gate::open(data_dir, &trust::key_for(Path::new(&top)), Path::new(&top));
+    let (gated_recipes, skipped_recipes) = recipe::list_gated(&gate, resolved_lang);
+    let recipe = match gated_recipes.into_iter().find(|r| r.id == recipe_id) {
+        Some(r) => r,
+        None if skipped_recipes.iter().any(|s| s == recipe_id) => {
+            return Err(format!("観点「{recipe_id}」は、このリポジトリの観点で、使ってよいか確認していないため、実行できません。設定の「Git フック」タブにある「このリポジトリのファイルを、レビューに使う」で確認してください"));
+        }
+        None => return Err(format!("レシピが見つからない: {recipe_id}")),
+    };
     if snap.files.is_empty() {
         return Err("送る差分がありません（HEAD からの変更が無い、または全部が対象外）".into());
     }
@@ -1103,9 +1186,13 @@ fn run_review_with_specs(
             .map(|s| format!("# 基準の文書（{}）\n\n{}\n", s.display_name, s.content))
             .collect::<Vec<_>>()
             .join("\n");
-        let prompt = recipe::compose_with_lang_and_spec_checked(&recipe, &block, &spec_block, &snap.diff_text, resolved_lang)?;
+        let changed: Vec<String> = if is_file { Vec::new() } else { snap.files.iter().map(|f| f.path.clone()).collect() };
+        let (instructions_block, instruction_notes) = if is_file { (String::new(), Vec::new()) } else { instructions::block_for(&gate, &changed, resolved_lang) };
+        let prompt = recipe::compose_checked(&recipe, &block, &spec_block, &instructions_block, &snap.diff_text, resolved_lang)?;
         let result = provider.run(&prompt);
-        let notes = related.as_ref().map(|r| r.notes.clone()).unwrap_or_default();
+        let mut notes = related.as_ref().map(|r| r.notes.clone()).unwrap_or_default();
+        notes.extend(gate.notes());
+        notes.extend(instruction_notes);
         (prompt, result, notes)
     };
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -2012,6 +2099,9 @@ pub fn run() {
             list_bases,
         repo_branches,
         repo_hooks,
+        repo_trust,
+        repo_trust_confirm,
+        repo_trust_revoke,
             continue_info,
             list_spec_files,
             list_spec_sections,
@@ -2258,6 +2348,83 @@ mod tests {
     }
 
     #[test]
+    fn repo_trust_confirms_only_what_was_shown_and_revokes_only_registered_repos() {
+        let repo = demo_repo("trust-cmds");
+        let repo_s = repo.to_str().unwrap();
+        let data = std::env::temp_dir().join(format!("mrcr-trust-cmds-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        repos::add(&data, repo_s, None).unwrap();
+        let other = demo_repo("trust-cmds-unregistered");
+        std::fs::create_dir_all(other.join(".mrcodereview/recipes")).unwrap();
+        std::fs::write(other.join(".mrcodereview/recipes/x.md"), "# x\n").unwrap();
+        assert!(repo_trust_checked(&data, other.to_str().unwrap()).is_err(), "登録されていない場所は、読まない");
+
+        assert_eq!(repo_trust_checked(&data, repo_s).unwrap().state, "no-files");
+        std::fs::create_dir_all(repo.join(".mrcodereview/instructions")).unwrap();
+        std::fs::write(repo.join(".mrcodereview/instructions/sql.md"), "<!-- paths: **/*.sql -->\nx\n").unwrap();
+        let shown = repo_trust_checked(&data, repo_s).unwrap();
+        assert_eq!(shown.state, "never-confirmed");
+        assert_eq!(shown.files, vec![".mrcodereview/instructions/sql.md".to_string()]);
+        assert!(!shown.notes.is_empty());
+
+        // 画面に見せたあとで、ファイルが書き換えられた → 記録しない
+        std::fs::write(repo.join(".mrcodereview/instructions/sql.md"), "<!-- paths: **/*.sql -->\n書き換え\n").unwrap();
+        assert!(repo_trust_confirm_checked(&data, repo_s, &shown.hash).is_err());
+        assert_eq!(repo_trust_checked(&data, repo_s).unwrap().state, "never-confirmed", "何も記録されていない");
+
+        let shown2 = repo_trust_checked(&data, repo_s).unwrap();
+        assert_eq!(repo_trust_confirm_checked(&data, repo_s, &shown2.hash).unwrap().state, "trusted");
+        std::fs::write(repo.join(".mrcodereview/instructions/sql.md"), "<!-- paths: **/*.sql -->\nまた書き換え\n").unwrap();
+        assert_eq!(repo_trust_checked(&data, repo_s).unwrap().state, "changed");
+        assert_eq!(repo_trust_revoke_checked(&data, repo_s).unwrap().state, "never-confirmed");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn an_unconfirmed_repo_only_recipe_is_refused_and_instructions_are_used_only_after_confirming() {
+        let repo = demo_repo("trust-run");
+        let repo_s = repo.to_str().unwrap();
+        let data = std::env::temp_dir().join(format!("mrcr-trust-run-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        repos::add(&data, repo_s, None).unwrap();
+        let mc = repo.join(".mrcodereview");
+        std::fs::create_dir_all(mc.join("recipes")).unwrap();
+        std::fs::create_dir_all(mc.join("instructions")).unwrap();
+        std::fs::write(mc.join("recipes/mine.md"), "# 自分の観点\n【リポジトリの観点の本文】 high medium low\n").unwrap();
+        std::fs::write(mc.join("instructions/sql.md"), "<!-- paths: **/*.js -->\n【試験用の指示】\n").unwrap();
+        std::fs::write(mc.join("instructions/all.md"), "<!-- paths: ** -->\n【全ファイルの指示】\n").unwrap();
+        // .mrcodereview は、差分に出さない
+        let exclude = repo.join(".git/info/exclude");
+        let old = std::fs::read_to_string(&exclude).unwrap_or_default();
+        std::fs::write(&exclude, format!("{old}\n.mrcodereview/\n")).unwrap();
+
+        // 未確認: リポジトリにしかない観点は、断る（履歴に残さない）。理由に、確認の場所が出る
+        let e = run_review_checked(&data, repo_s, "mine", "mock", None).unwrap_err();
+        assert!(e.contains("確認していない") && e.contains("Git フック"), "{e}");
+        assert!(store::load_all(&data).is_empty(), "断ったとき、履歴は増えない");
+        // 未確認: 組み込みの観点は走るが、指示は入らず、使わなかったことが、記録の案内に残る
+        let rec = run_review_checked(&data, repo_s, "security", "mock", None).unwrap();
+        assert!(!rec.prompt.contains("試験用の指示") && !rec.prompt.contains("全ファイルの指示"));
+        assert!(rec.notes.iter().any(|n| n.contains("まだ確認していない")), "{:?}", rec.notes);
+
+        // 確認すると、観点も、当たる指示も使える
+        let shown = repo_trust_checked(&data, repo_s).unwrap();
+        assert_eq!(repo_trust_confirm_checked(&data, repo_s, &shown.hash).unwrap().state, "trusted");
+        let rec = run_review_checked(&data, repo_s, "mine", "mock", None).unwrap();
+        assert!(rec.prompt.contains("リポジトリの観点の本文"));
+        assert!(rec.prompt.contains("試験用の指示") && rec.prompt.contains("全ファイルの指示"), "db.js に当たる指示が入る");
+        assert!(!rec.notes.iter().any(|n| n.contains("まだ確認していない")));
+
+        // 文書の直接指定（.md / .txt）では、確認済みでも、指示は足さない
+        let doc = repo.join("notes.md");
+        std::fs::write(&doc, "# 文書\n本文\n").unwrap();
+        let rec = run_review_with_specs(&data, doc.to_str().unwrap(), "doc-core", "mock", None, None, &[]).unwrap();
+        assert!(!rec.prompt.contains("全ファイルの指示") && !rec.prompt.contains("試験用の指示"), "文書の直接指定には、指示を足さない");
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
     fn repo_branches_returns_the_current_branch_only_for_registered_repos() {
         let repo = demo_repo("branches");
         let repo_s = repo.to_str().unwrap();
@@ -2496,7 +2663,7 @@ mod tests {
         let root = recipes_dir_with(&["a.md"]);
         let r = root.to_string_lossy().into_owned();
         // git のリポジトリでないフォルダは、リポジトリとして開けない
-        let e = open_recipe_file(r.clone(), "a.md".into(), false).unwrap_err();
+        let e = open_recipe_file_checked(r.clone(), "a.md".into(), false).unwrap_err();
         assert!(e.contains("リポジトリを開けません"), "{e}");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2508,9 +2675,9 @@ mod tests {
 
     #[test]
     fn recipe_check_report_has_the_cli_json_shape_and_is_empty_without_a_repo() {
-        let none = recipe_check_report(None, None).unwrap();
+        let none = recipe_check_report_checked(None, None).unwrap();
         assert_eq!((none["checked"].as_u64(), none["recipes"].as_array().map(|a| a.len())), (Some(0), Some(0)));
-        let nonrepo = recipe_check_report(Some("/definitely/not/a/repo/mrcr-xyz".into()), None).unwrap();
+        let nonrepo = recipe_check_report_checked(Some("/definitely/not/a/repo/mrcr-xyz".into()), None).unwrap();
         assert_eq!(nonrepo["checked"].as_u64(), Some(0));
     }
 
@@ -2520,7 +2687,7 @@ mod tests {
         std::fs::write(root.join(".mrcodereview/recipes/good.md"), "# 良い\n本文\n`high` `medium` `low`\n").unwrap();
         std::fs::write(root.join(".mrcodereview/recipes/empty.md"), "").unwrap();
         git_init(&root);
-        let v = recipe_check_report(Some(root.to_string_lossy().into_owned()), Some("en".into())).unwrap();
+        let v = recipe_check_report_checked(Some(root.to_string_lossy().into_owned()), Some("en".into())).unwrap();
         assert_eq!((v["checked"].as_u64(), v["errors"].as_u64(), v["warnings"].as_u64()), (Some(2), Some(1), Some(0)));
         let r = v["recipes"].as_array().unwrap();
         assert_eq!((r[0]["id"].as_str(), r[0]["file"].as_str()), (Some("empty"), Some("empty.md")));
@@ -2540,7 +2707,7 @@ mod tests {
         let dir = root.join(".mrcodereview/recipes");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
         let readable_anyway = std::fs::read_dir(&dir).is_ok();
-        let r = recipe_check_report(Some(root.to_string_lossy().into_owned()), None);
+        let r = recipe_check_report_checked(Some(root.to_string_lossy().into_owned()), None);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         if !readable_anyway {
             let e = r.unwrap_err();

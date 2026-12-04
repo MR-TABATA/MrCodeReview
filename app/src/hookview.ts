@@ -10,7 +10,7 @@ import { h } from './dom';
 import { formatWhen, shortCommit } from './historyview';
 import { getAppLang, msg, type Lang } from './i18n';
 import { CODE_IDS, DOC_IDS, TERRAFORM_IDS } from './recipescope';
-import type { HookRun, HookStatus, Recipe } from './types';
+import type { HookRun, HookStatus, Recipe, RepoTrust } from './types';
 
 export const INSTALL_CMD = 'brew install mr-tabata/tap/mrcr';
 export const INSTALL_CMD_NPM = 'npm i -g @mr-tabata/mrcr';
@@ -26,9 +26,16 @@ export interface HookUiState {
   error: string;
   /** 状態の読み取りの失敗。次の読み取りが成功したら、消える */
   loadError: string;
+  /** このリポジトリの観点・指示の、確認の状態（読めていなければ null） */
+  trust: RepoTrust | null;
+  trustBusy: boolean;
+  /** 確認の操作の失敗。次の操作を始めるまで、残す */
+  trustError: string;
+  /** 確認の状態の読み取りの失敗。読めたら、消える。あるあいだは、確認が済んでいるか分からないので、使わない側に倒す */
+  trustLoadError: string;
 }
 
-export const newHookUi = (): HookUiState => ({ status: null, draft: null, specDraft: null, busy: false, error: '', loadError: '' });
+export const newHookUi = (): HookUiState => ({ status: null, draft: null, specDraft: null, busy: false, error: '', loadError: '', trust: null, trustBusy: false, trustError: '', trustLoadError: '' });
 
 export interface HookActions {
   /** ON/OFF にする。観点と設計書は、いま画面にあるもの（設計書は、無ければ空の配列） */
@@ -37,6 +44,10 @@ export interface HookActions {
   save(recipes: string[], specs: string[]): void;
   /** 観点の選択が変わった（まだ保存しない） */
   pick(recipes: string[]): void;
+  /** このリポジトリの観点・指示を、使ってよいと確認する。`hash` は、画面に見せた内容のハッシュ（違う内容を確認したことにしないため） */
+  trustConfirm(hash: string): void;
+  /** 確認を取り消す */
+  trustRevoke(): void;
   /** 状態と実行ログを、いま読み直す（開いている間は、自動でも読み直される） */
   refresh(): void;
 }
@@ -113,6 +124,7 @@ export function hookRunRow(r: HookRun, lang: Lang = getAppLang(), o: { expanded:
         'div',
         { class: 'hookrun-detail', onclick: (e: Event) => e.stopPropagation() },
         ...rows,
+        ...(r.notes ?? []).map((n) => h('div', { class: 'muted hookrun-note' }, `${m.runNoteLabel}: ${n}`)),
         r.message ? h('div', { class: r.state === 'failed' ? 'err hookrun-msg' : 'muted hookrun-msg' }, `→ ${r.message}`) : null,
       )
     : null;
@@ -161,6 +173,55 @@ function cliLines(s: HookStatus, m: ReturnType<typeof msg>['hookUi']): HTMLEleme
   return [s.cli ? h('p', { class: 'muted' }, m.cliWillUse(s.cli)) : h('p', { class: 'err' }, m.cliMissing(INSTALL_CMD, INSTALL_CMD_NPM))];
 }
 
+/** 確認の状態の文。 */
+export function trustStateText(t: RepoTrust, m: ReturnType<typeof msg>['hookUi']): string {
+  switch (t.state) {
+    case 'no-files':
+      return m.trustNone;
+    case 'trusted':
+      return m.trustStateTrusted;
+    case 'never-confirmed':
+      return m.trustStateNever;
+    case 'changed':
+      return m.trustStateChanged;
+    default:
+      return m.trustStateUnreadable;
+  }
+}
+
+/** 確認が済んでいないため、リポジトリのファイルが使われない状態か。確認するものが無い・確認済みなら false。読み取りに失敗したときは、確認が済んでいるか分からないので、true（使わない側に倒す）。まだ読んでいない（失敗もしていない）ときは false。 */
+export const trustLocked = (st: HookUiState): boolean => (!!st.trust && st.trust.state !== 'no-files' && st.trust.state !== 'trusted') || (!st.trust && st.trustLoadError !== '');
+
+/** 「このリポジトリのファイルを、レビューに使う」。確認するものが無いときは、何も出さない。確認は、画面に見せた内容（ハッシュ）に対してだけ記録される。 */
+export function trustSection(st: HookUiState, act: Pick<HookActions, 'trustConfirm' | 'trustRevoke'>, lang: Lang = getAppLang()): HTMLElement | null {
+  const m = msg(lang).hookUi;
+  const t = st.trust;
+  // 確認の状態を読めなかったとき: 確認が済んでいるか分からないので、「確認するものなし」とは見せず、読めなかったことを、画面に出す
+  if (!t && st.trustLoadError) {
+    return h('div', { class: 'hooktrust hooktrust-unreadable' }, h('h4', {}, m.trustTitle), h('p', { class: 'err' }, m.trustLoadFailed(st.trustLoadError)));
+  }
+  if (!t || t.state === 'no-files') return null;
+  const canConfirm = t.state === 'never-confirmed' || t.state === 'changed';
+  return h(
+    'div',
+    { class: `hooktrust hooktrust-${t.state}` },
+    h('h4', {}, m.trustTitle),
+    h('p', { class: 'muted' }, m.trustDesc),
+    h('p', { class: 'muted' }, m.trustKinds),
+    h('p', { class: t.state === 'trusted' ? 'muted' : 'err' }, trustStateText(t, m)),
+    h('div', { class: 'muted' }, m.trustFiles),
+    h('ul', { class: 'hooktrust-files' }, ...t.files.map((f) => h('li', {}, h('code', {}, f)))),
+    ...(t.state === 'unreadable' ? t.notes.map((n) => h('p', { class: 'err' }, n)) : []),
+    h(
+      'div',
+      { class: 'hooktrust-actions' },
+      canConfirm ? h('button', { class: 'primary', disabled: st.trustBusy, onclick: () => act.trustConfirm(t.hash) }, m.trustConfirm) : null,
+      t.state === 'trusted' ? h('button', { disabled: st.trustBusy, onclick: () => act.trustRevoke() }, m.trustRevoke) : null,
+    ),
+    st.trustError ? h('p', { class: 'err' }, m.trustFailed(st.trustError)) : null,
+  );
+}
+
 export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Recipe[], act: HookActions, lang: Lang = getAppLang()): HTMLElement {
   const m = msg(lang).hookUi;
   const head = [h('h3', {}, m.title), h('p', { class: 'muted' }, m.desc)];
@@ -175,17 +236,28 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
 
   // 種類ごと（コード・Terraform・文書・その他）に、見出しと「すべて選ぶ／すべて外す」を付ける。
   // 中は 1 行に 1 つ（チェック・名前・id）。幅に応じて、2〜3 列の格子に並ぶ
+  const locked = trustLocked(st);
+  // 確認が済むまで: リポジトリにしかない観点は、使われないので、選べない。組み込みを上書きした観点は、組み込みで走るので、選べるが、印を付ける
+  const onlyRepo = (r: Recipe): boolean => locked && r.source !== 'builtin' && groupOf(r) === 'other';
+  const overrides = (r: Recipe): boolean => locked && r.source !== 'builtin' && groupOf(r) !== 'other';
   const recipeRow = (r: Recipe): HTMLElement =>
     h(
       'label',
-      { class: 'hookrecipe' },
+      { class: `hookrecipe${onlyRepo(r) ? ' hookrecipe-locked' : ''}`, ...(onlyRepo(r) ? { title: m.trustBadgeTitle } : overrides(r) ? { title: m.trustOverrideBadgeTitle } : {}) },
       h('input', {
         type: 'checkbox',
-        disabled: st.busy,
+        disabled: st.busy || onlyRepo(r),
         ...(chosen.includes(r.id) ? { checked: true } : {}),
         onchange: (e: Event) => act.pick(pickOf(r.id, (e.target as HTMLInputElement).checked)),
       }),
-      h('span', { class: 'hookrecipe-title' }, r.title, r.needs_spec ? h('span', { class: 'hookrecipe-badge' }, m.needsSpecBadge) : null),
+      h(
+        'span',
+        { class: 'hookrecipe-title' },
+        r.title,
+        r.needs_spec ? h('span', { class: 'hookrecipe-badge' }, m.needsSpecBadge) : null,
+        onlyRepo(r) ? h('span', { class: 'hookrecipe-badge hookrecipe-badge-warn' }, m.trustBadge) : null,
+        overrides(r) ? h('span', { class: 'hookrecipe-badge hookrecipe-badge-warn' }, m.trustOverrideBadge) : null,
+      ),
       h('code', { class: 'hookrecipe-id' }, r.id),
     );
   const groupTexts: Record<RecipeGroupKey, { label: string; desc: string }> = {
@@ -194,21 +266,27 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
     doc: { label: m.groupDoc, desc: m.groupDocDesc },
     other: { label: m.groupOther, desc: m.groupOtherDesc },
   };
-  const boxes = options.length
-    ? groupedRecipes(options).map((g) => {
-        const ids = g.items.map((r) => r.id);
+  // このリポジトリのファイルの確認は、それで使えるようになる観点（「このリポジトリ・自分で足した観点」）の、すぐ上に置く。
+  // 観点が 1 つも出ていなくても（注意書きだけがあるとき）、確認の欄は、観点の一覧の末尾に出す
+  const trustBox = trustSection(st, act, lang);
+  const groups = options.length ? groupedRecipes(options) : [];
+  const trustInGroup = groups.some((g) => g.key === 'other');
+  const boxes = groups.length
+    ? groups.map((g) => {
+        const ids = g.items.filter((r) => !onlyRepo(r)).map((r) => r.id);
         const picked = ids.filter((id) => chosen.includes(id)).length;
         const t = groupTexts[g.key];
         return h(
           'section',
           { class: `hookgroup hookgroup-${g.key}` },
+          g.key === 'other' ? trustBox : null,
           h(
             'div',
             { class: 'hookgroup-head' },
             h('strong', {}, t.label),
             h('span', { class: 'muted' }, m.groupCount(picked, ids.length)),
             h('span', { class: 'spacer' }),
-            h('button', { class: 'small', disabled: st.busy || picked === ids.length, onclick: () => act.pick([...chosen, ...ids.filter((id) => !chosen.includes(id))]) }, m.selectAll),
+            h('button', { class: 'small', disabled: st.busy || ids.length === 0 || picked === ids.length, onclick: () => act.pick([...chosen, ...ids.filter((id) => !chosen.includes(id))]) }, m.selectAll),
             h('button', { class: 'small', disabled: st.busy || picked === 0, onclick: () => act.pick(chosen.filter((id) => !ids.includes(id))) }, m.clearAll),
           ),
           h('p', { class: 'muted hookgroup-desc' }, t.desc),
@@ -216,6 +294,7 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
         );
       })
     : [h('p', { class: 'muted' }, m.noRecipes)];
+  if (!trustInGroup && trustBox) boxes.push(h('section', { class: 'hookgroup hookgroup-trust' }, trustBox));
 
   // 設計書の入力欄。打つたびに画面を作り直さない。打った値は状態に入れておき、ボタンを押したときに読む
   const specInput = h('textarea', { class: 'sinput hookspec', placeholder: m.specPlaceholder, disabled: st.busy, spellcheck: 'false' });
@@ -253,7 +332,7 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
     ...cliLines(s, m),
     s.blocked ? h('p', { class: 'err' }, m.blocked(s.blocked)) : null,
     s.target_missing ? h('p', { class: 'err' }, m.targetMissing) : null,
-    h('div', { class: 'hookrecipes' }, h('h4', {}, m.recipesLabel), ...boxes, h('p', { class: 'muted' }, m.recipesNote)),
+    h('div', { class: 'hookrecipes' }, h('h4', {}, m.recipesLabel), h('p', { class: 'muted' }, m.recipesIntro), ...boxes, h('p', { class: 'muted' }, m.recipesNote)),
     h('div', { class: 'hookspecbox' }, h('h4', {}, m.specLabel), specInput, h('p', { class: 'muted' }, m.specHint)),
     st.error ? h('p', { class: 'err' }, m.failed(st.error)) : null,
     st.loadError ? h('p', { class: 'err' }, m.refreshFailed(st.loadError)) : null,

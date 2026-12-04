@@ -597,6 +597,14 @@ pub fn log_start(dir: &Path, repo: &str, run: &str, commit: &str, subject: &str,
     )
 }
 
+/// 実行に添える案内（リポジトリ内の観点・指示を、確認が済んでいないため使わなかった、など）。実行ごとに、何行でも書ける。
+pub fn log_note(dir: &Path, repo: &str, run: &str, message: &str) -> Result<(), String> {
+    write_line(
+        dir,
+        &LogLine { at_ms: now_ms(), repo: repo.into(), run: Some(run.into()), kind: Some("note".into()), message: Some(cut(message, 500)), ..Default::default() },
+    )
+}
+
 /// 観点 1 つの完了（成功も失敗も）。
 #[allow(clippy::too_many_arguments)]
 pub fn log_step(dir: &Path, repo: &str, run: &str, recipe: &str, index: usize, total: usize, ok: bool, findings: usize, ms: u64, error: Option<&str>) -> Result<(), String> {
@@ -663,6 +671,8 @@ pub struct RunLog {
     pub message: Option<String>,
     pub findings: Option<usize>,
     pub ms: Option<u64>,
+    /// 実行に添えられた案内（使わなかったもの・その理由など）。
+    pub notes: Vec<String>,
 }
 
 /// ログ全体を解析した結果。`unreadable` は、JSON として読めなかった行の数（どのリポジトリの行かは、分からない）。
@@ -747,6 +757,7 @@ fn runs_from(lines: Vec<LogLine>, limit: usize, now: u64) -> Vec<RunLog> {
         message: None,
         findings: None,
         ms: None,
+        notes: Vec::new(),
     };
     for l in lines {
         let Some(id) = l.run.clone() else {
@@ -784,6 +795,11 @@ fn runs_from(lines: Vec<LogLine>, limit: usize, now: u64) -> Vec<RunLog> {
                 ms: l.ms.unwrap_or(0),
                 error: l.message,
             }),
+            Some("note") => {
+                if let Some(m) = l.message {
+                    r.notes.push(m);
+                }
+            }
             Some("end") => {
                 r.state = state_of(l.code);
                 r.code = l.code;
@@ -1462,5 +1478,21 @@ mod tests {
         assert_eq!(s.log_unreadable, 2, "空行は数えず、壊れた行と、形の違う行を数える");
         assert_eq!(s.recent.len(), 1, "読める行は、これまでどおり使える");
         assert_eq!(log_unreadable(&data), 2);
+    }
+
+    #[test]
+    fn a_note_belongs_to_its_run_and_old_readers_can_skip_the_line() {
+        let d = tmp("note");
+        log_start(&d, "/r", "run1", "abc", "件名", &["bugs".to_string()]).unwrap();
+        log_note(&d, "/r", "run1", "指示は、まだ確認していないため使いませんでした").unwrap();
+        log_note(&d, "/r", "run1", "もう 1 つ").unwrap();
+        log_end(&d, "/r", "run1", 0, "レビュー完了（指摘なし）", 0, 5).unwrap();
+        let runs = recent_runs(&d, "/r", 5);
+        assert_eq!(runs.len(), 1, "note の行は、別の実行にならない");
+        assert_eq!(runs[0].notes, vec!["指示は、まだ確認していないため使いませんでした".to_string(), "もう 1 つ".to_string()]);
+        assert_eq!(runs[0].state, "done");
+        // 最新の実行結果（last_run）は、note の行を終了として数えない
+        let last = last_run(&d, "/r").unwrap();
+        assert_eq!(last.code, 0);
     }
 }

@@ -2101,10 +2101,12 @@ dependencies = [
 name = "mrcr-core"
 version = "2.3.0"
 dependencies = [
+ "glob",
  "regex",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "ureq",
 ]
 

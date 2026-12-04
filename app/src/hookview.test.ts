@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { hookRunRow, currentRecipes, currentSpecs, parseSpecLines, specsToText, enableBlock, groupedRecipes, groupOf, hookSection, newHookUi, selectableRecipes, type HookActions, type HookUiState } from './hookview';
-import type { HookRun, HookStatus, Recipe } from './types';
+import { hookRunRow, currentRecipes, currentSpecs, parseSpecLines, specsToText, enableBlock, groupedRecipes, groupOf, hookSection, newHookUi, selectableRecipes, trustSection, type HookActions, type HookUiState } from './hookview';
+import type { HookRun, HookStatus, Recipe, RepoTrust } from './types';
 
 const recipe = (id: string, over: Partial<Recipe> = {}): Recipe => ({ id, title: `観点 ${id}`, source: 'builtin', prompt: '', kind: 'llm', ...over });
 const status = (over: Partial<HookStatus> = {}): HookStatus => ({
@@ -21,7 +21,7 @@ const status = (over: Partial<HookStatus> = {}): HookStatus => ({
   ...over,
 });
 const ui = (over: Partial<HookUiState> = {}): HookUiState => ({ ...newHookUi(), status: status(), ...over });
-const noop: HookActions = { toggle: () => {}, save: () => {}, pick: () => {}, refresh: () => {} };
+const noop: HookActions = { toggle: () => {}, save: () => {}, pick: () => {}, refresh: () => {}, trustConfirm: () => {}, trustRevoke: () => {} };
 const rowOf = (r: HookRun, lang: 'ja' | 'en' = 'ja', expanded = true): HTMLElement => hookRunRow(r, lang, { expanded, onToggle: () => {} });
 const text = (el: HTMLElement): string => el.textContent ?? '';
 const buttons = (el: HTMLElement): HTMLButtonElement[] => [...el.querySelectorAll('button')];
@@ -421,5 +421,125 @@ describe('hookRunRow（ログの、フックの行）', () => {
     expect(text(el)).not.toContain('まだ実行されていません');
     expect(text(el)).not.toContain('abc1234');
     expect(el.querySelector('.hookruns')).toBeNull();
+  });
+});
+
+const trust = (over: Partial<RepoTrust> = {}): RepoTrust => ({
+  repo: '/r',
+  state: 'never-confirmed',
+  files: ['.mrcodereview/instructions/sql.md', '.mrcodereview/recipes/mine.md'],
+  notes: [],
+  hash: 'abc123',
+  ...over,
+});
+
+describe('このリポジトリの観点・指示の確認', () => {
+  it('確認するものが無い・読めていないときは、何も出さない', () => {
+    expect(trustSection(ui({ trust: null }), noop, 'ja')).toBeNull();
+    expect(trustSection(ui({ trust: trust({ state: 'no-files', files: [] }) }), noop, 'ja')).toBeNull();
+  });
+
+  it('未確認: 対象のファイルと「使われていません」を見せ、押すと、画面に見せた内容のハッシュで確認する', () => {
+    const calls: string[] = [];
+    const el = trustSection(ui({ trust: trust() }), { ...noop, trustConfirm: (h) => calls.push(h) }, 'ja')!;
+    expect(text(el)).toContain('.mrcodereview/instructions/sql.md');
+    expect(text(el)).toContain('まだ確認していません');
+    btn(el, '内容を確かめたので、使う').click();
+    expect(calls).toEqual(['abc123']);
+    expect(buttons(el).some((b) => b.textContent === '確認を取り消す')).toBe(false);
+  });
+
+  it('変更あり: 取り消されたことを見せ、確認し直せる', () => {
+    const el = trustSection(ui({ trust: trust({ state: 'changed' }) }), noop, 'ja')!;
+    expect(text(el)).toContain('内容が変わりました');
+    expect(btn(el, '内容を確かめたので、使う')).toBeTruthy();
+  });
+
+  it('確認済み: 取り消しだけを出す', () => {
+    let revoked = 0;
+    const el = trustSection(ui({ trust: trust({ state: 'trusted' }) }), { ...noop, trustRevoke: () => revoked++ }, 'ja')!;
+    expect(text(el)).toContain('確認済み');
+    expect(buttons(el).some((b) => b.textContent === '内容を確かめたので、使う')).toBe(false);
+    btn(el, '確認を取り消す').click();
+    expect(revoked).toBe(1);
+  });
+
+  it('記録を読めないときは、理由を出し、確認のボタンは出さない（壊れた記録は、書き換えない）', () => {
+    const el = trustSection(ui({ trust: trust({ state: 'unreadable', notes: ['信頼の記録を読めません（x）'] }) }), noop, 'ja')!;
+    expect(text(el)).toContain('信頼の記録を読めません（x）');
+    expect(buttons(el)).toHaveLength(0);
+  });
+
+  it('操作中は押せない。失敗は理由つきで残る。英語でも出る', () => {
+    const el = trustSection(ui({ trust: trust(), trustBusy: true, trustError: 'boom' }), noop, 'en')!;
+    expect(buttons(el).every((b) => b.disabled)).toBe(true);
+    expect(text(el)).toContain('boom');
+    expect(text(el)).toContain('Not confirmed yet');
+  });
+
+  it('確認の欄は、「このリポジトリ・自分で足した観点」のグループの中に出る（それで使えるようになる観点の、すぐ上）', () => {
+    const el = hookSection(ui({ trust: trust() }), true, [recipe('bugs'), recipe('mine', { source: 'repo' })], noop, 'ja');
+    expect(text(el)).toContain('このリポジトリのファイルを、レビューに使う');
+    const group = el.querySelector('.hookgroup-other')!;
+    expect(group.querySelector('.hooktrust')).not.toBeNull();
+    expect(el.querySelectorAll('.hooktrust')).toHaveLength(1);
+    expect(group.firstElementChild!.classList.contains('hooktrust')).toBe(true);
+  });
+
+  it('観点が 1 つも出ていない（注意書きだけがある）ときも、確認の欄は、観点の一覧の末尾に出る', () => {
+    const el = hookSection(ui({ trust: trust({ files: ['.mrcodereview/instructions/sql.md'] }) }), true, [recipe('bugs')], noop, 'ja');
+    expect(el.querySelector('.hookgroup-trust .hooktrust')).not.toBeNull();
+    expect(el.querySelectorAll('.hooktrust')).toHaveLength(1);
+  });
+
+  it('未確認のあいだ: リポジトリにしかない観点は選べず「未確認」の印が付く。組み込みを上書きした観点は選べるが、印が付く', () => {
+    const list = [recipe('bugs', { source: 'repo' }), recipe('errors'), recipe('mine', { source: 'repo' })];
+    const el = hookSection(ui({ trust: trust() }), true, list, noop, 'ja');
+    const box = (id: string): HTMLInputElement => [...el.querySelectorAll('label.hookrecipe')].find((l) => l.querySelector('.hookrecipe-id')!.textContent === id)!.querySelector('input')!;
+    expect(box('mine').disabled).toBe(true);
+    expect(box('bugs').disabled).toBe(false);
+    expect(box('errors').disabled).toBe(false);
+    expect(text(el)).toContain('未確認・組み込みで実行');
+    const mine = [...el.querySelectorAll('label.hookrecipe')].find((l) => l.querySelector('.hookrecipe-id')!.textContent === 'mine')!;
+    expect(mine.textContent).toContain('未確認');
+    // 「すべて選ぶ」は、選べない観点を含めない
+    const other = el.querySelector('.hookgroup-other')!;
+    let picked: string[] = [];
+    const el2 = hookSection(ui({ trust: trust() }), true, list, { ...noop, pick: (r) => (picked = r) }, 'ja');
+    [...el2.querySelectorAll('.hookgroup-other button')].find((b) => b.textContent === 'すべて選ぶ')!.dispatchEvent(new Event('click'));
+    expect(picked).not.toContain('mine');
+    expect(other.querySelector('.hookgroup-head')!.textContent).toContain('0 / 0');
+  });
+
+  it('確認済み・確認するものが無いとき: 選べて、印は付かない', () => {
+    const list = [recipe('mine', { source: 'repo' })];
+    for (const t of [trust({ state: 'trusted' }), trust({ state: 'no-files', files: [] }), null]) {
+      const el = hookSection(ui({ trust: t }), true, list, noop, 'ja');
+      expect(el.querySelector<HTMLInputElement>('label.hookrecipe input')!.disabled).toBe(false);
+      expect(text(el)).not.toContain('未確認');
+    }
+  });
+
+  it('実行の行に、使わなかった案内（notes）が出る。notes が無い古い返事でも落ちない', () => {
+    const base: HookRun = { run: 'r1', started_at_ms: 1, commit: 'abc', subject: 's', recipes: ['bugs'], steps: [], state: 'done', code: 0, message: null, findings: 0, ms: 1 };
+    expect(text(rowOf({ ...base, notes: ['まだ確認していないため使いませんでした'] }))).toContain('注意: まだ確認していないため使いませんでした');
+    expect(() => rowOf(base)).not.toThrow();
+  });
+
+  it('確認の状態を読めなかったとき: 「確認するものなし」とは見せず、理由を出し、リポジトリにしかない観点は選べない', () => {
+    const list = [recipe('bugs'), recipe('mine', { source: 'repo' })];
+    const el = hookSection(ui({ trust: null, trustLoadError: 'boom' }), true, list, noop, 'ja');
+    expect(text(el)).toContain('確認の状態を読めません');
+    expect(text(el)).toContain('boom');
+    expect(buttons(el).some((b) => b.textContent === '内容を確かめたので、使う')).toBe(false);
+    const mine = [...el.querySelectorAll('label.hookrecipe')].find((l) => l.querySelector('.hookrecipe-id')!.textContent === 'mine')!;
+    expect(mine.querySelector('input')!.disabled).toBe(true);
+    expect(el.querySelectorAll('.hooktrust')).toHaveLength(1);
+  });
+
+  it('読めていて、まだ何も読んでいない（失敗もしていない）ときは、何も出さない・選べる', () => {
+    const el = hookSection(ui({ trust: null, trustLoadError: '' }), true, [recipe('mine', { source: 'repo' })], noop, 'ja');
+    expect(el.querySelector('.hooktrust')).toBeNull();
+    expect(el.querySelector<HTMLInputElement>('label.hookrecipe input')!.disabled).toBe(false);
   });
 });

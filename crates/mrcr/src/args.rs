@@ -40,6 +40,24 @@ pub enum Commands {
         #[command(subcommand)]
         action: Option<McpAction>,
     },
+    /// このリポジトリの観点（.mrcodereview/recipes/）とパスごとの指示（.mrcodereview/instructions/）を、使ってよいか確認する（確認が済むまで、これらは使われない）
+    Trust {
+        /// 対象リポジトリのパス
+        #[arg(short = 'C', long, default_value = ".")]
+        repo: PathBuf,
+        /// 確認を取り消す
+        #[arg(long)]
+        revoke: bool,
+        /// 聞かずに確認する（端末でないとき用。内容を確かめたうえで使う）
+        #[arg(long)]
+        yes: bool,
+        /// 確認の状態だけを出す（終了コード: 確認済み・対象なし=0、未確認・変更あり=1、記録を読めない=2）
+        #[arg(long)]
+        status: bool,
+        /// --status の出力を JSON にする
+        #[arg(long)]
+        json: bool,
+    },
     /// コミットのあとに、自動でレビューを走らせる Git フック（post-commit）を、入れる・外す・見る。結果は、通常の履歴に入る（コミットは止めない）
     Hook {
         #[command(subcommand)]

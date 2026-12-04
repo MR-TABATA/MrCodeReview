@@ -17,7 +17,11 @@ pub fn run(action: HookAction) -> i32 {
     match action {
         HookAction::Enable { repo, recipe, spec } => {
             let recipes: Vec<String> = recipe.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-            report(hooks::set_specs(&dir, &repo.to_string_lossy(), true, &recipes, &spec))
+            let r = hooks::set_specs(&dir, &repo.to_string_lossy(), true, &recipes, &spec);
+            if r.is_ok() {
+                crate::trust_cmd::offer_after_hook_enable(&dir, &repo);
+            }
+            report(r)
         }
         HookAction::Disable { repo } => {
             // 観点と設計書は残す（いまの設定を読んで、そのまま渡す）
@@ -235,10 +239,13 @@ fn summarize(total: usize, findings: usize, failed: &[String]) -> (i32, String) 
 
 /// 実行ログを書けなかったときは、握りつぶさず、標準エラーに出す
 /// （フックの中では見えないが、手で走らせたとき・`--verbose` のときに分かる。画面に何も出ない原因は、たいていこれ）。
-fn warn_log(r: Result<(), String>) {
+/// 書けなかったときは true（呼び出し側が、実行の結果にも反映したいときに使う）。
+fn warn_log(r: Result<(), String>) -> bool {
     if let Err(e) = r {
         eprintln!("警告: 実行ログを書けません: {e}");
+        return true;
     }
+    false
 }
 
 /// フックの本体。失敗は、握りつぶさず `hooks.log` に残す（コミットは止めないので、終了コードは 0）。
@@ -295,6 +302,22 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool) -> i32 {
     warn_log(hooks::log_start(dir, &key, &run, &short, &subject, &entry.recipes));
     say(format!("コミット {short}「{subject}」を、{total} 個の観点でレビューします"));
 
+    // リポジトリ内の観点・指示を、確認が済んでいないため使わないときは、そのことを、この実行に添えて残す（黙って捨てない）。
+    // ここでは聞かない（フックは背景で動く）。レビュー本体（`review`）が、同じ規則で、使うか使わないかを決める。
+    let gate = mrcr_core::trust::Gate::open(dir, &key, Path::new(&key));
+    let mut notes = gate.notes();
+    if gate.allowed() {
+        notes.extend(mrcr_core::instructions::load(&gate.files.instructions).notes);
+    }
+    // 案内を hooks.log に書けなかった件数。フックだけを使う人は、ログでしか理由を追えないので、実行の結果にも添える
+    let mut lost_notes = 0usize;
+    for n in notes {
+        if warn_log(hooks::log_note(dir, &key, &run, &n)) {
+            lost_notes += 1;
+        }
+        say(format!("注意: {n}"));
+    }
+
     let mut findings_total = 0usize;
     let mut failed: Vec<String> = Vec::new();
     for (i, recipe) in entry.recipes.iter().enumerate() {
@@ -326,7 +349,10 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool) -> i32 {
     }
 
     let ms = started.elapsed().as_millis() as u64;
-    let (code, message) = summarize(total, findings_total, &failed);
+    let (code, mut message) = summarize(total, findings_total, &failed);
+    if lost_notes > 0 {
+        message.push_str(&format!("（リポジトリの観点・指示を使わなかった理由 {lost_notes} 件を、hooks.log に書けませんでした）"));
+    }
     warn_log(hooks::log_end(dir, &key, &run, code, &message, findings_total, ms));
     say(format!("{message}（{}）", secs(ms)));
     0
