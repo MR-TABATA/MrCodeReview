@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { hookRunRow, currentRecipes, currentSpecs, parseSpecLines, specsToText, enableBlock, groupedRecipes, groupOf, hookSection, newHookUi, selectableRecipes, trustSection, type HookActions, type HookUiState } from './hookview';
+import { hookRunRow, currentRecipes, currentSpecs, parseSpecLines, specsToText, enableBlock, groupedRecipes, groupOf, hookSection, newHookUi, selectableRecipes, trustSection, conventionsSection, conventionsBlock, type HookActions, type HookUiState } from './hookview';
 import type { HookRun, HookStatus, Recipe, RepoTrust } from './types';
 
 const recipe = (id: string, over: Partial<Recipe> = {}): Recipe => ({ id, title: `観点 ${id}`, source: 'builtin', prompt: '', kind: 'llm', ...over });
@@ -21,7 +21,7 @@ const status = (over: Partial<HookStatus> = {}): HookStatus => ({
   ...over,
 });
 const ui = (over: Partial<HookUiState> = {}): HookUiState => ({ ...newHookUi(), status: status(), ...over });
-const noop: HookActions = { toggle: () => {}, save: () => {}, pick: () => {}, refresh: () => {}, trustConfirm: () => {}, trustRevoke: () => {} };
+const noop: HookActions = { toggle: () => {}, save: () => {}, pick: () => {}, refresh: () => {}, trustConfirm: () => {}, trustRevoke: () => {}, trustConfirmConv: () => {}, trustRevokeConv: () => {} };
 const rowOf = (r: HookRun, lang: 'ja' | 'en' = 'ja', expanded = true): HTMLElement => hookRunRow(r, lang, { expanded, onToggle: () => {} });
 const text = (el: HTMLElement): string => el.textContent ?? '';
 const buttons = (el: HTMLElement): HTMLButtonElement[] => [...el.querySelectorAll('button')];
@@ -424,12 +424,14 @@ describe('hookRunRow（ログの、フックの行）', () => {
   });
 });
 
+const conv = (over: Partial<RepoTrust['conventions']> = {}): RepoTrust['conventions'] => ({ state: 'never-confirmed', files: ['CLAUDE.md（120 文字）', 'AGENTS.md（80 文字）'], notes: [], hash: 'c0nv', ...over });
 const trust = (over: Partial<RepoTrust> = {}): RepoTrust => ({
   repo: '/r',
   state: 'never-confirmed',
   files: ['.mrcodereview/instructions/sql.md', '.mrcodereview/recipes/mine.md'],
   notes: [],
   hash: 'abc123',
+  conventions: { state: 'no-files', files: [], notes: [], hash: 'c0nv' },
   ...over,
 });
 
@@ -541,5 +543,70 @@ describe('このリポジトリの観点・指示の確認', () => {
     const el = hookSection(ui({ trust: null, trustLoadError: '' }), true, [recipe('mine', { source: 'repo' })], noop, 'ja');
     expect(el.querySelector('.hooktrust')).toBeNull();
     expect(el.querySelector<HTMLInputElement>('label.hookrecipe input')!.disabled).toBe(false);
+  });
+});
+
+describe('規約ファイル（観点 conventions）の確認', () => {
+  const recipes = [recipe('bugs'), recipe('conventions', { needs_spec: true })];
+  const boxOf = (st: HookUiState, act: HookActions = noop) => conventionsSection(st, act, 'ja');
+  const convRow = (el: HTMLElement): HTMLElement => [...el.querySelectorAll<HTMLElement>('label.hookrecipe')].find((l) => l.textContent?.includes('conventions'))!;
+
+  it('規約ファイルも読めないときは何も出さない。ファイルがあれば、名前と文字数を見せる', () => {
+    expect(boxOf(ui({ trust: null }))).toBeNull();
+    expect(boxOf(ui({ trust: trust({ conventions: conv({ state: 'no-files', files: [] }) }) }))).toBeNull();
+    const el = boxOf(ui({ trust: trust({ conventions: conv() }) }))!;
+    expect(text(el)).toContain('CLAUDE.md（120 文字）');
+    expect(text(el)).toContain('AGENTS.md（80 文字）');
+    expect(text(el)).toContain('まだ確認していません');
+  });
+
+  it('押すと、画面に見せた規約ファイルのハッシュで確認する。確認済みなら、取り消しだけが出る', () => {
+    const calls: string[] = [];
+    const el = boxOf(ui({ trust: trust({ conventions: conv() }) }), { ...noop, trustConfirmConv: (h) => calls.push(h) })!;
+    btn(el, '内容を確かめたので、送る').click();
+    expect(calls).toEqual(['c0nv']);
+    const done = boxOf(ui({ trust: trust({ conventions: conv({ state: 'trusted' }) }) }), { ...noop, trustRevokeConv: () => calls.push('revoke') })!;
+    expect(buttons(done).map((b) => b.textContent)).toEqual(['規約ファイルの確認を取り消す']);
+    buttons(done)[0].click();
+    expect(calls).toEqual(['c0nv', 'revoke']);
+  });
+
+  it('シンボリックリンクなどで読まなかったファイルは、理由を出す', () => {
+    const el = boxOf(ui({ trust: trust({ conventions: conv({ state: 'trusted', files: ['CLAUDE.md（3 文字）'], notes: ['規約ファイル AGENTS.md は、シンボリックリンクのため、読みません'] }) }) }))!;
+    expect(text(el)).toContain('シンボリックリンクのため、読みません');
+  });
+
+  it('観点 conventions は、未確認・規約ファイルなし・状態を読めないときは選べず、確認済みなら選べる', () => {
+    const rowFor = (t: RepoTrust | null, over: Partial<HookUiState> = {}) => convRow(hookSection(ui({ trust: t, ...over }), true, recipes, noop, 'ja'));
+    for (const st of ['never-confirmed', 'changed', 'unreadable'] as const) {
+      const row = rowFor(trust({ state: 'trusted', conventions: conv({ state: st }) }));
+      expect(row.querySelector('input')!.disabled).toBe(true);
+      expect(text(row)).toContain('未確認');
+    }
+    const none = rowFor(trust({ state: 'trusted', conventions: conv({ state: 'no-files', files: [] }) }));
+    expect(none.querySelector('input')!.disabled).toBe(true);
+    expect(text(none)).toContain('規約ファイルなし');
+    const unknown = rowFor(null, { trustLoadError: 'x' });
+    expect(unknown.querySelector('input')!.disabled).toBe(true);
+    const ok = rowFor(trust({ state: 'trusted', conventions: conv({ state: 'trusted' }) }));
+    expect(ok.querySelector('input')!.disabled).toBe(false);
+    expect(text(ok)).not.toContain('設計書が要る');
+    expect(conventionsBlock(ui({ trust: trust({ conventions: conv({ state: 'trusted' }) }) }))).toBeNull();
+  });
+
+  it('「すべて選ぶ」には、conventions を含めない（確認済みでも）', () => {
+    const picks: string[][] = [];
+    const st = ui({ status: status({ recipes: [] }), trust: trust({ state: 'trusted', conventions: conv({ state: 'trusted' }) }) });
+    const el = hookSection(st, true, recipes, { ...noop, pick: (ids) => picks.push(ids) }, 'ja');
+    const all = [...el.querySelectorAll('button')].find((b) => b.textContent === 'すべて選ぶ')!;
+    all.click();
+    const last = picks[picks.length - 1];
+    expect(last).toContain('bugs');
+    expect(last).not.toContain('conventions');
+  });
+
+  it('確認の枠は、観点の一覧の「コード」の種類の中に出る', () => {
+    const el = hookSection(ui({ trust: trust({ state: 'trusted', conventions: conv() }) }), true, recipes, noop, 'ja');
+    expect(el.querySelector('.hookgroup-code .hooktrust-conventions')).not.toBeNull();
   });
 });

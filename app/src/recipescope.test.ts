@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DOC_IDS, recipesForDiff } from './recipescope';
+import { DOC_IDS, initialCheckedIds, recipesForDiff } from './recipescope';
 import type { Recipe } from './types';
 
 const r = (id: string, kind: 'llm' | 'tool' = 'llm'): Recipe => ({ id, title: id, source: 'builtin', prompt: '', kind });
@@ -55,5 +55,17 @@ describe('recipesForDiff', () => {
 
   it('DOC_IDS には文書観点 4 つが含まれる', () => {
     expect(DOC_IDS).toEqual(['doc-core', 'doc-claims', 'doc-reality', 'doc-steps']);
+  });
+});
+
+describe('initialCheckedIds（初めて起動したときに、チェックしておく観点）', () => {
+  it('観点 conventions 以外は、すべてチェックする（これまでの動作）。conventions は、利用者が選ぶまで、チェックしない', () => {
+    const list = [...all, r('conventions')];
+    const got = initialCheckedIds(list);
+    expect(got).toContain('bugs');
+    expect(got).toContain('mine');
+    expect(got).toContain('lint');
+    expect(got).not.toContain('conventions');
+    expect(got.length).toBe(list.length - 1);
   });
 });

@@ -16,7 +16,7 @@ import type { DurationStats } from './duration';
 import { h } from './dom';
 import { agentConsentSection, newAgentConsent } from './agentconsent';
 import { hookRunRow, hookSection, newHookUi } from './hookview';
-import { DOC_IDS, recipesForDiff } from './recipescope';
+import { CONVENTIONS_ID, DOC_IDS, initialCheckedIds, recipesForDiff } from './recipescope';
 import { batchEstimate, batchSummary, newBatchUi, pickedRecipes, STOPPED, type BatchResult } from './batch';
 import { detailPanel } from './detailview';
 import { findingOrder, isDoneFinding } from './findingorder';
@@ -59,7 +59,7 @@ function unattributedNote(n: number): string {
   return n > 0 ? ut().app.unattributed(n) : '';
 }
 import { recipeBar } from './recipebar';
-import { groupSkipped, launchOf, notCovered, planRun, type RunPlan } from './runplan';
+import { groupSkipped, launchOf, needsSpecOf, notCovered, planRun, type RunPlan } from './runplan';
 import { SpecView } from './specview';
 import { fixAllBySeverity as runFixAllBySeverity, fixAllSeverityButtons } from './fixall';
 import { newReportState, reportFileName, reportOptions, reportPanel, reportRange, htmlNodes, type ReportState } from './reportview';
@@ -750,7 +750,7 @@ async function setHook(enabled: boolean, recipes: string[], specs: string[]): Pr
 }
 
 /** このリポジトリの観点・指示を、使ってよいと確認する／確認を取り消す。確認は、画面に見せた内容（ハッシュ）と同じときだけ記録される。 */
-async function setTrust(action: 'confirm' | 'revoke', hash = ''): Promise<void> {
+async function setTrust(action: 'confirm' | 'revoke' | 'confirmConv' | 'revokeConv', hash = ''): Promise<void> {
   const repo = state.repo;
   const ui = state.hook;
   if (!repo || ui.trustBusy) return;
@@ -759,7 +759,8 @@ async function setTrust(action: 'confirm' | 'revoke', hash = ''): Promise<void> 
   ui.trustError = '';
   render();
   try {
-    ui.trust = await invoke<RepoTrust>(action === 'confirm' ? 'repo_trust_confirm' : 'repo_trust_revoke', action === 'confirm' ? { repo, hash } : { repo });
+    const cmd = { confirm: 'repo_trust_confirm', revoke: 'repo_trust_revoke', confirmConv: 'repo_trust_confirm_conventions', revokeConv: 'repo_trust_revoke_conventions' }[action];
+    ui.trust = await invoke<RepoTrust>(cmd, action === 'confirm' || action === 'confirmConv' ? { repo, hash } : { repo });
   } catch (e) {
     ui.trustError = String(e);
     // 内容が変わっていたときは、いまの内容を読み直して見せる
@@ -2203,7 +2204,8 @@ function toggleRecipeCheck(id: string, checked?: boolean): void {
 }
 
 function selectAllRecipes(): void {
-  state.checkedRecipeIds = new Set([...state.checkedRecipeIds, ...shownRecipes().map((r) => r.id)]);
+  // 観点 conventions は、選んだときだけ規約ファイルを送る観点なので、「すべて選ぶ」には含めない
+  state.checkedRecipeIds = new Set([...state.checkedRecipeIds, ...shownRecipes().filter((r) => r.id !== CONVENTIONS_ID).map((r) => r.id)]);
   lsSet(CHECKED_RECIPES_KEY, JSON.stringify([...state.checkedRecipeIds]));
   render();
   void loadBatchStats();
@@ -2231,7 +2233,7 @@ function recipeBarSection(tool: boolean): HTMLElement {
   const collapsed = !state.recipeBarExpanded && !busy && !!state.selected && !state.runError;
   const active = activeChecked();
   const chosen = pickedRecipes(state.recipes, active);
-  const needsSpec = active.has('spec') || chosen.some((r) => r.id === 'spec' || r.needs_spec);
+  const needsSpec = active.has('spec') || chosen.some(needsSpecOf);
   if (specViewInstance) {
     if (needsSpec && !specViewInstance.isEnabled()) {
       specViewInstance.setEnabled(true);
@@ -3723,6 +3725,8 @@ function detailView(): HTMLElement {
           },
           trustConfirm: (hash) => void setTrust('confirm', hash),
           trustRevoke: () => void setTrust('revoke'),
+          trustConfirmConv: (hash) => void setTrust('confirmConv', hash),
+          trustRevokeConv: () => void setTrust('revokeConv'),
           refresh: () => void loadHook(),
         },
         settingsLang,
@@ -4032,7 +4036,7 @@ async function boot(): Promise<void> {
 
   await loadRecipes(state.repo || null);
   if (state.checkedRecipeIds.size === 0 && state.recipes.length > 0) {
-    state.checkedRecipeIds = new Set(state.recipes.map((r) => r.id));
+    state.checkedRecipeIds = new Set(initialCheckedIds(state.recipes));
     lsSet(CHECKED_RECIPES_KEY, JSON.stringify([...state.checkedRecipeIds]));
   }
 

@@ -645,20 +645,42 @@ struct RepoTrust {
     notes: Vec<String>,
     /// いま読んだ内容のハッシュ。確認するときに、画面に見せた内容と同じか、突き合わせるのに使う。
     hash: String,
+    /// 規約ファイル（根の `CLAUDE.md`・`AGENTS.md`）。観点 `conventions` を使うときだけ要る、別の確認。
+    conventions: ConventionsTrust,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+struct ConventionsTrust {
+    /// `no-files`（読める規約ファイルが無い）・`trusted`・`never-confirmed`・`changed`・`unreadable`
+    state: String,
+    /// 送るファイルの名前と文字数（例: `CLAUDE.md（120 文字）`）。
+    files: Vec<String>,
+    /// 読まなかったファイルと理由（シンボリックリンクなど）。
+    notes: Vec<String>,
+    hash: String,
+}
+
+fn state_label(st: &trust::State) -> &'static str {
+    match st {
+        trust::State::NoFiles => "no-files",
+        trust::State::Trusted => "trusted",
+        trust::State::NeverConfirmed => "never-confirmed",
+        trust::State::Changed => "changed",
+        trust::State::Unreadable(_) => "unreadable",
+    }
 }
 
 fn repo_trust_checked(data_dir: &Path, repo: &str) -> Result<RepoTrust, String> {
     repos::require_registered(data_dir, repo)?;
     let key = trust::key_for(Path::new(repo));
     let gate = trust::Gate::open(data_dir, &key, Path::new(repo));
-    let state = match &gate.state {
-        trust::State::NoFiles => "no-files",
-        trust::State::Trusted => "trusted",
-        trust::State::NeverConfirmed => "never-confirmed",
-        trust::State::Changed => "changed",
-        trust::State::Unreadable(_) => "unreadable",
+    let conventions = ConventionsTrust {
+        state: state_label(&gate.conv_state).into(),
+        files: gate.conv.describe(),
+        notes: gate.conv.skipped_notes(),
+        hash: gate.conv_hash().to_string(),
     };
-    Ok(RepoTrust { repo: key, state: state.into(), files: gate.files.paths(), notes: gate.notes(), hash: gate.hash().to_string() })
+    Ok(RepoTrust { repo: key, state: state_label(&gate.state).into(), files: gate.files.paths(), notes: gate.notes(), hash: gate.hash().to_string(), conventions })
 }
 
 /// 確認する。`expected_hash` は、画面に見せた内容のハッシュ。いま読み直した内容と違えば、記録せず、エラーにする（見せていない内容を、確認したことにしない）。
@@ -670,6 +692,24 @@ fn repo_trust_confirm_checked(data_dir: &Path, repo: &str, expected_hash: &str) 
         return Err("画面に出した内容から、ファイルが変わりました。もう一度、内容を確かめてください".into());
     }
     gate.confirm(data_dir)?;
+    repo_trust_checked(data_dir, repo)
+}
+
+/// 規約ファイルを送ってよいと確認する（観点・指示の確認とは別）。`expected_hash` は、画面に見せた規約ファイルのハッシュ。
+fn repo_trust_confirm_conventions_checked(data_dir: &Path, repo: &str, expected_hash: &str) -> Result<RepoTrust, String> {
+    repos::require_registered(data_dir, repo)?;
+    let key = trust::key_for(Path::new(repo));
+    let mut gate = trust::Gate::open(data_dir, &key, Path::new(repo));
+    if gate.conv_hash() != expected_hash {
+        return Err("画面に出した内容から、規約ファイルが変わりました。もう一度、内容を確かめてください".into());
+    }
+    gate.confirm_conventions(data_dir)?;
+    repo_trust_checked(data_dir, repo)
+}
+
+fn repo_trust_revoke_conventions_checked(data_dir: &Path, repo: &str) -> Result<RepoTrust, String> {
+    repos::require_registered(data_dir, repo)?;
+    trust::Gate::revoke_conventions(data_dir, &trust::key_for(Path::new(repo)))?;
     repo_trust_checked(data_dir, repo)
 }
 
@@ -689,6 +729,18 @@ async fn repo_trust(state: tauri::State<'_, AppState>, repo: String) -> Result<R
 async fn repo_trust_confirm(state: tauri::State<'_, AppState>, repo: String, hash: String) -> Result<RepoTrust, String> {
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || repo_trust_confirm_checked(&data_dir, &repo, &hash)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn repo_trust_confirm_conventions(state: tauri::State<'_, AppState>, repo: String, hash: String) -> Result<RepoTrust, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || repo_trust_confirm_conventions_checked(&data_dir, &repo, &hash)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn repo_trust_revoke_conventions(state: tauri::State<'_, AppState>, repo: String) -> Result<RepoTrust, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || repo_trust_revoke_conventions_checked(&data_dir, &repo)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1159,7 +1211,22 @@ fn run_review_with_specs(
     }
 
     // 基準文書（設計書・仕様書）のコンテキスト構築
-    let spec_ctxs = build_spec_set(Path::new(&top), spec_params)?;
+    let mut spec_ctxs = build_spec_set(Path::new(&top), spec_params)?;
+    // 観点 `conventions`: 規約ファイル（根の CLAUDE.md・AGENTS.md）を基準にする。確認が済んでいなければ、送らず、理由つきで止める。
+    // 指定された設計書は、規約ファイルに足す（件数・文字数は合わせて数える）。規約ファイルは、ほかの観点には渡さない
+    let is_conventions = recipe.id == mrcr_core::conventions::RECIPE_ID;
+    if is_conventions {
+        if is_file {
+            return Err("ファイル直接指定（.md / .txt）では、観点 conventions は実行できません".into());
+        }
+        if let Some(why) = gate.conventions_blocked() {
+            return Err(format!("観点「{recipe_id}」は、実行できません: {why}"));
+        }
+        let mut all = mrcr_core::conventions::contexts(&gate.conv)?;
+        all.extend(spec_ctxs);
+        mrcr_core::spec::check_spec_set(&all)?;
+        spec_ctxs = all;
+    }
     if spec_ctxs.is_empty() && recipe.needs_spec {
         return Err("この観点には基準の文書（設計書・仕様書）が必要です。ファイルを選択するか、テキストを貼り付けてください。".into());
     }
@@ -2101,6 +2168,8 @@ pub fn run() {
         repo_hooks,
         repo_trust,
         repo_trust_confirm,
+        repo_trust_confirm_conventions,
+        repo_trust_revoke_conventions,
         repo_trust_revoke,
             continue_info,
             list_spec_files,
@@ -2421,6 +2490,80 @@ mod tests {
         let rec = run_review_with_specs(&data, doc.to_str().unwrap(), "doc-core", "mock", None, None, &[]).unwrap();
         assert!(!rec.prompt.contains("全ファイルの指示") && !rec.prompt.contains("試験用の指示"), "文書の直接指定には、指示を足さない");
         let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_conventions_recipe_runs_only_after_its_own_confirmation_and_only_it_receives_them() {
+        let repo = demo_repo("conventions-run");
+        let repo_s = repo.to_str().unwrap();
+        let data = std::env::temp_dir().join(format!("mrcr-conv-run-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        repos::add(&data, repo_s, None).unwrap();
+        // 規約ファイルが無い: 走らせず、理由を返す
+        let e = run_review_checked(&data, repo_s, "conventions", "mock", None).unwrap_err();
+        assert!(e.contains("規約ファイル") && e.contains("ありません"), "{e}");
+        std::fs::write(repo.join("CLAUDE.md"), "# 規約\n- 【規約の本文】守ること\n").unwrap();
+        // 規約ファイルを、差分（未追跡のファイル）に出さない
+        let exclude = repo.join(".git/info/exclude");
+        let old = std::fs::read_to_string(&exclude).unwrap_or_default();
+        std::fs::write(&exclude, format!("{old}\nCLAUDE.md\n")).unwrap();
+        let shown = repo_trust_checked(&data, repo_s).unwrap();
+        assert_eq!(shown.conventions.state, "never-confirmed");
+        assert_eq!(shown.conventions.files, vec!["CLAUDE.md（".to_string() + &"# 規約\n- 【規約の本文】守ること".chars().count().to_string() + " 文字）"]);
+        // 未確認: 走らせない。履歴も増えない
+        let e = run_review_checked(&data, repo_s, "conventions", "mock", None).unwrap_err();
+        assert!(e.contains("まだ確認していない") && e.contains("CLAUDE.md"), "{e}");
+        assert!(store::load_all(&data).is_empty());
+        // 規約の確認は、観点・指示の確認とは別。ほかの観点には、規約ファイルを送らない
+        let rec = run_review_checked(&data, repo_s, "security", "mock", None).unwrap();
+        assert!(!rec.prompt.contains("規約の本文"));
+        // 画面に見せたものと違えば、確認しない
+        assert!(repo_trust_confirm_conventions_checked(&data, repo_s, "deadbeef").is_err());
+        let after = repo_trust_confirm_conventions_checked(&data, repo_s, &shown.conventions.hash).unwrap();
+        assert_eq!(after.conventions.state, "trusted");
+        let rec = run_review_checked(&data, repo_s, "conventions", "mock", None).unwrap();
+        assert!(rec.prompt.contains("規約の本文"));
+        assert_eq!(rec.specs.iter().map(|s| s.display_name.as_str()).collect::<Vec<_>>(), vec!["CLAUDE.md"], "引用元のファイル名");
+        let rec2 = run_review_checked(&data, repo_s, "security", "mock", None).unwrap();
+        assert!(!rec2.prompt.contains("規約の本文"), "確認済みでも、選んでいない観点には送らない");
+        // 書き換えると、規約の確認だけが取り消される
+        std::fs::write(repo.join("CLAUDE.md"), "# 変えた\n").unwrap();
+        assert_eq!(repo_trust_checked(&data, repo_s).unwrap().conventions.state, "changed");
+        assert!(run_review_checked(&data, repo_s, "conventions", "mock", None).unwrap_err().contains("変わった"));
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn revoking_the_conventions_in_the_app_leaves_the_recipes_confirmation_and_refuses_unregistered_repos() {
+        let repo = demo_repo("conventions-revoke");
+        let repo_s = repo.to_str().unwrap();
+        let data = std::env::temp_dir().join(format!("mrcr-conv-revoke-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        repos::add(&data, repo_s, None).unwrap();
+        std::fs::create_dir_all(repo.join(".mrcodereview/recipes")).unwrap();
+        std::fs::write(repo.join(".mrcodereview/recipes/mine.md"), "# 自分の観点\n本文 high medium low\n").unwrap();
+        std::fs::write(repo.join("CLAUDE.md"), "# 規約\n- 決まり\n").unwrap();
+        let shown = repo_trust_checked(&data, repo_s).unwrap();
+        repo_trust_confirm_checked(&data, repo_s, &shown.hash).unwrap();
+        let both = repo_trust_confirm_conventions_checked(&data, repo_s, &shown.conventions.hash).unwrap();
+        assert_eq!((both.state.as_str(), both.conventions.state.as_str()), ("trusted", "trusted"));
+        // 規約だけを取り消す: 観点・指示の確認は、残る
+        let after = repo_trust_revoke_conventions_checked(&data, repo_s).unwrap();
+        assert_eq!((after.state.as_str(), after.conventions.state.as_str()), ("trusted", "never-confirmed"));
+        // もう一度取り消しても、エラーにならず、状態は同じ
+        let again = repo_trust_revoke_conventions_checked(&data, repo_s).unwrap();
+        assert_eq!((again.state.as_str(), again.conventions.state.as_str()), ("trusted", "never-confirmed"));
+        // 取り消したあとは、規約ファイルを送る観点が走らない
+        assert!(run_review_checked(&data, repo_s, "conventions", "mock", None).unwrap_err().contains("まだ確認していない"));
+        // 登録していないリポジトリは、確認の記録にも触れさせない
+        let other = demo_repo("conventions-revoke-unregistered");
+        let other_s = other.to_str().unwrap();
+        assert!(repo_trust_revoke_conventions_checked(&data, other_s).is_err());
+        assert!(repo_trust_confirm_conventions_checked(&data, other_s, "x").is_err());
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&other);
         let _ = std::fs::remove_dir_all(&data);
     }
 

@@ -19,7 +19,8 @@ pub fn run(action: HookAction) -> i32 {
             let recipes: Vec<String> = recipe.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
             let r = hooks::set_specs(&dir, &repo.to_string_lossy(), true, &recipes, &spec);
             if r.is_ok() {
-                crate::trust_cmd::offer_after_hook_enable(&dir, &repo);
+                let wants_conv = recipes.iter().any(|r| r == mrcr_core::conventions::RECIPE_ID);
+                crate::trust_cmd::offer_after_hook_enable(&dir, &repo, wants_conv);
             }
             report(r)
         }
@@ -306,6 +307,9 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool) -> i32 {
     // ここでは聞かない（フックは背景で動く）。レビュー本体（`review`）が、同じ規則で、使うか使わないかを決める。
     let gate = mrcr_core::trust::Gate::open(dir, &key, Path::new(&key));
     let mut notes = gate.notes();
+    if entry.recipes.iter().any(|r| r == mrcr_core::conventions::RECIPE_ID) {
+        notes.extend(gate.conventions_blocked());
+    }
     if gate.allowed() {
         notes.extend(mrcr_core::instructions::load(&gate.files.instructions).notes);
     }

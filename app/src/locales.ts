@@ -192,6 +192,19 @@ export interface Messages {
     trustBadgeTitle: string;
     trustOverrideBadge: string;
     trustOverrideBadgeTitle: string;
+    convTitle: string;
+    convDesc: string;
+    convNone: string;
+    convStateTrusted: string;
+    convStateNever: string;
+    convStateChanged: string;
+    convStateUnreadable: string;
+    convConfirm: string;
+    convRevoke: string;
+    convBadge: string;
+    convBadgeNone: string;
+    convBadgeTitle: string;
+    convBadgeNoneTitle: string;
     runNoteLabel: string;
     lastRunTitle: string;
     lastRunNone: string;
@@ -769,6 +782,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       tests: 'テストが足りない所・弱い検証を探す',
       consistency: '変えた所と、変えていない他の場所の食い違いを探す',
       spec: '設計書・仕様書と差分を見比べ、矛盾や要求への逆行を探す',
+      conventions: 'リポジトリの規約（CLAUDE.md・AGENTS.md）に反する変更を探す',
     },
     recipeGroupLlm: 'LLM でレビュー',
     recipeGroupTool: 'LLM を使わない',
@@ -898,6 +912,19 @@ export const MESSAGES: Record<Lang, Messages> = {
       trustBadgeTitle: '上の枠で確認するまで、この観点は使われません',
       trustOverrideBadge: '未確認・組み込みで実行',
       trustOverrideBadgeTitle: 'このリポジトリが上書きした観点です。上の枠で確認するまで、組み込みの観点が使われます',
+      convTitle: '規約ファイル（観点「規約への適合」で送る）',
+      convDesc: '観点「規約への適合」を選んだときだけ、リポジトリの根の CLAUDE.md・AGENTS.md を、全文、LLM に送ります（要約も、切り捨てもしません）。内容を確かめて、送ってよいときだけ、確認してください。この観点を選ばなければ、送りません。',
+      convNone: '読める規約ファイル（CLAUDE.md・AGENTS.md）が、リポジトリの根にありません。観点「規約への適合」は実行できません。',
+      convStateTrusted: '確認済み（内容は、確認したときと同じです）',
+      convStateNever: 'まだ確認していません。確認するまで、観点「規約への適合」は選べず、実行もできません。送るファイルを確かめたら、下の「内容を確かめたので、送る」を押してください。',
+      convStateChanged: '確認したあとに、内容が変わりました。確認は取り消されたので、もう一度、確かめて、下の「内容を確かめたので、送る」を押してください。',
+      convStateUnreadable: '確認の記録を読めません（送っていません）',
+      convConfirm: '内容を確かめたので、送る',
+      convRevoke: '規約ファイルの確認を取り消す',
+      convBadge: '未確認',
+      convBadgeNone: '規約ファイルなし',
+      convBadgeTitle: '上の「規約ファイル」の枠で確認するまで、この観点は選べません',
+      convBadgeNoneTitle: 'リポジトリの根に、読める CLAUDE.md・AGENTS.md がないため、この観点は選べません',
       runNoteLabel: '注意',
       costNote: 'コミットのたびに、LLM の API を使います（従量課金）。',
       keyNote:
@@ -1478,6 +1505,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       tests: 'Find missing test coverage and weak assertions',
       consistency: 'Find inconsistencies between changed parts and untouched code',
       spec: 'Check the diff against a specification or requirements doc for contradictions',
+      conventions: "Find changes that go against the repository's conventions (CLAUDE.md / AGENTS.md)",
     },
     recipeGroupLlm: 'Review with LLM',
     recipeGroupTool: 'Without LLM',
@@ -1717,6 +1745,19 @@ export const MESSAGES: Record<Lang, Messages> = {
       trustBadgeTitle: 'This recipe is not used until you confirm in the box above',
       trustOverrideBadge: 'Not confirmed · built-in runs',
       trustOverrideBadgeTitle: 'This repository overrides this recipe. Until you confirm in the box above, the built-in recipe is used',
+      convTitle: 'Convention files (sent by the "Conventions Compliance" recipe)',
+      convDesc: 'Only when you pick the "Conventions Compliance" recipe, CLAUDE.md and AGENTS.md at the repository root are sent to the LLM in full (no summary, no truncation). Confirm only after checking their contents and trusting them. If you do not pick this recipe, they are not sent.',
+      convNone: 'There is no readable convention file (CLAUDE.md / AGENTS.md) at the repository root. The "Conventions Compliance" recipe cannot run.',
+      convStateTrusted: 'Confirmed (the contents are the same as when you confirmed)',
+      convStateNever: 'Not confirmed yet. Until you confirm, the "Conventions Compliance" recipe cannot be picked or run. After checking the files, press "I\'ve checked the contents — send them" below.',
+      convStateChanged: 'The contents changed after you confirmed. The confirmation was withdrawn; check the files again and press "I\'ve checked the contents — send them" below.',
+      convStateUnreadable: 'The confirmation record cannot be read (nothing is sent)',
+      convConfirm: "I've checked the contents — send them",
+      convRevoke: 'Withdraw the convention files confirmation',
+      convBadge: 'Not confirmed',
+      convBadgeNone: 'No convention file',
+      convBadgeTitle: 'This recipe cannot be picked until you confirm in the "Convention files" box above',
+      convBadgeNoneTitle: 'There is no readable CLAUDE.md / AGENTS.md at the repository root, so this recipe cannot be picked',
       runNoteLabel: 'Note',
       costNote: 'Every commit uses the LLM API (pay-as-you-go).',
       keyNote:

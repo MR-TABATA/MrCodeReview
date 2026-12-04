@@ -149,7 +149,8 @@ pub fn validate_specs_for_enable(root: &Path, recipes: &[String], specs: &[Strin
         let Some(r) = crate::recipe::find_with_lang(Some(root), id, "ja") else {
             return Err(format!("観点 `{id}` が見つかりません"));
         };
-        if r.needs_spec && specs.is_empty() {
+        // `conventions` は、規約ファイル（根の CLAUDE.md・AGENTS.md）を自分で読むので、設計書の指定は要らない
+        if r.needs_spec && specs.is_empty() && r.id != crate::conventions::RECIPE_ID {
             return Err(format!("観点 `{id}` は設計書が要ります。リポジトリ内の設計書のパス（例: docs/spec.md）を指定してください"));
         }
     }
@@ -1198,6 +1199,12 @@ mod tests {
         assert!(validate_for_enable(&r, &spec_recipe, None).unwrap_err().contains("設計書が要ります"));
         assert!(validate_for_enable(&r, &spec_recipe, Some("docs/spec.md")).is_ok());
         assert!(validate_for_enable(&r, &["nope".to_string()], None).unwrap_err().contains("見つかりません"));
+    }
+
+    #[test]
+    fn the_conventions_recipe_needs_no_spec_path_because_it_reads_the_convention_files_itself() {
+        let (_g, r) = repo_with_spec("convneed");
+        assert!(validate_for_enable(&r, &["conventions".to_string()], None).is_ok());
     }
 
     #[test]

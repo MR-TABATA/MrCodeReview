@@ -22,6 +22,8 @@ pub const FILE: &str = "trust.json";
 
 /// ハッシュの入力の先頭に置く識別子。入力の作り方を変えるときは、版を上げる（古い記録は、取り消された扱いになる）。
 const HASH_TAG: &[u8] = b"mrcr-trust-v1\n";
+/// 規約ファイルの確認の、ハッシュの識別子（観点・指示の確認とは、別の値になるように分ける）。
+const CONV_HASH_TAG: &[u8] = b"mrcr-trust-conv-v1\n";
 
 pub const RECIPES_DIR: &str = ".mrcodereview/recipes";
 pub const INSTRUCTIONS_DIR: &str = ".mrcodereview/instructions";
@@ -31,6 +33,8 @@ pub const INSTRUCTIONS_DIR: &str = ".mrcodereview/instructions";
 pub struct TrustStore {
     /// キー: リポジトリの絶対パス（`hooks::repo_key`）。値: 確認したときの、対象のファイル全体の SHA-256（hex）。
     pub repos: BTreeMap<String, String>,
+    /// 規約ファイル（根の `CLAUDE.md`・`AGENTS.md`）の確認。観点・指示の確認とは別（`conventions` を選んだときだけ見る）。
+    pub conventions: BTreeMap<String, String>,
 }
 
 pub fn path(dir: &Path) -> PathBuf {
@@ -71,6 +75,10 @@ pub fn save(dir: &Path, store: &TrustStore) -> Result<(), String> {
         let _ = std::fs::remove_file(&tmp);
         format!("信頼の記録を置き換えられません（{}）: {e}", p.display())
     })
+}
+
+fn conv_digest(conv: &crate::conventions::Found) -> String {
+    digest(CONV_HASH_TAG, conv.files.iter().map(|(n, t)| (n.clone(), t.as_str())).collect())
 }
 
 /// 1 回の読み込みで得た、確認の対象のファイル。`(id, 内容)` の並びは、いずれも id の昇順。
@@ -116,18 +124,22 @@ impl RepoFiles {
     /// - 読む順番によらず、同じ内容からは、いつも同じ値になる
     /// - 長さを付けるので、パスの末尾と内容の先頭の境目をずらしただけの、別の組み合わせは、別の値になる
     pub fn hash(&self) -> String {
-        let mut entries = self.entries();
-        entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()).then_with(|| a.1.as_bytes().cmp(b.1.as_bytes())));
-        let mut h = Sha256::new();
-        h.update(HASH_TAG);
-        for (p, c) in entries {
-            h.update((p.len() as u64).to_be_bytes());
-            h.update(p.as_bytes());
-            h.update((c.len() as u64).to_be_bytes());
-            h.update(c.as_bytes());
-        }
-        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+        digest(HASH_TAG, self.entries())
     }
+}
+
+/// 識別子のあと、ファイルごとに（パス, 内容）を、長さ付きで並べた SHA-256（hex）。
+fn digest(tag: &[u8], mut entries: Vec<(String, &str)>) -> String {
+    entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()).then_with(|| a.1.as_bytes().cmp(b.1.as_bytes())));
+    let mut h = Sha256::new();
+    h.update(tag);
+    for (p, c) in entries {
+        h.update((p.len() as u64).to_be_bytes());
+        h.update(p.as_bytes());
+        h.update((c.len() as u64).to_be_bytes());
+        h.update(c.as_bytes());
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,6 +163,10 @@ pub struct Gate {
     pub files: RepoFiles,
     pub state: State,
     hash: String,
+    /// 規約ファイル（根の `CLAUDE.md`・`AGENTS.md`）。確認は、`files` とは別（`conventions` を選んだときだけ見る）。
+    pub conv: crate::conventions::Found,
+    pub conv_state: State,
+    conv_hash: String,
 }
 
 impl Gate {
@@ -158,19 +174,25 @@ impl Gate {
     pub fn open(dir: &Path, key: &str, repo: &Path) -> Gate {
         let files = RepoFiles::read(repo);
         let hash = files.hash();
-        let state = if files.is_empty() {
-            State::NoFiles
-        } else {
-            match load(dir) {
-                Err(e) => State::Unreadable(e),
-                Ok(store) => match store.repos.get(key) {
-                    Some(h) if *h == hash => State::Trusted,
+        let conv = crate::conventions::read(repo);
+        let conv_hash = conv_digest(&conv);
+        let store = if files.is_empty() && conv.files.is_empty() { Ok(TrustStore::default()) } else { load(dir) };
+        let judge = |empty: bool, map: fn(&TrustStore) -> &BTreeMap<String, String>, h: &str| -> State {
+            if empty {
+                return State::NoFiles;
+            }
+            match &store {
+                Err(e) => State::Unreadable(e.clone()),
+                Ok(st) => match map(st).get(key) {
+                    Some(x) if x == h => State::Trusted,
                     Some(_) => State::Changed,
                     None => State::NeverConfirmed,
                 },
             }
         };
-        Gate { key: key.to_string(), files, state, hash }
+        let state = judge(files.is_empty(), |s| &s.repos, &hash);
+        let conv_state = judge(conv.files.is_empty(), |s| &s.conventions, &conv_hash);
+        Gate { key: key.to_string(), files, state, hash, conv, conv_state, conv_hash }
     }
 
     /// 読み込んだ対象のファイル全体の SHA-256（hex）。画面に見せた内容と、確認する内容が同じか、突き合わせるのに使う。
@@ -193,10 +215,55 @@ impl Gate {
         Ok(())
     }
 
-    /// 確認を取り消す。記録が無ければ、何もしない。
+    /// 規約ファイルを使ってよいと確認する（この `Gate` が読んだ内容に対して。観点・指示の確認とは別）。
+    pub fn confirm_conventions(&mut self, dir: &Path) -> Result<(), String> {
+        let mut store = load(dir)?;
+        store.conventions.insert(self.key.clone(), self.conv_hash.clone());
+        save(dir, &store)?;
+        self.conv_state = State::Trusted;
+        Ok(())
+    }
+
+    /// 規約ファイルを使ってよいか（読める規約ファイルがあり、確認済み）。
+    pub fn conventions_allowed(&self) -> bool {
+        self.conv_state == State::Trusted
+    }
+
+    /// 規約ファイルの確認のハッシュ（画面に見せた内容と、確認する内容が同じか、突き合わせるのに使う）。
+    pub fn conv_hash(&self) -> &str {
+        &self.conv_hash
+    }
+
+    /// 観点 `conventions` を走らせられない理由（走らせられるときは None）。
+    /// 規約ファイルが無い／読めない、または、確認が済んでいない。
+    pub fn conventions_blocked(&self) -> Option<String> {
+        let how = "使ってよいか確認するには、`mrcr trust` を実行するか、Mac アプリで確認してください";
+        let names = self.conv.describe().join("・");
+        match &self.conv_state {
+            State::NoFiles => Some(crate::conventions::unavailable_reason(&self.conv)),
+            State::Trusted => None,
+            State::NeverConfirmed => Some(format!("規約ファイル（{names}）は、まだ確認していないため、送りません。{how}")),
+            State::Changed => Some(format!("規約ファイル（{names}）は、確認したあとに内容が変わったため、確認が取り消されました。送りません。{how}")),
+            State::Unreadable(e) => Some(format!("規約ファイル（{names}）は、信頼の記録を読めないため、送りません: {e}")),
+        }
+    }
+
+    /// 規約ファイルの確認だけを取り消す（観点・指示の確認は、そのまま）。記録が無ければ、何もしない。
+    pub fn revoke_conventions(dir: &Path, key: &str) -> Result<bool, String> {
+        let mut store = load(dir)?;
+        let had = store.conventions.remove(key).is_some();
+        if had {
+            save(dir, &store)?;
+        }
+        Ok(had)
+    }
+
+    /// 確認を取り消す（観点・指示の確認と、規約ファイルの確認の、両方）。記録が無ければ、何もしない。
     pub fn revoke(dir: &Path, key: &str) -> Result<bool, String> {
         let mut store = load(dir)?;
-        let had = store.repos.remove(key).is_some();
+        let had_recipes = store.repos.remove(key).is_some();
+        let had_conv = store.conventions.remove(key).is_some();
+        let had = had_recipes || had_conv;
         if had {
             save(dir, &store)?;
         }
@@ -423,5 +490,63 @@ mod tests {
         assert!(mine.prompt.contains("旧い観点の本文") && !mine.prompt.contains("新しい観点の本文"));
         let (block, _) = crate::instructions::block_for(&g, &["db/a.sql".to_string()], "ja");
         assert!(block.contains("旧い指示の本文") && !block.contains("新しい指示の本文"), "{block}");
+    }
+
+    #[test]
+    fn the_conventions_have_their_own_confirmation_independent_of_recipes_and_instructions() {
+        let data = Tmp::new("data");
+        let repo = repo_with(&[(".mrcodereview/recipes/bugs.md", "# b\n"), ("CLAUDE.md", "# 規約\n")]);
+        let mut g = Gate::open(&data.0, "/r", &repo.0);
+        assert_eq!((g.state.clone(), g.conv_state.clone()), (State::NeverConfirmed, State::NeverConfirmed));
+        assert!(g.conventions_blocked().unwrap().contains("まだ確認していない") && g.conventions_blocked().unwrap().contains("CLAUDE.md（"));
+        g.confirm(&data.0).unwrap();
+        let g2 = Gate::open(&data.0, "/r", &repo.0);
+        assert_eq!((g2.state.clone(), g2.conv_state.clone()), (State::Trusted, State::NeverConfirmed), "観点の確認だけでは、規約ファイルは確認されない");
+        let mut g3 = g2;
+        g3.confirm_conventions(&data.0).unwrap();
+        assert!(Gate::open(&data.0, "/r", &repo.0).conventions_blocked().is_none());
+        // 規約ファイルの書き換え → 規約の確認だけが取り消される
+        std::fs::write(repo.0.join("CLAUDE.md"), "# 変えた\n").unwrap();
+        let g4 = Gate::open(&data.0, "/r", &repo.0);
+        assert_eq!((g4.state.clone(), g4.conv_state.clone()), (State::Trusted, State::Changed));
+        assert!(g4.conventions_blocked().unwrap().contains("変わった"));
+        // 取り消しは両方
+        assert!(Gate::revoke(&data.0, "/r").unwrap());
+        let g5 = Gate::open(&data.0, "/r", &repo.0);
+        assert_eq!((g5.state, g5.conv_state), (State::NeverConfirmed, State::NeverConfirmed));
+    }
+
+    #[test]
+    fn a_repo_with_only_a_convention_file_has_nothing_to_confirm_for_recipes() {
+        let data = Tmp::new("data");
+        let repo = repo_with(&[("AGENTS.md", "# a\n")]);
+        let g = Gate::open(&data.0, "/r", &repo.0);
+        assert_eq!((g.state.clone(), g.conv_state.clone()), (State::NoFiles, State::NeverConfirmed));
+        assert!(g.allowed(), "観点・指示は、確認するものが無いので、使える");
+        let none = Gate::open(&data.0, "/r", &repo_with(&[]).0);
+        assert!(none.conventions_blocked().unwrap().contains("ありません"));
+    }
+
+    #[test]
+    fn revoking_the_conventions_leaves_the_recipes_confirmation_and_reports_whether_anything_was_removed() {
+        let data = Tmp::new("data");
+        let repo = repo_with(&[(".mrcodereview/recipes/bugs.md", "# b\n"), ("CLAUDE.md", "# 規約\n")]);
+        let mut g = Gate::open(&data.0, "/r", &repo.0);
+        g.confirm(&data.0).unwrap();
+        g.confirm_conventions(&data.0).unwrap();
+        let both = Gate::open(&data.0, "/r", &repo.0);
+        assert_eq!((both.state.clone(), both.conv_state.clone()), (State::Trusted, State::Trusted));
+        assert!(Gate::revoke_conventions(&data.0, "/r").unwrap());
+        let after = Gate::open(&data.0, "/r", &repo.0);
+        assert_eq!((after.state.clone(), after.conv_state.clone()), (State::Trusted, State::NeverConfirmed), "観点・指示の確認は、残る");
+        assert!(after.conventions_blocked().is_some(), "取り消したら、規約ファイルは送れない");
+        assert!(!Gate::revoke_conventions(&data.0, "/r").unwrap(), "記録が無ければ false");
+        // ほかのリポジトリの規約の確認には、及ばない
+        Gate::open(&data.0, "/other", &repo.0).confirm_conventions(&data.0).unwrap();
+        assert!(Gate::revoke_conventions(&data.0, "/r").is_ok());
+        assert_eq!(Gate::open(&data.0, "/other", &repo.0).conv_state, State::Trusted);
+        // 観点・指示の確認を取り消しても、(別の記録の) 規約の確認の取り消しとは独立（revoke は両方）
+        assert!(Gate::revoke(&data.0, "/other").unwrap());
+        assert_eq!(Gate::open(&data.0, "/other", &repo.0).conv_state, State::NeverConfirmed);
     }
 }

@@ -84,6 +84,7 @@ const BUILTIN_JA: &[(&str, &str)] = &[
     ("doc-reality", include_str!("../../../recipes/doc-reality.md")),
     ("doc-steps", include_str!("../../../recipes/doc-steps.md")),
     ("spec", include_str!("../../../recipes/spec.md")),
+    ("conventions", include_str!("../../../recipes/conventions.md")),
 ];
 
 const BUILTIN_EN: &[(&str, &str)] = &[
@@ -103,6 +104,7 @@ const BUILTIN_EN: &[(&str, &str)] = &[
     ("doc-reality", include_str!("../../../recipes/en/doc-reality.md")),
     ("doc-steps", include_str!("../../../recipes/en/doc-steps.md")),
     ("spec", include_str!("../../../recipes/en/spec.md")),
+    ("conventions", include_str!("../../../recipes/en/conventions.md")),
 ];
 
 /// macOS が自動挿入するメニュー項目の既知タイトルと、言語ごとの翻訳先。
@@ -167,6 +169,8 @@ const BUILTIN_TITLE_ALIASES: &[(&str, &str)] = &[
     ("設計書・仕様書との一致", "spec"),
     ("基準の文書との一致", "spec"),
     ("Specification Compliance", "spec"),
+    ("規約への適合", "conventions"),
+    ("Conventions Compliance", "conventions"),
     ("リンター", "lint"),
     ("Linters", "lint"),
 ];
@@ -265,6 +269,7 @@ pub struct Texts {
     pub recipe_title_doc_reality: &'static str,
     pub recipe_title_doc_steps: &'static str,
     pub recipe_title_spec: &'static str,
+    pub recipe_title_conventions: &'static str,
     pub recipe_title_lint: &'static str,
 
     // ── 比較元（snapshot） ──
@@ -499,6 +504,7 @@ impl Texts {
             "doc-reality" => self.recipe_title_doc_reality,
             "doc-steps" => self.recipe_title_doc_steps,
             "spec" => self.recipe_title_spec,
+            "conventions" => self.recipe_title_conventions,
             "lint" => self.recipe_title_lint,
             _ => title,
         }
@@ -876,6 +882,7 @@ pub static TEXTS_JA: Texts = Texts {
     recipe_title_doc_reality: "実在性・最新性の要確認",
     recipe_title_doc_steps: "手順・前提・決定の抜け",
     recipe_title_spec: "設計書・仕様書との一致",
+    recipe_title_conventions: "規約への適合",
     recipe_title_lint: "リンター",
 
     base_uncommitted: "未コミットの変更",
@@ -1097,6 +1104,7 @@ pub static TEXTS_EN: Texts = Texts {
     recipe_title_doc_reality: "Reality & Currency Check",
     recipe_title_doc_steps: "Gaps in Steps, Assumptions & Decisions",
     recipe_title_spec: "Specification Compliance",
+    recipe_title_conventions: "Conventions Compliance",
     recipe_title_lint: "Linters",
 
     base_uncommitted: "Uncommitted changes",

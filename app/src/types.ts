@@ -552,6 +552,17 @@ export interface RepoTrust {
   notes: string[];
   /** いま読んだ内容のハッシュ。確認するときに、画面に見せた内容と同じか、突き合わせる */
   hash: string;
+  /** 規約ファイル（根の CLAUDE.md・AGENTS.md）の確認。観点 conventions を使うときだけ要る、別の確認 */
+  conventions: RepoConventions;
+}
+
+export interface RepoConventions {
+  state: 'no-files' | 'trusted' | 'never-confirmed' | 'changed' | 'unreadable';
+  /** 送るファイルの名前と文字数（例: `CLAUDE.md（120 文字）`） */
+  files: string[];
+  /** 読まなかったファイルと理由（シンボリックリンクなど） */
+  notes: string[];
+  hash: string;
 }
 
 export interface HookStatus {
