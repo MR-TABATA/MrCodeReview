@@ -18,6 +18,12 @@ export const DOC_IDS: readonly string[] = ['doc-core', 'doc-claims', 'doc-realit
 /** 観点 `conventions`（規約への適合）。選んだときだけ、リポジトリの規約ファイルを送る。「すべて選ぶ」・全観点には含めない。設計書の指定は要らない。 */
 export const CONVENTIONS_ID = 'conventions';
 
+/**
+ * 初めて起動したとき（保存した選択が空のとき）に、チェックしておく観点。**観点 `conventions` は含めない**
+ * （選んだときだけ、規約ファイルを送る観点なので、利用者が自分で選ぶまで、チェックしない）。
+ */
+export const initialCheckedIds = (recipes: readonly Recipe[]): string[] => recipes.filter((r) => r.id !== CONVENTIONS_ID).map((r) => r.id);
+
 /** コードの観点（組み込み）。Terraform だけの差分では出さない（インフラの担当に、コードの観点は要らない。見たいときは「すべての観点」）。 */
 export const CODE_IDS: readonly string[] = ['bugs', 'errors', 'security', 'performance', 'tests', 'consistency'];
 

@@ -16,7 +16,7 @@ import type { DurationStats } from './duration';
 import { h } from './dom';
 import { agentConsentSection, newAgentConsent } from './agentconsent';
 import { hookRunRow, hookSection, newHookUi } from './hookview';
-import { CONVENTIONS_ID, DOC_IDS, recipesForDiff } from './recipescope';
+import { CONVENTIONS_ID, DOC_IDS, initialCheckedIds, recipesForDiff } from './recipescope';
 import { batchEstimate, batchSummary, newBatchUi, pickedRecipes, STOPPED, type BatchResult } from './batch';
 import { detailPanel } from './detailview';
 import { findingOrder, isDoneFinding } from './findingorder';
@@ -4036,7 +4036,7 @@ async function boot(): Promise<void> {
 
   await loadRecipes(state.repo || null);
   if (state.checkedRecipeIds.size === 0 && state.recipes.length > 0) {
-    state.checkedRecipeIds = new Set(state.recipes.map((r) => r.id));
+    state.checkedRecipeIds = new Set(initialCheckedIds(state.recipes));
     lsSet(CHECKED_RECIPES_KEY, JSON.stringify([...state.checkedRecipeIds]));
   }
 
