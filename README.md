@@ -272,6 +272,50 @@ No LLM is called and no API key is needed. Recipe files are never modified.
 - **`--ai`** also asks an LLM to look for typos, contradictions and instructions that cannot be carried out. **It calls an external LLM API and costs money** (an API key is required, and the text of the recipe file is sent). Without `--ai`, no LLM is called. The findings are counted as warnings, and findings whose quoted line is not in the file are dropped. In our small test (9 deliberate faults, 3 runs each, `claude-sonnet-5-5`), all faults were found, plus one extra finding (a wording inconsistency that really was in the test text); the faults were obvious ones, so subtle problems are not covered. Treat it as an aid, not a guarantee.
 - In the Mac app, the Angles page lists the repository's recipes with their check results, and has "Edit" (opens the file in the default app) and "Show in Finder".
 
+#### Confirming the repository's recipes and instructions (`mrcr trust`)
+
+The repository's `.mrcodereview/recipes/` (angles) and `.mrcodereview/instructions/` (path-specific instructions) are **not used until you confirm them**, so that angles or instructions placed by someone else cannot enter what is sent to your LLM, with your API key, without your say.
+
+```bash
+mrcr trust            # show the contents and confirm
+mrcr trust --status   # print the state only
+mrcr trust --revoke   # withdraw the confirmation
+mrcr trust --yes      # confirm without asking (for CI, where there is no terminal; after checking the contents)
+```
+
+- Changing a file withdraws the confirmation.
+- Symbolic-link files are not read (so that the contents of a target outside the repository are never sent).
+- **Until you confirm, the repository's angles are skipped with a warning** (the run continues). Angles you already used work as before after `mrcr trust` (`mrcr trust --yes` in CI).
+- The app's Git Hook tab also shows the state, with buttons to confirm and revoke.
+
+#### Path-specific instructions (`.mrcodereview/instructions/`)
+
+Start the file with the paths it applies to. The rest of the body is added to the prompt of the angles you run, only when a file in the diff matches. The number of angles and LLM calls does not change.
+
+```markdown
+<!-- paths: migrations/**, **/*.sql -->
+Check in particular that migrations are written so they can be rolled back.
+```
+
+Put the file at `.mrcodereview/instructions/<name>.md`.
+
+- Globs are relative to the repository root. `*`, `**` and `?` are supported; `{a,b}`, `[abc]` and a leading `!` are not, and produce a warning.
+- An instruction is added to the prompt of **every angle you run** (there is no per-angle setting).
+- One body is limited to 4,000 characters (a provisional value, not measured). A longer instruction is not truncated; it is not used.
+- Using it requires the `mrcr trust` confirmation above.
+
+#### Review against your conventions (`conventions`)
+
+Checks the diff against `CLAUDE.md` / `AGENTS.md` at the repository root. **It reports only what the conventions say**, and every finding quotes both the diff line and the conventions line.
+
+```bash
+mrcr trust                 # first time: confirm the conventions (asked separately from recipes and instructions)
+mrcr review -r conventions
+```
+
+- The convention files are sent in full **only when you pick it** (it is not part of `--all` or the app's first-launch selection).
+- Tried with a real LLM on a small dummy repository (three conventions, deliberately broken): all three were reported. That was one run on obvious violations; accuracy on real code has not been measured.
+
 ---
 
 ## Coding Agent (Claude Code / agy) Integration
