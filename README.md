@@ -20,7 +20,7 @@ Provides both a visual **Mac app (GUI)** and a command-line **CLI tool (`mrcr`)*
 ### Core Experience (GUI & CLI): Review before you commit.
 - **Direct BYOK (Bring Your Own Key)**: Direct communication with the Anthropic API using your local environment variables or macOS Keychain. No middleman relay servers: your diff is sent directly from your machine to the Anthropic API (it is not an offline tool).
 - **Isolated Aspect Reviews**: Instead of generic code reviews, each aspect is executed independently for maximum focus and depth, then bundled into a single report.
-- **Hallucination Detection**: Strictly verifies quoted lines against actual git diffs, automatically labeling them `Evidence found` or `⚠️ Evidence mismatch`.
+- **Hallucination Detection**: Strictly verifies quoted lines against actual git diffs, automatically labeling them `Evidence found` or `⚠️ Evidence mismatch` in the app, and `Verified` or `⚠️ Unverified evidence` in CLI reports. This catches invented citations, not wrong reasoning.
 - **Review History Timeline & Inline Inspection**: Review results appear in the initial screen's timeline grouped by date, and can be expanded inline without page navigation to inspect and triage findings directly.
 - **Pure Rust & Tauri v2**: Ultra-lightweight and fast. Native Apple Silicon support (Developer ID signed & Apple notarized).
 
@@ -180,7 +180,7 @@ mrcr review -r tf-security,tf-replace -l en
 
 ![mrcr review output example](art/review-demo.png)
 
-Each finding cites the exact line in the diff, verified against actual changes (`Verified` vs `Unverified evidence`).
+Each finding cites the exact line in the diff, verified against actual changes (CLI report: `Verified` vs `Unverified evidence`; the app shows `Evidence found` vs `Evidence mismatch`).
 
 ---
 
