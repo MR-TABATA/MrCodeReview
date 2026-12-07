@@ -180,7 +180,7 @@ mrcr review -r tf-security,tf-replace -l en
 
 ![mrcr review の出力例](art/review-demo.png)
 
-指摘ごとに、差分からの引用行が付きます。引用行が実際の差分にあれば `Verified`（根拠あり）、なければ `Unverified evidence`（根拠不一致）と区別されます。
+指摘ごとに、差分からの引用行が付きます。引用行が実際の差分にあれば `根拠あり`、なければ `⚠️ 根拠不一致` と区別されます（コマンドのレポートの表示。`-l en` では `Verified`／`Unverified evidence`。上の画像は `-l en`。画面では「引用（差分に実在）」「引用（この差分には見つからない）」）。ただし、見つかるのは引用の実在であって、指摘の理屈が正しいかどうかは保証しません。
 
 ---
 
