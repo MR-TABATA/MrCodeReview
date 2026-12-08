@@ -3,7 +3,7 @@
 # MrCodeReview
 
 **Review before you commit.**  
-An open-source AI code review tool that inspects your uncommitted git changes aspect-by-aspect (bugs, errors, security, performance, tests, consistency, type invariants, comment accuracy, readability & duplication, Terraform ×5, documents ×5) and verifies citation accuracy to detect hallucinations.
+An open-source AI code review tool that inspects your uncommitted git changes aspect-by-aspect (bugs, errors, security, performance, tests, consistency, type invariants, comment accuracy, readability & duplication, against a spec or your repository conventions ×2, Terraform ×5, documents ×5) and verifies citation accuracy to detect hallucinations.
 
 Provides both a visual **Mac app (GUI)** and a command-line **CLI tool (`mrcr`)**, 100% free with no feature restrictions.
 
