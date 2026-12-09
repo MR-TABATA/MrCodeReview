@@ -20,7 +20,7 @@ Provides both a visual **Mac app (GUI)** and a command-line **CLI tool (`mrcr`)*
 ### Core Experience (GUI & CLI): Review before you commit.
 - **Direct BYOK (Bring Your Own Key)**: Direct communication with the Anthropic API using your local environment variables or macOS Keychain. No middleman relay servers: your diff is sent directly from your machine to the Anthropic API (it is not an offline tool).
 - **Isolated Aspect Reviews**: Instead of generic code reviews, each aspect is executed independently for maximum focus and depth, then bundled into a single report.
-- **Hallucination Detection**: Strictly verifies quoted lines against actual git diffs, automatically labeling them `Evidence found` or `⚠️ Evidence mismatch` in the app, and `Verified` or `⚠️ Unverified evidence` in CLI reports. This catches invented citations, not wrong reasoning.
+- **Hallucination Detection**: Strictly verifies that each quoted line really appears in the body of the actual git diff (header lines such as file names do not count), automatically labeling it `Evidence found` or `⚠️ Evidence mismatch` in the app, and `Verified` or `⚠️ Unverified evidence` in CLI reports. This catches invented citations, not wrong reasoning.
 - **Review History Timeline & Inline Inspection**: Review results appear in the initial screen's timeline grouped by date, and can be expanded inline without page navigation to inspect and triage findings directly.
 - **Pure Rust & Tauri v2**: Ultra-lightweight and fast. Native Apple Silicon support (Developer ID signed & Apple notarized).
 
@@ -28,7 +28,7 @@ Provides both a visual **Mac app (GUI)** and a command-line **CLI tool (`mrcr`)*
 - **Claude Code & Antigravity Plugins**: Official plugins allow you to run reviews (`/mrcr`) and automatically fix findings with database reports (`/mrcr-handoff`) directly from chat interfaces.
 - **Git Hook (Background Review after Commit)**: Run `mrcr hook enable` to automatically review only the commit you just made in the background without blocking commits.
 - **Add Unlimited Custom Angles with Markdown**: Place Markdown files in `.mrcodereview/recipes/` to add unlimited custom review angles for terminal and CI/CD runs.
-- **Fail CI / pre-push by severity (`--fail-on`)**: `mrcr review --fail-on high` exits with code 1 only when a verified finding at or above the threshold (`high` / `medium` / `low`) exists, so low-severity noise does not break your pipeline.
+- **Fail CI / pre-push by severity (`--fail-on`)**: `mrcr review --fail-on high` exits with code 1 only when a verified finding at or above the threshold (`high` / `medium` / `low`) exists, so low-severity noise does not break your pipeline. Every verified finding counts, whether its quote is on an added line or on a removed/context line.
 - **Two-way MCP Server**: Run `mrcr mcp setup` to connect coding agents directly to the local database.
 
 <p align="center">
@@ -181,6 +181,13 @@ mrcr review -r tf-security,tf-replace -l en
 ![mrcr review output example](art/review-demo.png)
 
 Each finding cites the exact line in the diff, verified against actual changes (CLI report: `Verified` vs `Unverified evidence`; the app shows `Evidence found` vs `Evidence mismatch`).
+
+What the check does and does not do:
+
+- **Verified means the quote is in the diff body**: an added, removed, or unchanged (context) line. Diff header lines (file names, `diff --git`, `@@`) do not count. It does not check whether the finding's reasoning is right.
+- **Where the quote is**: when a quote is only on removed or context lines, the CLI report adds a note: `Verified (quote is on a removed or context line, not an added line)`. A change that *removes* a check is naturally quoted on the removed line, so such findings still count as verified, including for `--fail-on`. If any line of a multi-line quote is on an added line, it counts as an added-line match. The same distinction is saved as `evidence_scope` (`added` / `removed_or_context`) in review records and in `--format json`; older records do not have it.
+- **Line numbers** come from where the quote is found in the diff, not from the model's own count (models miscount lines). A quote that exists only on a removed line, or is not found, gets no line number. If the same text is on several added lines, the one nearest to the model's guess is used.
+- The Mac app does not show the added/removed distinction yet; it shows `Evidence found` for both.
 
 ---
 
