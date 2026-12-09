@@ -9,7 +9,7 @@
 import { h } from './dom';
 import { formatWhen, shortCommit } from './historyview';
 import { getAppLang, msg, type Lang } from './i18n';
-import { CODE_IDS, CONVENTIONS_ID, DOC_IDS, TERRAFORM_IDS } from './recipescope';
+import { CODE_IDS, CONVENTIONS_ID, DOC_IDS, isSelectOnly, TARGETED_SECURITY_IDS, TERRAFORM_IDS } from './recipescope';
 import type { HookRun, HookStatus, Recipe, RepoTrust } from './types';
 
 export const INSTALL_CMD = 'brew install mr-tabata/tap/mrcr';
@@ -74,19 +74,20 @@ export const specsToText = (s: { spec: string | null; specs?: string[] }): strin
 /** いま画面にある設計書のパス（無ければ空の配列）。 */
 export const currentSpecs = (st: HookUiState): string[] => parseSpecLines(st.specDraft ?? (st.status ? specsToText(st.status) : ''));
 
-export type RecipeGroupKey = 'code' | 'tf' | 'doc' | 'other';
+export type RecipeGroupKey = 'code' | 'targeted' | 'tf' | 'doc' | 'other';
 
 /** 観点が、どの種類か。分け方は、観点のボタン（recipescope）と同じ。設計書と照合する `spec` は、コードの観点。自分で足した観点は、その他。 */
 export function groupOf(r: Recipe): RecipeGroupKey {
   if (TERRAFORM_IDS.includes(r.id)) return 'tf';
+  if (TARGETED_SECURITY_IDS.includes(r.id)) return 'targeted';
   if (DOC_IDS.includes(r.id)) return 'doc';
   if (CODE_IDS.includes(r.id) || r.id === 'spec') return 'code';
   return r.source === 'builtin' ? 'code' : 'other';
 }
 
-/** 種類ごとにまとめる（コード → Terraform → 文書 → その他の順。空の種類は出さない。種類の中は、渡された順）。 */
+/** 種類ごとにまとめる（コード → 対象を絞ったセキュリティ → Terraform → 文書 → その他の順。空の種類は出さない。種類の中は、渡された順）。 */
 export function groupedRecipes(recipes: Recipe[]): { key: RecipeGroupKey; items: Recipe[] }[] {
-  const order: RecipeGroupKey[] = ['code', 'tf', 'doc', 'other'];
+  const order: RecipeGroupKey[] = ['code', 'targeted', 'tf', 'doc', 'other'];
   return order.map((key) => ({ key, items: recipes.filter((r) => groupOf(r) === key) })).filter((g) => g.items.length > 0);
 }
 
@@ -304,6 +305,7 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
     );
   const groupTexts: Record<RecipeGroupKey, { label: string; desc: string }> = {
     code: { label: m.groupCode, desc: m.groupCodeDesc },
+    targeted: { label: m.groupTargeted, desc: m.groupTargetedDesc },
     tf: { label: m.groupTf, desc: m.groupTfDesc },
     doc: { label: m.groupDoc, desc: m.groupDocDesc },
     other: { label: m.groupOther, desc: m.groupOtherDesc },
@@ -316,9 +318,11 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
   const trustInGroup = groups.some((g) => g.key === 'other');
   const boxes = groups.length
     ? groups.map((g) => {
-        // 観点 conventions は、「すべて選ぶ」に含めない（選んだときだけ、規約ファイルを送るため）
-        const ids = g.items.filter((r) => !onlyRepo(r) && r.id !== CONVENTIONS_ID).map((r) => r.id);
-        const picked = ids.filter((id) => chosen.includes(id)).length;
+        // 選んだときだけ走る観点（conventions・対象を絞ったセキュリティ）は、「すべて選ぶ」に含めない。コミットのたびに走るので、1 つずつ選ぶ
+        const ids = g.items.filter((r) => !onlyRepo(r) && !isSelectOnly(r)).map((r) => r.id);
+        // 件数と「すべて外す」は、その種類が選んだときだけの観点だけでできている（対象を絞ったセキュリティ）ときは、その観点を数える・外す
+        const shown = ids.length > 0 ? ids : g.items.filter((r) => !onlyRepo(r) && r.id !== CONVENTIONS_ID).map((r) => r.id);
+        const picked = shown.filter((id) => chosen.includes(id)).length;
         const t = groupTexts[g.key];
         return h(
           'section',
@@ -329,10 +333,10 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
             'div',
             { class: 'hookgroup-head' },
             h('strong', {}, t.label),
-            h('span', { class: 'muted' }, m.groupCount(picked, ids.length)),
+            h('span', { class: 'muted' }, m.groupCount(picked, shown.length)),
             h('span', { class: 'spacer' }),
-            h('button', { class: 'small', disabled: st.busy || ids.length === 0 || picked === ids.length, onclick: () => act.pick([...chosen, ...ids.filter((id) => !chosen.includes(id))]) }, m.selectAll),
-            h('button', { class: 'small', disabled: st.busy || picked === 0, onclick: () => act.pick(chosen.filter((id) => !ids.includes(id))) }, m.clearAll),
+            h('button', { class: 'small', disabled: st.busy || ids.length === 0 || ids.every((id) => chosen.includes(id)), onclick: () => act.pick([...chosen, ...ids.filter((id) => !chosen.includes(id))]) }, m.selectAll),
+            h('button', { class: 'small', disabled: st.busy || picked === 0, onclick: () => act.pick(chosen.filter((id) => !shown.includes(id))) }, m.clearAll),
           ),
           h('p', { class: 'muted hookgroup-desc' }, t.desc),
           h('div', { class: 'hookgrid' }, ...g.items.map(recipeRow)),

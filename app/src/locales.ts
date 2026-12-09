@@ -75,6 +75,7 @@ export interface Messages {
   // recipeinfo.ts
   recipeSummaryMap: Record<string, string>;
   recipeGroupLlm: string;
+  recipeGroupTargeted: string;
   recipeGroupTool: string;
   recipeBadgeRepo: string;
 
@@ -156,10 +157,12 @@ export interface Messages {
     specPlaceholder: string;
     groupCode: string;
     groupTf: string;
+    groupTargeted: string;
     groupDoc: string;
     groupOther: string;
     groupCodeDesc: string;
     groupTfDesc: string;
+    groupTargetedDesc: string;
     groupDocDesc: string;
     groupOtherDesc: string;
     selectAll: string;
@@ -255,6 +258,7 @@ export interface Messages {
   // recipebar.ts
   recipeBar: {
     groupDocs: string;
+    groupTargetedSecurity: string;
     sectionAspects: string;
     runningLabel: (progress: string) => string;
     selectAngles: string;
@@ -505,6 +509,22 @@ export interface Messages {
     reportBtn: string;
     settingsTitle: string;
     settingsBtn: string;
+    guideTitle: string;
+    guideBtn: string;
+    guide: {
+      heading: string;
+      intro: string;
+      indexLabel: string;
+      toTop: string;
+      colId: string;
+      colFocus: string;
+      details: string;
+      groups: Record<'code' | 'targeted' | 'reference' | 'tf' | 'doc' | 'repo', string>;
+      count: (n: number) => string;
+      repoBadge: string;
+      overrideBadge: string;
+      empty: string;
+    };
     llmHeading: string;
     llmSubtitle: string;
     byokKeyPlaceholder: string;
@@ -778,6 +798,11 @@ export const MESSAGES: Record<Lang, Messages> = {
       bugs: '動かすと壊れる書き方（境界・null・競合など）を探す',
       errors: '握りつぶし・握り損ね・失敗の見落としを探す',
       security: '入力の検証・認証・秘密の扱いなどの穴を探す',
+      'security-web': 'クリックジャッキング・CSRF・セッション・オープンリダイレクト・IDOR などの穴を探す（選んだときだけ）',
+      'security-desktop': 'Webview から OS への経路・IPC の権限・自動更新などの穴を探す（選んだときだけ）',
+      'security-llm': 'プロンプトインジェクション・LLM 出力の無検証な利用・課金枯渇などを探す（選んだときだけ）',
+      'security-oauth': '認可コード・state・nonce・id_token の検証などの穴を探す（選んだときだけ）',
+      'security-auth': 'ユーザー列挙・総当たり・CAPTCHA 突破などの、ログインへの攻撃の穴を探す（選んだときだけ）',
       performance: '無駄な繰り返し・重い処理・N+1 などを探す',
       tests: 'テストが足りない所・弱い検証を探す',
       consistency: '変えた所と、変えていない他の場所の食い違いを探す',
@@ -788,6 +813,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       conventions: 'リポジトリの規約（CLAUDE.md・AGENTS.md）に反する変更を探す',
     },
     recipeGroupLlm: 'LLM でレビュー',
+    recipeGroupTargeted: '対象を絞ったセキュリティ（選んだときだけ）',
     recipeGroupTool: 'LLM を使わない',
     recipeBadgeRepo: 'このリポジトリ',
 
@@ -880,10 +906,12 @@ export const MESSAGES: Record<Lang, Messages> = {
       specPlaceholder: '例:\ndocs/requirements.md\ndocs/design.md',
       groupCode: 'コード',
       groupTf: 'Terraform（tfstate）',
+      groupTargeted: '対象を絞ったセキュリティ',
       groupDoc: '文書',
       groupOther: 'このリポジトリ・自分で足した観点',
       groupCodeDesc: 'コードの変更を見る観点。設計書との照合（spec）も、ここです。',
       groupTfDesc: 'Terraform の変更（.tf など）を見る観点。コードの差分には、要りません。',
+      groupTargetedDesc: '対象が限られるセキュリティの観点。選んだときだけ走ります（初回の選択・すべて選ぶ・--all に含みません）。当てはまる範囲が広い順: Web・パスワード認証・OAuth・LLM アプリ・デスクトップ。',
       groupDocDesc: '文書（README・設計書・構想書など）の変更を見る観点。',
       groupOtherDesc: 'このリポジトリの .mrcodereview/recipes に置いた観点や、自分で足した観点。',
       selectAll: 'すべて選ぶ',
@@ -979,6 +1007,7 @@ export const MESSAGES: Record<Lang, Messages> = {
 
     recipeBar: {
       groupDocs: '文書',
+      groupTargetedSecurity: '対象を絞ったセキュリティ（選んだときだけ）',
       sectionAspects: '観点',
       runningLabel: (progress) => `実行中…${progress}`,
       selectAngles: '観点を選択してください',
@@ -1228,6 +1257,22 @@ export const MESSAGES: Record<Lang, Messages> = {
       reportBtn: 'レポート',
       settingsTitle: '設定（⌘,）',
       settingsBtn: '設定',
+      guideTitle: '観点内容（各観点が何を見るか）',
+      guideBtn: '観点内容',
+      guide: {
+        heading: '観点内容',
+        indexLabel: '目次',
+        toTop: '先頭へ',
+        colId: 'ID',
+        colFocus: '見るもの',
+        details: '詳しく見る',
+        intro: 'README の観点の表と同じ内容です。各行の「詳しく見る」で、観点の本文にある見る項目を開けます。README に無い観点（このリポジトリの観点など）は、本文の最初の 1 行を出します。',
+        groups: { code: '汎用コード', targeted: '対象を絞ったセキュリティ', reference: '基準となる文書と照合する', tf: 'Terraform / HCL', doc: '文書', repo: 'このリポジトリの観点' },
+        count: (n) => `${n} 観点`,
+        repoBadge: 'このリポジトリ',
+        overrideBadge: '上書き',
+        empty: '観点がありません。',
+      },
       llmHeading: 'LLM プロバイダ（BYOK / ローカル設定）',
       llmSubtitle: 'レビュー実行時に使用する LLM モデル・CLI プロバイダを指定します。',
       byokKeyPlaceholder: 'sk-ant-…（Anthropic API キー）',
@@ -1504,6 +1549,11 @@ export const MESSAGES: Record<Lang, Messages> = {
       bugs: 'Find patterns that cause runtime bugs (boundaries, null, concurrency, etc.)',
       errors: 'Find swallowed errors, missed exceptions, and overlooked failures',
       security: 'Find security holes in input validation, auth, and secret handling',
+      'security-web': 'Find clickjacking, CSRF, session, open redirect and IDOR holes (only when selected)',
+      'security-desktop': 'Find webview-to-OS paths, IPC permission and auto-update holes (only when selected)',
+      'security-llm': 'Find prompt injection, unchecked LLM output and billing exhaustion (only when selected)',
+      'security-oauth': 'Find holes in authorization codes, state, nonce and id_token validation (only when selected)',
+      'security-auth': 'Find login attack holes: user enumeration, brute force, CAPTCHA bypass (only when selected)',
       performance: 'Find redundant loops, expensive operations, N+1 queries, etc.',
       tests: 'Find missing test coverage and weak assertions',
       consistency: 'Find inconsistencies between changed parts and untouched code',
@@ -1514,6 +1564,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       conventions: "Find changes that go against the repository's conventions (CLAUDE.md / AGENTS.md)",
     },
     recipeGroupLlm: 'Review with LLM',
+    recipeGroupTargeted: 'Targeted security (only when selected)',
     recipeGroupTool: 'Without LLM',
     recipeBadgeRepo: 'This repo',
 
@@ -1715,10 +1766,12 @@ export const MESSAGES: Record<Lang, Messages> = {
       specPlaceholder: 'e.g.\ndocs/requirements.md\ndocs/design.md',
       groupCode: 'Code',
       groupTf: 'Terraform (tfstate)',
+      groupTargeted: 'Targeted security',
       groupDoc: 'Documents',
       groupOther: 'This repository / your own recipes',
       groupCodeDesc: 'Recipes for code changes. Checking against a spec (spec) is here too.',
       groupTfDesc: 'Recipes for Terraform changes (.tf etc.). Not needed for code-only diffs.',
+      groupTargetedDesc: 'Security recipes for a limited kind of application. They run only when you pick them (not in the first selection, Select all, or --all). Ordered from the widest fit: Web, password auth, OAuth, LLM apps, desktop.',
       groupDocDesc: 'Recipes for changes to documents (README, specs, design notes).',
       groupOtherDesc: 'Recipes placed in .mrcodereview/recipes of this repository, or added by you.',
       selectAll: 'Select all',
@@ -1815,6 +1868,7 @@ export const MESSAGES: Record<Lang, Messages> = {
 
     recipeBar: {
       groupDocs: 'Documents',
+      groupTargetedSecurity: 'Targeted security (only when selected)',
       sectionAspects: 'Aspects',
       runningLabel: (progress) => `Running…${progress}`,
       selectAngles: 'Select review angles',
@@ -1898,6 +1952,16 @@ export const MESSAGES: Record<Lang, Messages> = {
       '例外処理': 'Error Handling',
       security: 'Security',
       'セキュリティ': 'Security',
+      'security-web': 'Security (Web)',
+      'セキュリティ（Web）': 'Security (Web)',
+      'security-desktop': 'Security (Desktop)',
+      'セキュリティ（デスクトップ）': 'Security (Desktop)',
+      'security-llm': 'Security (LLM Apps)',
+      'セキュリティ（LLM アプリ）': 'Security (LLM Apps)',
+      'security-oauth': 'Security (OAuth/OIDC)',
+      'セキュリティ（OAuth・OIDC）': 'Security (OAuth/OIDC)',
+      'security-auth': 'Security (Password Attacks)',
+      'セキュリティ（パスワード認証への攻撃）': 'Security (Password Attacks)',
       performance: 'Performance',
       'パフォーマンス': 'Performance',
       tests: 'Missing Tests',
@@ -2132,6 +2196,22 @@ export const MESSAGES: Record<Lang, Messages> = {
       reportBtn: 'Report',
       settingsTitle: 'Settings (⌘,)',
       settingsBtn: 'Settings',
+      guideTitle: 'Aspect guide (what each aspect looks at)',
+      guideBtn: 'Aspect guide',
+      guide: {
+        heading: 'Aspect guide',
+        indexLabel: 'Contents',
+        toTop: 'Back to top',
+        colId: 'ID',
+        colFocus: 'Focus',
+        details: 'Details',
+        intro: 'What each aspect looks at. It is read from each aspect\'s own text, so a new aspect appears here too.',
+        groups: { code: 'Code', targeted: 'Targeted security', reference: 'Against a reference document', tf: 'Terraform / HCL', doc: 'Documents', repo: 'This repository' },
+        count: (n) => `${n} ${n === 1 ? 'aspect' : 'aspects'}`,
+        repoBadge: 'This repository',
+        overrideBadge: 'Overridden',
+        empty: 'No aspects.',
+      },
       llmHeading: 'LLM Provider (BYOK / Local Settings)',
       llmSubtitle: 'Select the LLM model or CLI provider used for reviews.',
       byokKeyPlaceholder: 'sk-ant-… (Anthropic API Key)',

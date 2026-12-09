@@ -272,6 +272,13 @@ describe('観点のグルーピング', () => {
     expect(groupOf(recipe('bugs', { source: 'repo' }))).toBe('code');
   });
 
+  it('対象を絞ったセキュリティは、コードの次の独立した種類。中は、広く当てはまる順', () => {
+    const list = [recipe('security-desktop'), recipe('bugs'), recipe('security-web'), recipe('tf-state'), recipe('security-auth')];
+    const g = groupedRecipes(list);
+    expect(g.map((x) => x.key)).toEqual(['code', 'targeted', 'tf']);
+    expect(groupOf(recipe('security-llm'))).toBe('targeted');
+  });
+
   it('groupedRecipes: コード → Terraform → 文書 → その他の順。空の種類は出さない', () => {
     const g = groupedRecipes(ALL);
     expect(g.map((x) => x.key)).toEqual(['code', 'tf', 'doc', 'other']);
@@ -603,6 +610,46 @@ describe('規約ファイル（観点 conventions）の確認', () => {
     const last = picks[picks.length - 1];
     expect(last).toContain('bugs');
     expect(last).not.toContain('conventions');
+  });
+
+  describe('対象を絞ったセキュリティ（opt-in）は「すべて選ぶ」に含めない', () => {
+    const TARGETED = ['security-web', 'security-desktop', 'security-llm', 'security-oauth', 'security-auth'];
+    const withTargeted = [recipe('bugs'), recipe('errors'), ...TARGETED.map((id) => recipe(id, { opt_in: true }))];
+    const groupBtn = (el: HTMLElement, group: string, label: string): HTMLButtonElement =>
+      [...el.querySelectorAll<HTMLButtonElement>(`.hookgroup-${group} .hookgroup-head button`)].find((b) => b.textContent === label)!;
+    const btn = (el: HTMLElement, label: string): HTMLButtonElement => groupBtn(el, 'targeted', label);
+
+    it('その種類の「すべて選ぶ」は押せない（5 観点が、コミットのたびに走るのを防ぐ）。1 つずつは選べる', () => {
+      const picked: string[][] = [];
+      const el = hookSection(ui({ draft: ['bugs'] }), true, withTargeted, { ...noop, pick: (r) => picked.push(r) }, 'ja');
+      expect(btn(el, 'すべて選ぶ').disabled).toBe(true);
+      const row = [...el.querySelectorAll<HTMLElement>('.hookgroup-targeted .hookrecipe')].find((l) => l.textContent?.includes('security-llm'))!;
+      const cb = row.querySelector('input')!;
+      expect(cb.disabled).toBe(false);
+      cb.checked = true;
+      cb.dispatchEvent(new Event('change'));
+      expect(picked[0]).toEqual(['bugs', 'security-llm']);
+    });
+
+    it('件数はその種類の観点を数え、選んであれば「すべて外す」で外せる（コードの選択はそのまま）', () => {
+      const picked: string[][] = [];
+      const el = hookSection(ui({ draft: ['bugs', 'security-web', 'security-auth'] }), true, withTargeted, { ...noop, pick: (r) => picked.push(r) }, 'ja');
+      expect(el.querySelector('.hookgroup-targeted .hookgroup-head')?.textContent).toContain('2 / 5 選択中');
+      expect(btn(el, 'すべて外す').disabled).toBe(false);
+      btn(el, 'すべて外す').click();
+      expect(picked[0]).toEqual(['bugs']);
+      const none = hookSection(ui({ draft: ['bugs'] }), true, withTargeted, noop, 'ja');
+      expect(btn(none, 'すべて外す').disabled).toBe(true);
+    });
+
+    it('ほかの種類の「すべて選ぶ」も、opt-in の観点を足さない（印のある自作の観点を含む）', () => {
+      const picked: string[][] = [];
+      const mine = recipe('mine-web', { source: 'repo', opt_in: true });
+      const el = hookSection(ui({ draft: [] }), true, [...withTargeted, mine, recipe('tf-state')], { ...noop, pick: (r) => picked.push(r) }, 'ja');
+      groupBtn(el, 'code', 'すべて選ぶ').click();
+      expect(picked[0]).toEqual(['bugs', 'errors']);
+      expect(picked[0].some((id) => id.startsWith('security-') || id === 'mine-web')).toBe(false);
+    });
   });
 
   it('確認の枠は、観点の一覧の「コード」の種類の中に出る', () => {

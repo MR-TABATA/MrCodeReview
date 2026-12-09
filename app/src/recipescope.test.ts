@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DOC_IDS, initialCheckedIds, recipesForDiff } from './recipescope';
+import { DOC_IDS, initialCheckedIds, isSelectOnly, recipesForDiff, TARGETED_SECURITY_IDS } from './recipescope';
 import type { Recipe } from './types';
 
 const r = (id: string, kind: 'llm' | 'tool' = 'llm'): Recipe => ({ id, title: id, source: 'builtin', prompt: '', kind });
@@ -67,5 +67,32 @@ describe('initialCheckedIds（初めて起動したときに、チェックし�
     expect(got).toContain('lint');
     expect(got).not.toContain('conventions');
     expect(got.length).toBe(list.length - 1);
+  });
+});
+
+describe('対象を絞ったセキュリティ（opt-in）', () => {
+  const opt = (id: string): Recipe => ({ ...r(id), opt_in: true });
+  const targeted = TARGETED_SECURITY_IDS.map(opt);
+
+  it('並びは、当てはまる範囲が広い順（Web → パスワード認証 → OAuth → LLM → デスクトップ）', () => {
+    expect(TARGETED_SECURITY_IDS).toEqual(['security-web', 'security-auth', 'security-oauth', 'security-llm', 'security-desktop']);
+  });
+
+  it('初回のチェックにも「すべて選ぶ」にも含めない（conventions と同じ。CLI の --all と揃える）', () => {
+    const list = [r('bugs'), r('security'), ...targeted, r('conventions')];
+    expect(initialCheckedIds(list)).toEqual(['bugs', 'security']);
+    expect(list.filter((x) => !isSelectOnly(x)).map((x) => x.id)).toEqual(['bugs', 'security']);
+  });
+
+  it('リポジトリ側の opt-in の観点も、印があれば同じに外す', () => {
+    const mine: Recipe = { ...r('mine'), source: 'repo', opt_in: true };
+    expect(initialCheckedIds([r('bugs'), mine])).toEqual(['bugs']);
+  });
+
+  it('Terraform だけの差分では、コードの観点と同じく隠す。コードの差分では出す', () => {
+    const list = [...CODE.map((id) => r(id)), ...TF.map((id) => r(id)), ...targeted];
+    const got = (files: string[]): string[] => recipesForDiff(list, files.map((path) => ({ path }))).map((x) => x.id);
+    expect(got(['infra/main.tf'])).toEqual(TF);
+    expect(got(['src/a.ts'])).toEqual([...CODE, ...TARGETED_SECURITY_IDS]);
   });
 });

@@ -10,6 +10,8 @@ export interface Recipe {
   kind: 'llm' | 'tool';
   /** 基準文書（設計書・仕様書）を参照する観点か */
   needs_spec?: boolean;
+  /** `<!-- opt-in -->` の観点。選んだときだけ走る（初回のチェック・「すべて選ぶ」・`--all` に含めない） */
+  opt_in?: boolean;
 }
 
 /** ボタンにするレシピと、気づいてほしいこと（設定の間違いなど）。 */
