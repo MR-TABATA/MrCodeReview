@@ -2760,7 +2760,9 @@ mod tests {
         assert_eq!(t, vec!["fix", "wait"]);
         let text = triage::handoff_text(&reloaded, &t, "MrCodeReview");
         assert!(text.contains("## 直す"));
-        assert!(text.contains(&format!("場所: {}:1", reloaded.findings[0].file)));
+        // 行番号は、モデルの申告（モックは 1）ではなく、引用が見つかった行から求める
+        let line = reloaded.findings[0].line.expect("追加行で一致した指摘は、行番号を持つ");
+        assert!(text.contains(&format!("場所: {}:{}", reloaded.findings[0].file, line)));
         assert!(text.contains("## 今回は直さない"));
         assert!(text.contains("根拠不一致の見本"), "待ちの見出しが入る");
         assert!(!text.contains("引用: eval(request.body.code)"), "待ちの中身は依頼に入れない");

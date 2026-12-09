@@ -116,7 +116,13 @@ impl CliReviewReport {
             }
 
             for f in &res.findings {
-                let verified_mark = if f.verified { c.report_verified } else { c.report_unverified };
+                let verified_mark = if !f.verified {
+                    c.report_unverified
+                } else if f.evidence_scope == Some(crate::findings::EvidenceScope::RemovedOrContext) {
+                    c.report_verified_removed
+                } else {
+                    c.report_verified
+                };
 
                 let line_info = f
                     .line
@@ -208,6 +214,40 @@ mod tests {
         }
         let empty = CliReviewReport { results: vec![], ..sample(true) };
         assert!(!has_japanese(&empty.to_markdown_lang(Lang::En)));
+    }
+
+    #[test]
+    fn report_tells_added_removed_or_context_and_unverified_findings_apart() {
+        use crate::findings::EvidenceScope;
+        let mk = |verified: bool, scope: Option<EvidenceScope>| Finding {
+            file: "a.rs".into(),
+            severity: "high".into(),
+            verified,
+            evidence_scope: scope,
+            ..Default::default()
+        };
+        let mut r = sample(true);
+        r.results[0].findings = vec![
+            mk(true, Some(EvidenceScope::Added)),
+            mk(true, Some(EvidenceScope::RemovedOrContext)),
+            mk(false, None),
+        ];
+        let ja = r.to_markdown();
+        assert!(ja.contains("(根拠あり)"), "追加行: 注記なし");
+        assert!(ja.contains("(根拠あり（引用は削除行・文脈行。追加行ではない）)"), "削除行・文脈行: 注記つき");
+        assert!(ja.contains("(⚠️ 根拠不一致（ハルシネーションの可能性あり）)"));
+        let en = r.to_markdown_lang(Lang::En);
+        assert!(en.contains("(Verified)"));
+        assert!(en.contains("(Verified (quote is on a removed or context line, not an added line))"));
+        assert!(en.contains("Unverified evidence"));
+        assert!(!has_japanese(&en), "英語の報告に日本語が残らない: {en}");
+        // 追加行の指摘に、削除行・文脈行の注記が混ざらない
+        let only_added = {
+            let mut x = sample(true);
+            x.results[0].findings = vec![mk(true, Some(EvidenceScope::Added))];
+            x.to_markdown()
+        };
+        assert!(!only_added.contains("削除行・文脈行"));
     }
 
     #[test]

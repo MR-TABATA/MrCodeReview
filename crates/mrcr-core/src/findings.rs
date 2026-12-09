@@ -7,6 +7,17 @@ use crate::snapshot::FileDiff;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// 引用（evidence）が、差分のどの種類の行に見つかったか。`verified` が true のときだけ付く。
+/// 古い記録（この項目を持たない）は None。表示の注記にだけ使う。`--fail-on` の数え方には関わらない（根拠が一致した指摘は、すべて数える）。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceScope {
+    /// 引用が、追加行（新しい側にだけある行）にある。
+    Added,
+    /// 引用が、追加行には無く、削除行か文脈行（変わらない行）にある。「検証を削った」のような指摘は、削除行を引用するのが自然。
+    RemovedOrContext,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Finding {
     pub file: String,
@@ -16,8 +27,12 @@ pub struct Finding {
     pub detail: String,
     pub evidence: String,
     /// evidence が、その file の差分に実際にあるか。
+    /// 意味は「本文（追加・削除・文脈の行）のどこかにある」。差分のヘッダー行だけにある引用は一致にしない。
     #[serde(default)]
     pub verified: bool,
+    /// `verified` が true のとき、引用が見つかった行の種類。古い記録は None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_scope: Option<EvidenceScope>,
     /// linter の規則名（ツール実行型の指摘だけ）。LLM の指摘は None。
     #[serde(default)]
     pub rule: Option<String>,
@@ -85,6 +100,7 @@ pub fn parse(text: &str) -> Result<Vec<Finding>, String> {
             detail: str_field(f, "detail"),
             evidence: str_field(f, "evidence"),
             verified: false,
+            evidence_scope: None,
             rule: Some(str_field(f, "rule")).filter(|r| !r.is_empty()),
             spec_quote: Some(str_field(f, "spec_quote")).filter(|s| !s.is_empty()),
             spec_verified: None,
@@ -125,6 +141,7 @@ pub struct Blocking {
 /// しきい値以上の指摘を数える。
 ///
 /// - 数えるのは `verified`（根拠一致）の指摘だけ。根拠不一致（幻覚の疑い）の指摘では止めない。
+///   引用が追加行か、削除行・文脈行かは問わない（`evidence_scope` は数え方に関わらない）。
 /// - 重大度が 3 段階以外（`critical` など）の指摘は `low` として数え、その値を `unknown_severities` に集める
 ///   （根拠不一致の指摘の値も集める。重大度の語彙がずれたことに気づけるように）。
 ///   空の重大度は、`parse` が `low` にしているので、ここには来ない。
@@ -138,6 +155,8 @@ pub fn blocking<'a>(findings: impl IntoIterator<Item = &'a Finding>, threshold: 
             }
             Severity::Low
         });
+        // 引用が追加行か、削除行・文脈行かは問わない。「検証や認可チェックを消した」指摘は、削除行を引用するのが自然で、
+        // それを数えないと、重大な指摘が CI を止めずに素通りする（`evidence_scope` は表示の注記にだけ使う）
         if f.verified && sev >= threshold {
             out.count += 1;
         }
@@ -150,22 +169,173 @@ pub(crate) fn same_file(finding: &str, path: &str) -> bool {
     !f.is_empty() && (f == path || path.ends_with(&format!("/{f}")) || f.ends_with(&format!("/{path}")))
 }
 
-/// 引用（evidence）が、その指摘のファイルの差分に含まれているかを確かめ、`verified` を埋める。
-pub fn verify(findings: &mut [Finding], files: &[FileDiff]) {
-    for f in findings.iter_mut() {
-        let ev = f.evidence.trim();
-        // `utils.ts` のように、同名のファイルが複数ありうる指摘は、どれか 1 つに引用があれば根拠あり
-        // （最初に見つかった 1 つだけと照合すると、別のファイルへの指摘を、根拠不一致と誤判定する）
-        f.verified = !ev.is_empty()
-            && files
-                .iter()
-                .filter(|d| same_file(&f.file, &d.path))
-                .any(|d| contains_evidence(&d.text, ev));
+/// 差分の本文の 1 行。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Added,
+    Removed,
+    Context,
+}
+
+struct DiffLine<'a> {
+    kind: Kind,
+    /// 先頭の `+` `-` ` ` を外した本文。
+    text: &'a str,
+    /// 新しい側の行番号（追加行・文脈行）。削除行と、差分の形でない文字列は None。
+    new_no: Option<u32>,
+}
+
+/// `@@ -a,b +c,d @@` の `c`（新しい側の先頭行）。
+fn hunk_new_start(header: &str) -> u32 {
+    header
+        .split_whitespace()
+        .find_map(|t| t.strip_prefix('+'))
+        .and_then(|t| t.split(',').next())
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(1)
+}
+
+/// ファイル 1 つの差分から、本文の行（追加・削除・文脈）だけを取り出す。ヘッダー行（`diff --git`・`index`・`---`・`+++`・`@@`）は含めない。
+/// 差分の形でない文字列（`@@` が 1 つも無い）は、全体を追加行として扱う（行番号は付けない）。
+fn body_lines(text: &str) -> Vec<DiffLine<'_>> {
+    let mut out = Vec::new();
+    let mut in_hunk = false;
+    let mut saw_hunk = false;
+    let mut new_no: u32 = 1;
+    for raw in text.lines() {
+        if raw.starts_with("@@") {
+            in_hunk = true;
+            saw_hunk = true;
+            new_no = hunk_new_start(raw);
+            continue;
+        }
+        if raw.starts_with("diff --git ") {
+            in_hunk = false;
+            continue;
+        }
+        if !in_hunk || raw.starts_with('\\') {
+            continue;
+        }
+        if let Some(t) = raw.strip_prefix('+') {
+            out.push(DiffLine { kind: Kind::Added, text: t, new_no: Some(new_no) });
+            new_no += 1;
+        } else if let Some(t) = raw.strip_prefix('-') {
+            out.push(DiffLine { kind: Kind::Removed, text: t, new_no: None });
+        } else {
+            out.push(DiffLine { kind: Kind::Context, text: raw.strip_prefix(' ').unwrap_or(raw), new_no: Some(new_no) });
+            new_no += 1;
+        }
+    }
+    if !saw_hunk {
+        return text.lines().map(|t| DiffLine { kind: Kind::Added, text: t, new_no: None }).collect();
+    }
+    out
+}
+
+/// 引用の 1 行（前後の空白を除いたもの）が、差分の 1 行に含まれるか。
+/// 引用に差分の記号（`+` `-`）が付いていても通す（先頭の 1 文字を外した形も試す）。
+fn line_matches(dl: &DiffLine<'_>, e: &str) -> bool {
+    let t = dl.text.trim();
+    if t.contains(e) {
+        return true;
+    }
+    match e.strip_prefix(['+', '-']) {
+        Some(rest) => {
+            let rest = rest.trim();
+            !rest.is_empty() && t.contains(rest)
+        }
+        None => false,
     }
 }
 
-fn contains_evidence(diff_text: &str, ev: &str) -> bool {
-    diff_text.contains(ev) || ev.lines().map(str::trim).filter(|l| !l.is_empty()).all(|l| diff_text.contains(l))
+/// 引用が見つかった場所。
+struct EvidenceHit {
+    scope: EvidenceScope,
+    /// 新しい側の行番号。追加行と文脈行で求まる。削除行・差分の形でない文字列は None。
+    line: Option<u32>,
+}
+
+/// 1 ファイルの差分で、引用（複数行なら各行）を探す。各行は、連続していなくてよい。
+/// 全行が本文のどこかにあることが前提（1 行でも無ければ None）。そのうえで、
+/// 追加行に当たる行が 1 行でもあれば `Added`（引用が新しいコードに触れている）。全行が削除行・文脈行だけなら `RemovedOrContext`。
+/// 行番号は、追加行に当たった最初の引用行から求める。同じ文言が複数の追加行にあるときは、`claimed`（モデルの申告）に近いものを選ぶ。
+/// `RemovedOrContext` のときは、最初の引用行が文脈行（新しい側の行番号がある）なら、その行。削除行だけなら None。
+fn locate_in_file(lines: &[DiffLine<'_>], ev_lines: &[&str], claimed: Option<u32>) -> Option<EvidenceHit> {
+    // 引用の行ごとの、追加行の新しい側の行番号（差分の形でない文字列では None が入る）
+    let mut added_by_line: Vec<Vec<Option<u32>>> = Vec::new();
+    // 最初の引用行が当たった行の種類と行番号（削除行より文脈行を優先する）
+    let mut first_any: Option<(Kind, Option<u32>)> = None;
+    for (i, e) in ev_lines.iter().enumerate() {
+        let mut found_any = false;
+        let mut added: Vec<Option<u32>> = Vec::new();
+        for dl in lines.iter().filter(|dl| line_matches(dl, e)) {
+            found_any = true;
+            if i == 0 && (first_any.is_none() || (dl.kind != Kind::Removed && first_any.map(|(k, _)| k) == Some(Kind::Removed))) {
+                first_any = Some((dl.kind, dl.new_no));
+            }
+            if dl.kind == Kind::Added {
+                added.push(dl.new_no);
+            }
+        }
+        if !found_any {
+            return None;
+        }
+        added_by_line.push(added);
+    }
+    if let Some(hits) = added_by_line.iter().find(|h| !h.is_empty()) {
+        let line = match claimed {
+            Some(c) => hits.iter().copied().flatten().min_by_key(|n| n.abs_diff(c)),
+            None => hits.iter().copied().flatten().next(),
+        };
+        return Some(EvidenceHit { scope: EvidenceScope::Added, line });
+    }
+    let line = match first_any {
+        Some((Kind::Context, n)) => n,
+        _ => None,
+    };
+    Some(EvidenceHit { scope: EvidenceScope::RemovedOrContext, line })
+}
+
+/// 引用（evidence）が、その指摘のファイルの差分の本文にあるかを確かめ、`verified`・`evidence_scope`・`line` を埋める。
+///
+/// - 一致: `verified` = true。引用が追加行にあれば `Added`、削除行・文脈行にだけあれば `RemovedOrContext`。
+///   差分のヘッダー行（ファイル名など）だけにある引用は、一致にしない。
+/// - 行番号は、モデルの申告ではなく、引用が見つかった行から求める（モデルは差分から行を数え間違える）。
+///   削除行にだけあるとき・一致しないときは、行番号を出さない。
+pub fn verify(findings: &mut [Finding], files: &[FileDiff]) {
+    for f in findings.iter_mut() {
+        let ev_lines: Vec<&str> = f.evidence.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        // `utils.ts` のように、同名のファイルが複数ありうる指摘は、どれか 1 つに引用があれば根拠あり
+        // （最初に見つかった 1 つだけと照合すると、別のファイルへの指摘を、根拠不一致と誤判定する）。
+        // 追加行で見つかるファイルがあれば、それを優先する。
+        let mut best: Option<EvidenceHit> = None;
+        if !ev_lines.is_empty() {
+            for d in files.iter().filter(|d| same_file(&f.file, &d.path)) {
+                let lines = body_lines(&d.text);
+                if let Some(hit) = locate_in_file(&lines, &ev_lines, f.line) {
+                    let better = match &best {
+                        None => true,
+                        Some(b) => b.scope == EvidenceScope::RemovedOrContext && hit.scope == EvidenceScope::Added,
+                    };
+                    if better {
+                        best = Some(hit);
+                    }
+                }
+            }
+        }
+        match best {
+            Some(h) => {
+                f.verified = true;
+                f.evidence_scope = Some(h.scope);
+                f.line = h.line;
+            }
+            None => {
+                f.verified = false;
+                f.evidence_scope = None;
+                f.line = None;
+            }
+        }
+    }
 }
 
 /// 設計書からの引用（spec_quote）が、基準文書の本文に実在するかを確かめ、`spec_verified` を埋める。
@@ -525,5 +695,210 @@ mod tests {
         let f: Finding = serde_json::from_str(old).unwrap();
         assert_eq!(f.spec_source, None);
         assert!(!serde_json::to_string(&f).unwrap().contains("spec_source"));
+    }
+}
+
+#[cfg(test)]
+mod evidence_scope_tests {
+    use super::*;
+
+    /// デモのリポジトリと同じ形の差分（`git diff` の出力）。新しい側の行: 6 = `def list_users`、8 = `return db.query`、11 = `def delete_user`（文脈）、12 = `DELETE`。
+    const DEMO: &str = "diff --git a/app/users.py b/app/users.py
+index 1111111..2222222 100644
+--- a/app/users.py
++++ b/app/users.py
+@@ -3,9 +3,10 @@
+ log = logging.getLogger(\"users\")
+ 
+ 
+-def list_users(db, page=1):
++def list_users(db):
++    # simpler: return everyone
++    return db.query(\"SELECT id, name FROM users WHERE deleted_at IS NULL\")
+ 
+ 
+ def delete_user(db, user_id):
+-    db.execute(\"UPDATE users SET deleted_at = now() WHERE id = ?\", user_id)
++    db.execute(\"DELETE FROM users WHERE id = ?\", user_id)
+";
+
+    fn demo() -> Vec<FileDiff> {
+        vec![FileDiff { path: "app/users.py".into(), bytes: DEMO.len(), text: DEMO.into() }]
+    }
+
+    fn check(evidence: &str, claimed: Option<u32>) -> Finding {
+        let mut v = vec![Finding { file: "app/users.py".into(), line: claimed, severity: "high".into(), evidence: evidence.into(), ..Default::default() }];
+        verify(&mut v, &demo());
+        v.remove(0)
+    }
+
+    #[test]
+    fn quote_on_an_added_line_is_added_and_the_line_comes_from_its_position() {
+        // モデルの申告（7）は、1 行ずれている。実際は 8 行目
+        let f = check("return db.query(\"SELECT id, name FROM users WHERE deleted_at IS NULL\")", Some(7));
+        assert!(f.verified);
+        assert_eq!(f.evidence_scope, Some(EvidenceScope::Added));
+        assert_eq!(f.line, Some(8));
+        let f = check("db.execute(\"DELETE FROM users WHERE id = ?\", user_id)", Some(11));
+        assert_eq!((f.verified, f.evidence_scope, f.line), (true, Some(EvidenceScope::Added), Some(12)));
+    }
+
+    #[test]
+    fn quote_on_a_removed_line_is_matched_but_not_added_and_has_no_line() {
+        let f = check("db.execute(\"UPDATE users SET deleted_at = now() WHERE id = ?\", user_id)", Some(12));
+        assert!(f.verified, "削除行の引用は、根拠不一致（幻覚）にはしない");
+        assert_eq!(f.evidence_scope, Some(EvidenceScope::RemovedOrContext));
+        assert_eq!(f.line, None, "削除行は、新しい側の行番号を持たない");
+    }
+
+    #[test]
+    fn quote_on_a_context_line_is_not_added_and_keeps_its_new_side_line() {
+        let f = check("def delete_user(db, user_id):", None);
+        assert_eq!((f.verified, f.evidence_scope, f.line), (true, Some(EvidenceScope::RemovedOrContext), Some(11)));
+    }
+
+    #[test]
+    fn header_lines_are_not_evidence() {
+        for ev in ["+++ b/app/users.py", "--- a/app/users.py", "diff --git a/app/users.py b/app/users.py", "index 1111111..2222222 100644"] {
+            let f = check(ev, Some(1));
+            assert!(!f.verified, "ヘッダー行だけにある引用は一致にしない: {ev}");
+            assert_eq!((f.evidence_scope, f.line), (None, None));
+        }
+    }
+
+    #[test]
+    fn a_quote_that_is_not_in_the_diff_is_unverified_and_the_claimed_line_is_dropped() {
+        let f = check("eval(request.body.code)", Some(5));
+        assert_eq!((f.verified, f.evidence_scope, f.line), (false, None, None));
+        let f = check("", Some(5));
+        assert_eq!((f.verified, f.line), (false, None));
+    }
+
+    #[test]
+    fn a_quote_with_the_diff_marker_still_matches_the_added_line() {
+        let f = check("+    db.execute(\"DELETE FROM users WHERE id = ?\", user_id)", None);
+        assert_eq!((f.verified, f.evidence_scope, f.line), (true, Some(EvidenceScope::Added), Some(12)));
+    }
+
+    #[test]
+    fn multi_line_quote_is_added_when_any_line_is_on_an_added_line() {
+        // 2 行とも追加行（連続していなくてもよい）
+        let f = check("def list_users(db):\n    return db.query(\"SELECT id, name FROM users WHERE deleted_at IS NULL\")", None);
+        assert_eq!((f.verified, f.evidence_scope, f.line), (true, Some(EvidenceScope::Added), Some(6)));
+        // 追加行を 1 行でも含めば、追加行の一致（文脈行を含むだけで、追加行の指摘が「追加行ではない」扱いにならない）
+        let f = check("def list_users(db):\ndef delete_user(db, user_id):", None);
+        assert_eq!((f.verified, f.evidence_scope, f.line), (true, Some(EvidenceScope::Added), Some(6)));
+        // 文脈行が先で、追加行が後でも、追加行の一致。行番号は、追加行に当たった引用行から求める
+        let f = check("def delete_user(db, user_id):\n    db.execute(\"DELETE FROM users WHERE id = ?\", user_id)", None);
+        assert_eq!((f.verified, f.evidence_scope, f.line), (true, Some(EvidenceScope::Added), Some(12)));
+        // 削除行と文脈行だけなら、追加行の一致ではない
+        let f = check("def delete_user(db, user_id):\n    db.execute(\"UPDATE users SET deleted_at = now() WHERE id = ?\", user_id)", None);
+        assert_eq!((f.verified, f.evidence_scope), (true, Some(EvidenceScope::RemovedOrContext)));
+        // 1 行でも、本文に無ければ不一致
+        let f = check("def list_users(db):\neval(x)", None);
+        assert!(!f.verified);
+    }
+
+    #[test]
+    fn same_text_on_several_added_lines_picks_the_one_nearest_to_the_claim() {
+        let text = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,0 +1,30 @@\n+foo();\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+foo();\n";
+        let files = vec![FileDiff { path: "a.rs".into(), bytes: text.len(), text: text.into() }];
+        let at = |claimed: Option<u32>| {
+            let mut v = vec![Finding { file: "a.rs".into(), line: claimed, evidence: "foo();".into(), ..Default::default() }];
+            verify(&mut v, &files);
+            v[0].line
+        };
+        assert_eq!(at(Some(28)), Some(30), "申告に近い方");
+        assert_eq!(at(Some(2)), Some(1));
+        assert_eq!(at(None), Some(1), "申告が無ければ最初の 1 件");
+    }
+
+    #[test]
+    fn a_new_file_diff_has_every_line_added_with_line_numbers() {
+        let text = crate::snapshot::new_file_diff("n.rs", b"fn a() {}\nfn b() {}\n", false);
+        let files = vec![FileDiff { path: "n.rs".into(), bytes: text.len(), text }];
+        let mut v = vec![Finding { file: "n.rs".into(), line: Some(1), evidence: "fn b() {}".into(), ..Default::default() }];
+        verify(&mut v, &files);
+        assert_eq!((v[0].verified, v[0].evidence_scope, v[0].line), (true, Some(EvidenceScope::Added), Some(2)));
+    }
+
+    #[test]
+    fn a_deleted_file_only_has_removed_lines() {
+        let text = "diff --git a/d.rs b/d.rs\ndeleted file mode 100644\n--- a/d.rs\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-fn a() {}\n-fn b() {}\n".to_string();
+        let files = vec![FileDiff { path: "d.rs".into(), bytes: text.len(), text }];
+        let mut v = vec![Finding { file: "d.rs".into(), line: Some(1), evidence: "fn b() {}".into(), ..Default::default() }];
+        verify(&mut v, &files);
+        assert_eq!((v[0].verified, v[0].evidence_scope, v[0].line), (true, Some(EvidenceScope::RemovedOrContext), None));
+    }
+
+    #[test]
+    fn text_that_is_not_a_diff_is_treated_as_added_without_line_numbers() {
+        let files = vec![FileDiff { path: "a.md".into(), bytes: 10, text: "just text\nmore text\n".into() }];
+        let mut v = vec![Finding { file: "a.md".into(), line: Some(9), evidence: "more text".into(), ..Default::default() }];
+        verify(&mut v, &files);
+        assert_eq!((v[0].verified, v[0].evidence_scope, v[0].line), (true, Some(EvidenceScope::Added), None));
+    }
+
+    #[test]
+    fn an_old_record_without_the_field_still_loads_and_none_is_not_written() {
+        let old = r#"{"file":"a","line":3,"severity":"high","title":"t","detail":"d","evidence":"e","verified":true}"#;
+        let f: Finding = serde_json::from_str(old).unwrap();
+        assert_eq!((f.verified, f.evidence_scope), (true, None));
+        assert!(!serde_json::to_string(&f).unwrap().contains("evidence_scope"));
+        let mut g = f.clone();
+        g.evidence_scope = Some(EvidenceScope::RemovedOrContext);
+        let j = serde_json::to_string(&g).unwrap();
+        assert!(j.contains("\"evidence_scope\":\"removed_or_context\""));
+        assert_eq!(serde_json::from_str::<Finding>(&j).unwrap().evidence_scope, Some(EvidenceScope::RemovedOrContext));
+    }
+
+    #[test]
+    fn fail_on_counts_every_verified_finding_whatever_line_the_quote_is_on() {
+        let mk = |verified: bool, scope: Option<EvidenceScope>| Finding { severity: "high".into(), verified, evidence_scope: scope, ..Default::default() };
+        let v = vec![
+            mk(true, Some(EvidenceScope::Added)),
+            mk(true, None), // 古い記録・ツール実行型の指摘
+            mk(true, Some(EvidenceScope::RemovedOrContext)), // 「検証を消した」指摘。削除行の引用でも止める
+            mk(false, None),                                 // 根拠不一致は数えない
+        ];
+        assert_eq!(blocking(&v, Severity::High).count, 3);
+    }
+
+    fn one_file(path: &str, text: &str) -> FileDiff {
+        FileDiff { path: path.into(), bytes: text.len(), text: text.into() }
+    }
+
+    fn line_of(files: &[FileDiff], file: &str, claimed: Option<u32>, ev: &str) -> (bool, Option<EvidenceScope>, Option<u32>) {
+        let mut v = vec![Finding { file: file.into(), line: claimed, evidence: ev.into(), ..Default::default() }];
+        verify(&mut v, files);
+        (v[0].verified, v[0].evidence_scope, v[0].line)
+    }
+
+    #[test]
+    fn a_context_line_is_preferred_over_a_removed_line_for_the_line_number() {
+        // 同じ文言が、削除行（先）と文脈行（後）にある。行番号は、文脈行の新しい側のもの
+        let removed_first = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,2 @@\n-foo();\n foo();\n bar();\n";
+        let files = vec![one_file("a.rs", removed_first)];
+        assert_eq!(line_of(&files, "a.rs", None, "foo();"), (true, Some(EvidenceScope::RemovedOrContext), Some(1)));
+        // 文脈行が先、削除行が後でも同じ
+        let context_first = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,2 @@\n foo();\n-foo();\n bar();\n";
+        let files = vec![one_file("a.rs", context_first)];
+        assert_eq!(line_of(&files, "a.rs", None, "foo();"), (true, Some(EvidenceScope::RemovedOrContext), Some(1)));
+        // 削除行しか無ければ、行番号は出さない
+        let only_removed = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,1 @@\n-foo();\n bar();\n";
+        let files = vec![one_file("a.rs", only_removed)];
+        assert_eq!(line_of(&files, "a.rs", Some(1), "foo();"), (true, Some(EvidenceScope::RemovedOrContext), None));
+    }
+
+    #[test]
+    fn with_same_named_files_the_one_with_an_added_match_wins_in_either_order() {
+        // `x.rs` は、dir1 では削除行、dir2 では追加行にだけ引用がある
+        let removed = "diff --git a/dir1/x.rs b/dir1/x.rs\n--- a/dir1/x.rs\n+++ b/dir1/x.rs\n@@ -1,2 +1,1 @@\n-foo();\n bar();\n";
+        let added = "diff --git a/dir2/x.rs b/dir2/x.rs\n--- a/dir2/x.rs\n+++ b/dir2/x.rs\n@@ -1,1 +1,2 @@\n bar();\n+foo();\n";
+        let a_then_r = vec![one_file("dir2/x.rs", added), one_file("dir1/x.rs", removed)];
+        let r_then_a = vec![one_file("dir1/x.rs", removed), one_file("dir2/x.rs", added)];
+        for files in [&a_then_r, &r_then_a] {
+            assert_eq!(line_of(files, "x.rs", None, "foo();"), (true, Some(EvidenceScope::Added), Some(2)), "追加行の一致を選び、行番号がつく");
+        }
     }
 }
