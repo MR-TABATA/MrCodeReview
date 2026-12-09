@@ -38,3 +38,16 @@ describe('comboItems', () => {
     expect(items[0]?.badge).toBeUndefined();
   });
 });
+
+describe('comboItems: 対象を絞ったセキュリティ', () => {
+  it('専用の見出しの塊にまとめ、広く当てはまる順に、一般の観点のあと・LLM を使わない観点の前に並べる', () => {
+    const mk = (id: string, kind: 'llm' | 'tool' = 'llm'): Recipe => ({ id, title: id, source: 'builtin', prompt: 'p', kind });
+    const list = [mk('bugs'), mk('security-desktop'), mk('security-llm'), mk('security-oauth'), mk('security-auth'), mk('security-web'), mk('lint', 'tool')];
+    const items = comboItems(list, 'ja');
+    expect(items.map((i) => i.value)).toEqual(['bugs', 'security-web', 'security-auth', 'security-oauth', 'security-llm', 'security-desktop', 'lint']);
+    const g = (id: string): string | undefined => items.find((i) => i.value === id)?.group;
+    expect(g('security-web')).toBe(g('security-desktop'));
+    expect(g('security-web')).not.toBe(g('bugs'));
+    expect(g('security-web')).not.toBe(g('lint'));
+  });
+});

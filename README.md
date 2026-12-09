@@ -108,7 +108,7 @@ mrcr review
 # Run multiple angles (comma-separated)
 mrcr review -r bugs,security
 
-# Run all angles (built-in + custom recipes in .mrcodereview/recipes/)
+# Run all angles (built-in + custom recipes in .mrcodereview/recipes/, except recipes marked <!-- opt-in -->)
 mrcr review --all
 
 # Output to stdout
@@ -194,13 +194,27 @@ Each recipe focuses on **one specific concern**. Select with `-r <id>` or run al
 |---|---|
 | `bugs` | Code that works now but breaks on specific input: off-by-one, null / empty handling, units/signs, condition bugs, state update omissions, async races, unclosed resources, timezone/encoding issues |
 | `errors` | Swallowed or untraceable failures: empty `catch`, fallback values on error, unchecked return codes, lost root causes, `unwrap`, missing retry limits |
-| `security` | Injections (SQL, command, path, XSS), missing auth/authz, hardcoded secrets, unvalidated input (SSRF, deserialization), crypto misuse |
+| `security` | Injections (SQL, command, path, XSS, code, LDAP, mail header), missing auth/authz, hardcoded secrets, unvalidated input (SSRF, deserialization, XXE/XEE), crypto misuse, disabled TLS verification, resource exhaustion from unbounded input (DoS) |
 | `performance` | Code that degrades under scale: algorithmic complexity, N+1 / loop I/O, serial async, redundant copies, memory growth, UI thread blocking |
 | `tests` | Untested behavioral changes: missing branch/failure tests, stale assertions, flaky tests depending on time/sleep, fixes without regression tests |
 | `consistency` | Inconsistencies with untouched code: stale callers of modified signatures, renamed symbols with leftover references. Inspects related code outside diff |
 | `types` | Type designs that let broken values or invalid states be created: contradictory states, unchecked invariants, leaking internals, easily swapped same-typed values |
 | `comments` | Comments that disagree with the code: stale descriptions, promises the code does not keep ("never fails", "thread-safe"), resolved TODOs |
 | `simplify` | Duplication and hard-to-read code that invites misreadings or missed fixes. Style and "could be shorter" are not reported |
+
+### Targeted security (5 angles, not in `--all`)
+
+Each covers a limited kind of application, so it runs **only when you pick it with `-r <id>`** (the `<!-- opt-in -->` marker in its body; `mrcr recipes` marks them "not in --all"). Common issues stay with `security`; these look only at what is specific to the target.
+
+| ID | Focus |
+|---|---|
+| `security-web` | Attacks specific to web apps: clickjacking, CSRF, session fixation and hijacking, open redirect, IDOR, CORS and security headers |
+| `security-desktop` | Attacks specific to desktop apps (mainly webview-based): webview-to-OS paths, IPC and permission scope, auto-update signatures, local files and sockets, custom URL schemes |
+| `security-llm` | Attacks specific to LLM apps: prompt injection, unchecked use of LLM output, broad tool permissions, system prompt leakage, billing exhaustion |
+| `security-oauth` | Holes in OAuth 2.0 / OIDC implementations: authorization code interception and injection (PKCE, redirect URIs), `state` and `nonce`, `id_token` validation, token handling |
+| `security-auth` | Attacks on password authentication: user enumeration, brute force, dictionary and password-list attacks, joe accounts, CAPTCHA bypass |
+
+You can use the same marker in your own recipes (see "Writing a good recipe" below).
 
 ### Against a reference document (2 angles)
 
@@ -248,6 +262,7 @@ You can have an AI (such as Claude Code) write a recipe, or write it yourself. T
 
 - **id (file name)**: ASCII letters, digits, `-` and `_` only, up to 40 characters, lowercase. Non-ASCII characters and spaces cannot be used by the Git hook.
 - **The first `# heading`** becomes the recipe's name.
+- **To keep a recipe out of `--all`** (for example a recipe for one environment or framework), write `<!-- opt-in -->` in its body. It then runs only when you name it with `-r <id>`. The marker is not sent to the LLM. `mrcr recipes` marks such recipes as "not in --all". A misspelled marker is ignored, so `mrcr recipes check` warns about it.
 - **Order**: role (one aim only: "a reviewer who focuses only on X") → what to look for (concrete bullets) → rules (only the diff and its surroundings, no speculation, what this recipe does not cover, no style comments) → **severity criteria** (`high` / `medium` / `low`, in terms of this recipe).
 - **Severity criteria are required.** Without them, severities vary and so does the `--fail-on` decision.
 - **Do not write the JSON output format or the quoting rule.** MCR appends them to the end of the recipe automatically.
@@ -402,7 +417,7 @@ You can pass standard CLI arguments directly after slash commands:
 
 **`/mrcr` arguments**
 - `-r, --recipe <angles>`: Review specific angles, comma-separated (e.g. `/mrcr -r bugs,security`)
-- `--all`: Run all review angles at once, including custom recipes (e.g. `/mrcr --all`)
+- `--all`: Run all review angles at once, including custom recipes, except recipes marked `<!-- opt-in -->` (e.g. `/mrcr --all`)
 - `-C <path>`: Target repository directory (e.g. `/mrcr -C ../other-repo`)
 - `-b, --base <commit>`: Base commit to diff against (e.g. `/mrcr -b main`)
 - `--commit [rev]`: Review only a single commit (commit hash or `HEAD`. e.g. `/mrcr --commit a1b2c3d`)

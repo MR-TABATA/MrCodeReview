@@ -16,7 +16,7 @@ import type { DurationStats } from './duration';
 import { h } from './dom';
 import { agentConsentSection, newAgentConsent } from './agentconsent';
 import { hookRunRow, hookSection, newHookUi } from './hookview';
-import { CONVENTIONS_ID, DOC_IDS, initialCheckedIds, recipesForDiff } from './recipescope';
+import { DOC_IDS, initialCheckedIds, isSelectOnly, recipesForDiff } from './recipescope';
 import { batchEstimate, batchSummary, newBatchUi, pickedRecipes, STOPPED, type BatchResult } from './batch';
 import { detailPanel } from './detailview';
 import { findingOrder, isDoneFinding } from './findingorder';
@@ -71,6 +71,7 @@ import { batchResultsBar, type BatchItem } from './batchresults';
 import { findingsSummary, findingsTable, runInfoCards, type FindingRow } from './findingtable';
 import { fmtSeconds } from './duration';
 import { aspectsPanel } from './aspectsview';
+import { aspectGuidePanel } from './aspectguideview';
 import { createHistoryView, type HistoryView } from './historyfilter';
 import { runLogDetail } from './runlogdetail';
 import type {
@@ -180,6 +181,8 @@ const state = {
   continueInfo: null as (ContinueInfo & { recipeId: string }) | null,
   /** 「前回の続きから」の材料を読めなかったときの理由（前回が無いときは空） */
   continueError: '',
+  /** 観点内容（各観点が何を見るか）のページを開いているか。設定・レポート・使用量とは、同時に開かない。 */
+  guide: false,
   /** トークン使用量の画面を開いているとき、その状態。閉じているときは null。 */
   usage: null as UsageState | null,
   /** レポート（成果物にできる記録）の画面を開いているとき、その状態。閉じているときは null。 */
@@ -646,6 +649,7 @@ async function removePicked(): Promise<void> {
 }
 
 async function openSettings(): Promise<void> {
+  state.guide = false;
   state.usage = null;
   closeReport();
   const view = await invoke<SettingsView>('get_settings', { repo: state.repo || null });
@@ -1224,6 +1228,7 @@ async function runRecipe(recipeId: string): Promise<void> {
     });
     // 設定を開いたまま、未保存の変更があるなら、閉じずに、設定の中で聞く（結果は、そのあとに出る）。黙って捨てない
     if (canLeaveSettings()) state.settings = null;
+    state.guide = false;
     state.usage = null;
     closeReport();
     state.topOpen = null;
@@ -1761,6 +1766,7 @@ const currentRecipe = (): Recipe | undefined => state.recipes.find((r) => r.id =
 function goPage(page: Page): void {
   if (!canLeaveSettings()) return;
   state.settings = null;
+  state.guide = false;
   state.usage = null;
   closeReport();
   closeCombo();
@@ -1790,6 +1796,22 @@ async function saveAndCloseSettings(): Promise<void> {
     state.settings = null;
     render();
   }
+}
+
+/** 観点内容を開く・閉じる。設定を開いていて、未保存の変更があれば、開かずに、設定の中で聞く（設定と同時には開かない）。 */
+function toggleGuide(): void {
+  if (state.guide) {
+    state.guide = false;
+    render();
+    return;
+  }
+  if (!canLeaveSettings()) return;
+  state.settings = null;
+  state.usage = null;
+  closeReport();
+  closeCombo();
+  state.guide = true;
+  render();
 }
 
 function toggleSettings(): void {
@@ -2118,6 +2140,7 @@ function headerView(tabs: HTMLElement): HTMLElement {
     repoDisplay,
     tabs,
     h('span', { class: 'spacer' }),
+    iconButton('book', m.guideTitle, state.guide, toggleGuide, m.guideBtn),
     iconButton('gear', m.settingsTitle, !!state.settings, toggleSettings, m.settingsBtn),
   );
 }
@@ -2205,7 +2228,7 @@ function toggleRecipeCheck(id: string, checked?: boolean): void {
 
 function selectAllRecipes(): void {
   // 観点 conventions は、選んだときだけ規約ファイルを送る観点なので、「すべて選ぶ」には含めない
-  state.checkedRecipeIds = new Set([...state.checkedRecipeIds, ...shownRecipes().filter((r) => r.id !== CONVENTIONS_ID).map((r) => r.id)]);
+  state.checkedRecipeIds = new Set([...state.checkedRecipeIds, ...shownRecipes().filter((r) => !isSelectOnly(r)).map((r) => r.id)]);
   lsSet(CHECKED_RECIPES_KEY, JSON.stringify([...state.checkedRecipeIds]));
   render();
   void loadBatchStats();
@@ -3749,6 +3772,7 @@ function detailView(): HTMLElement {
       ),
     );
   }
+  if (state.guide) return h('main', { class: 'detail page' }, pageHeader(msg(lang).mainUi.guide.heading), aspectGuidePanel(state.recipes, lang));
   if (state.report) {
     const act = {
       changed: () => void loadReport(),
@@ -3916,7 +3940,7 @@ function render(): void {
   const keepTop = goingBack ? historyScroll : pageChanged ? 0 : (root.querySelector('.detail')?.scrollTop ?? 0);
   const m = msg(getAppLang()).mainUi;
   // 設定・レポート・使用量を開いているあいだは、どのタブも「いま」にしない
-  const inMode = !!(state.settings || state.report || state.usage);
+  const inMode = !!(state.settings || state.guide || state.report || state.usage);
   // 絞り込みの入力欄に、入力中なら、描き直したあとも、フォーカスとカーソルを戻す
   const ae = document.activeElement as HTMLInputElement | null;
   const keepSearch = ae && ae.id === 'history-query' ? { start: ae.selectionStart, end: ae.selectionEnd } : null;

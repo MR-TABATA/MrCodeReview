@@ -8,7 +8,7 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ confirm: vi.fn(), message: vi.fn(), open: vi.fn(), save: vi.fn() }));
 
 import { batchSummary } from './batch';
-import { pollBatchCounts, runBatch, runRecipe, changeRepo, pollOpenReviewReports, REPORT_POLL_MS, refreshHistory, loadHook, loadRepoStatus, render, select, state, wantsHook } from './main';
+import { pollBatchCounts, runBatch, runRecipe, changeRepo, pollOpenReviewReports, REPORT_POLL_MS, refreshHistory, loadHook, loadRepoStatus, openSettings, render, select, state, wantsHook } from './main';
 import { newHookUi } from './hookview';
 import type { ReviewView } from './types';
 
@@ -56,6 +56,7 @@ describe('上部タブでページを切り替える', () => {
     invokeMock.mockImplementation(async (cmd: string) => base[cmd] ?? null);
     state.repo = '/r';
     state.settings = null;
+    state.guide = false;
     state.usage = null;
     state.report = null;
     state.selected = null;
@@ -1859,14 +1860,115 @@ describe('上部タブでページを切り替える', () => {
   });
 
   describe('ヘッダー（タブは、ヘッダーの中。使用量は観点のページ、レポートは履歴・ログのページ）', () => {
-    it('ヘッダーは、左＝リポジトリ、中＝タブ、右＝設定。使用量・レポートのボタンは、ヘッダーに無い', () => {
+    it('ヘッダーは、左＝リポジトリ、中＝タブ、右＝観点内容と設定。使用量・レポートのボタンは、ヘッダーに無い', () => {
       state.page = 'newreview';
       render();
       const kids = [...document.querySelector('header.topbar')!.children].map((c) => (c.classList.contains('repo-header-display') ? 'repo' : c.classList.contains('pagetabs') ? 'tabs' : c.classList.contains('spacer') ? 'spacer' : 'button'));
-      expect(kids).toEqual(['repo', 'tabs', 'spacer', 'button']); // 右の button は、設定だけ
+      expect(kids).toEqual(['repo', 'tabs', 'spacer', 'button', 'button']); // 右の button は、観点内容（本）と設定（歯車）
       const labels = [...document.querySelectorAll('header.topbar > button')].map((b) => b.textContent);
-      expect(labels).toEqual(['設定']);
+      expect(labels).toEqual(['観点内容', '設定']);
       expect(document.querySelector('.top > .pagetabs')).toBeNull(); // タブは、ヘッダーの外の行ではない
+    });
+
+    it('観点内容のボタン: 押すと、タブはどれも「いま」にならず、観点内容のページが開く。もう一度押すと閉じて、元のページに戻る', () => {
+      state.page = 'newreview';
+      state.guide = false;
+      render();
+      const btn = () => document.querySelector<HTMLButtonElement>('header.topbar > button[aria-label^="観点内容"]')!;
+      expect(btn().getAttribute('aria-pressed')).toBe('false');
+      btn().click();
+      expect(state.guide).toBe(true);
+      expect(document.querySelector('.guide')).not.toBeNull();
+      expect(btn().getAttribute('aria-pressed')).toBe('true');
+      expect(selected()).toEqual([]); // 設定・レポート・使用量と同じく、どのタブも「いま」にしない
+      btn().click();
+      expect(state.guide).toBe(false);
+      expect(document.querySelector('.guide')).toBeNull();
+      expect(selected()).toEqual(['newreview']);
+    });
+
+    it('観点内容を開いて、上部のタブを押すと、閉じて、そのページへ移る', () => {
+      state.page = 'newreview';
+      state.guide = true;
+      render();
+      tab('repos').click();
+      expect(state.guide).toBe(false);
+      expect(state.page).toBe('repos');
+      expect(document.querySelector('.guide')).toBeNull();
+    });
+
+    it('観点内容は、設定と同時には開かない。設定に未保存の変更があれば、開かずに、設定の中で聞く', async () => {
+      const meta = { key: 'timeout', group: 'LLM', label: 'タイムアウト', kind: 'integer', unit: '秒', description: '', why_recommended: '', when_to_change: '', recommended: 60, min: 1, max: null, repo_scope: false };
+      const view = { values: { language: 'ja', timeout: 60 }, meta: [meta], path: '/d/settings.json', exists: false, error: null, repo: { path: '/r', keys: [], error: null } };
+      const base: Record<string, unknown> = { repo_status: [], repo_data: [], repo_branches: {}, repo_hooks: {}, list_reviews: [], get_settings: view, agent_log_consent: false };
+      invokeMock.mockImplementation(async (cmd: string) => base[cmd] ?? null);
+      state.page = 'newreview';
+      state.guide = false;
+      await openSettings();
+      const btn = () => document.querySelector<HTMLButtonElement>('header.topbar > button[aria-label^="観点内容"]')!;
+      // 変更が無いとき: 設定を閉じて、観点内容が開く（同時には開かない）
+      btn().click();
+      expect(state.settings).toBeNull();
+      expect(state.guide).toBe(true);
+      // 設定を、もう一度開く → 開いたら、観点内容は閉じる
+      await openSettings();
+      expect(state.guide).toBe(false);
+      // 未保存の変更があるとき: 観点内容は開かず、設定の中で聞く
+      state.settings!.draft = { ...state.settings!.draft, timeout: 90 };
+      render();
+      btn().click();
+      expect(state.guide).toBe(false);
+      expect(state.settings).not.toBeNull();
+      expect(state.settings!.confirmClose).toBe(true);
+      state.settings = null;
+    });
+
+    it('観点内容の最上部に目次がある。README の塊ごとに、全観点へのリンクを並べ、押すと、その行へ移る（URL は変えない）', () => {
+      state.page = 'newreview';
+      const mk = (id: string, title: string) => ({ id, title, source: 'builtin', prompt: `# ${title}\n役割。\n\n見る観点:\n- A\n\n守ること:\n- r\n`, kind: 'llm' });
+      state.recipes = [mk('bugs', '潜在バグ'), mk('security-web', 'セキュリティ（Web）'), mk('tf-state', '状態・アドレス')] as never;
+      state.guide = true;
+      render();
+      const nav = document.querySelector('.guide-index')!;
+      expect(nav).not.toBeNull();
+      // README の塊（見出しの記号と「（9 観点）」は、目次では除く）
+      expect([...nav.querySelectorAll('.guide-index-group')].map((a) => a.textContent)).toEqual(['汎用コード', '対象を絞ったセキュリティ', '基準となる文書と照合する', 'Terraform / HCL', '文書']);
+      // README の 26 観点すべて。読み込んである観点はタイトル、無いものは ID
+      const items = [...nav.querySelectorAll('.guide-index-item')].map((a) => a.textContent);
+      expect(items.length).toBe(26);
+      expect(items).toContain('潜在バグ');
+      expect(items).toContain('errors');
+      const scroll = vi.fn();
+      const row = document.getElementById('guide-r-security-web')!;
+      row.scrollIntoView = scroll;
+      const before = window.location.hash;
+      const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
+      nav.querySelector<HTMLAnchorElement>('a[href="#guide-r-security-web"]')!.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(true); // ブラウザの # 移動にしない
+      expect(window.location.hash).toBe(before);
+      expect(scroll).toHaveBeenCalledOnce();
+      expect(row.classList.contains('guide-hit')).toBe(true);
+      expect(document.querySelectorAll('.guide-top-link').length).toBe(5); // 塊ごとの「先頭へ」
+      expect(document.getElementById('guide-top')).not.toBeNull();
+    });
+
+    it('観点内容は、README の表と同じ（見出し・説明文・ID ｜ 見るもの）。読み込んである観点には「詳しく見る」が付く', () => {
+      state.page = 'newreview';
+      state.recipes = [
+        { id: 'security-web', title: 'セキュリティ（Web）', source: 'builtin', prompt: '# W\n役割。\n\n見る観点:\n- CSRF の確認\n\n守ること:\n- r\n', kind: 'llm', opt_in: true },
+      ] as never;
+      state.guide = true;
+      render();
+      expect(document.querySelector('main.detail.page > .page-head .page-title')?.textContent).toBe('観点内容');
+      expect(document.querySelectorAll('.guide-table').length).toBe(5);
+      expect(document.querySelectorAll('.guide-table tbody tr').length).toBe(26);
+      expect(document.querySelector('.guide-group-head')?.textContent).toContain('汎用コード（9 観点）');
+      expect(document.querySelector('.guide-group-targeted .guide-group-intro')?.textContent).toContain('-r <id>');
+      const web = document.querySelector('tr[data-recipe="security-web"]')!;
+      expect(web.querySelector('.guide-text > div')?.textContent).toMatch(/^Web アプリ特有の攻撃/); // README の文
+      expect(web.querySelector('.guide-details')?.textContent).toContain('CSRF の確認'); // 本文の箇条書きは、畳んである
+      expect(document.querySelector('tr[data-recipe="errors"] .guide-details')).toBeNull(); // 読み込んでいない観点は、README の行だけ
+      expect(document.querySelector('tr[data-recipe="doc-reality"] .guide-suffix')?.textContent).toBe('（実験的）');
     });
 
     it('観点のページに「使用量」、履歴・ログのページに「レポート」がある（見出しの行）。ほかのページには無い。押すと、それぞれの画面が開く', async () => {

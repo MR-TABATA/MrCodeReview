@@ -2666,7 +2666,7 @@ mod tests {
     #[test]
     fn a_tool_recipe_is_refused_with_the_reason_and_never_falls_through_to_an_llm() {
         // リンターを外したので、tool 型の観点を作る経路は無い。ガードの関数に、tool 型の観点を直接渡して確かめる
-        let tool = Recipe { id: "t".into(), title: "外部の検査".into(), source: "builtin".into(), prompt: String::new(), kind: recipe::Kind::Tool, needs_related: false, needs_spec: false };
+        let tool = Recipe { id: "t".into(), title: "外部の検査".into(), source: "builtin".into(), prompt: String::new(), kind: recipe::Kind::Tool, needs_related: false, needs_spec: false, opt_in: false };
         let e = refuse_tool_recipe(&tool).unwrap_err();
         assert!(e.contains("外部の検査") && e.contains("LLM を使わない観点ですが、この版には実行できるものがありません"), "{e}");
         let llm = Recipe { kind: recipe::Kind::Llm, ..tool.clone() };

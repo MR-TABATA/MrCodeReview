@@ -22,6 +22,7 @@ fn parse_recipe(id: &str, source: &str, text: &str) -> Recipe {
         kind: Kind::Llm,
         needs_related: text.contains(RELATED_MARKER),
         needs_spec: text.contains(mrcr_core::recipe::SPEC_MARKER),
+        opt_in: text.contains(mrcr_core::recipe::OPT_IN_MARKER),
     }
 }
 
@@ -66,6 +67,19 @@ pub fn find_with_lang(repo: Option<&Path>, id: &str, lang: &str) -> Option<Recip
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_side_parser_sets_opt_in_only_from_the_exact_marker() {
+        let on = parse_recipe("web", "repo", "# Web\n本文\n<!-- opt-in -->\n");
+        assert!(on.opt_in);
+        assert!(!on.needs_spec && !on.needs_related);
+        assert!(!parse_recipe("web", "repo", "# Web\n本文\n").opt_in);
+        // 完全一致だけ（コアの parse と同じ）
+        assert!(!parse_recipe("web", "repo", "# Web\n<!--opt-in-->\n").opt_in);
+        // 他の印と一緒でも、それぞれ独立に決まる
+        let both = parse_recipe("x", "repo", "# X\n<!-- spec -->\n<!-- opt-in -->\n");
+        assert!(both.opt_in && both.needs_spec && !both.needs_related);
+    }
 
     #[test]
     fn files_named_like_the_removed_linter_are_ordinary_repo_recipes_now() {

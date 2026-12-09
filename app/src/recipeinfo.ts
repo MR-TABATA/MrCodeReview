@@ -3,6 +3,7 @@
 import type { Recipe } from './types';
 import type { ComboItem } from './combo';
 import { DEFAULT_LANG, getAppLang, msg } from './i18n';
+import { TARGETED_SECURITY_IDS } from './recipescope';
 
 const MAX = 44;
 
@@ -26,7 +27,8 @@ export const GROUP_TOOL = msg(DEFAULT_LANG).recipeGroupTool;
 export function comboItems(recipes: Recipe[], lang?: string): ComboItem[] {
   const currentLang = lang ?? getAppLang();
   const m = msg(currentLang);
-  const llm = recipes.filter((r) => r.kind !== 'tool');
+  const targeted = TARGETED_SECURITY_IDS.map((id) => recipes.find((r) => r.id === id)).filter((r): r is Recipe => !!r);
+  const llm = recipes.filter((r) => r.kind !== 'tool' && !TARGETED_SECURITY_IDS.includes(r.id));
   const tool = recipes.filter((r) => r.kind === 'tool');
   const item = (r: Recipe, group: string): ComboItem => ({
     value: r.id,
@@ -35,5 +37,5 @@ export function comboItems(recipes: Recipe[], lang?: string): ComboItem[] {
     group,
     badge: r.source === 'repo' ? m.recipeBadgeRepo : undefined,
   });
-  return [...llm.map((r) => item(r, m.recipeGroupLlm)), ...tool.map((r) => item(r, m.recipeGroupTool))];
+  return [...llm.map((r) => item(r, m.recipeGroupLlm)), ...targeted.map((r) => item(r, m.recipeGroupTargeted)), ...tool.map((r) => item(r, m.recipeGroupTool))];
 }

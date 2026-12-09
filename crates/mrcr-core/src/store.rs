@@ -807,7 +807,7 @@ pub fn sample_record(id: &str, at: u64) -> ReviewRecord {
         id: id.into(),
         created_at: at,
         repo: "/r".into(),
-        recipe: Recipe { id: "security".into(), title: "セキュリティ".into(), source: "builtin".into(), prompt: "p".into(), kind: crate::recipe::Kind::Llm, needs_related: false, needs_spec: false },
+        recipe: Recipe { id: "security".into(), title: "セキュリティ".into(), source: "builtin".into(), prompt: "p".into(), kind: crate::recipe::Kind::Llm, needs_related: false, needs_spec: false, opt_in: false },
         provider: ProviderInfo { id: "mock".into(), label: "m".into(), note: "n".into() },
         snapshot: SnapshotRecord { head: "h".into(), branch: None, base: Default::default(), diff_hash: "d".into(), diff_bytes: 1, files: vec![], excluded: vec![] },
         prompt: "p".into(),

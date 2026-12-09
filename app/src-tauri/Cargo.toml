@@ -1,6 +1,6 @@
 [package]
 name = "mrcodereview"
-version = "2.4.0"
+version = "2.5.0"
 description = "On-demand, inspectable AI code review"
 authors = ["hitoshi"]
 edition = "2021"

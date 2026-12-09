@@ -2,7 +2,7 @@ import { h } from './dom';
 import { displayRecipeTitle } from './historyview';
 import { DEFAULT_LANG, msg, type Lang } from './i18n';
 import { ut } from './uitext';
-import { DOC_IDS, TERRAFORM_IDS, TERRAFORM_LABEL } from './recipescope';
+import { DOC_IDS, isSelectOnly, TARGETED_SECURITY_IDS, TERRAFORM_IDS, TERRAFORM_LABEL } from './recipescope';
 import type { SkipWhy } from './runplan';
 import type { Recipe } from './types';
 
@@ -131,9 +131,12 @@ export function recipeBar(st: RecipeBarState, acts: RecipeBarActions, lang: Lang
   };
   const isTf = (r: Recipe): boolean => TERRAFORM_IDS.includes(r.id);
   const isDoc = (r: Recipe): boolean => DOC_IDS.includes(r.id);
-  const plainChips = st.recipes.filter((r) => !isTf(r) && !isDoc(r)).map(chipOf);
-  // 見出しつきの塊（Terraform・文書）。出す塊だけ、この順に並べる
+  const isTargeted = (r: Recipe): boolean => TARGETED_SECURITY_IDS.includes(r.id);
+  const plainChips = st.recipes.filter((r) => !isTf(r) && !isDoc(r) && !isTargeted(r)).map(chipOf);
+  // 見出しつきの塊（対象を絞ったセキュリティ・Terraform・文書）。出す塊だけ、この順に並べる。
+  // 対象を絞ったセキュリティは、広く当てはまる順（TARGETED_SECURITY_IDS の並び）
   const groups = [
+    { label: m.groupTargetedSecurity, chips: TARGETED_SECURITY_IDS.map((id) => st.recipes.find((r) => r.id === id)).filter((r): r is Recipe => !!r).map(chipOf) },
     { label: TERRAFORM_LABEL, chips: st.recipes.filter(isTf).map(chipOf) },
     { label: m.groupDocs, chips: st.recipes.filter(isDoc).map(chipOf) },
   ].filter((g) => g.chips.length);
@@ -142,8 +145,8 @@ export function recipeBar(st: RecipeBarState, acts: RecipeBarActions, lang: Lang
     'button',
     {
       class: 'link-btn',
-      // 観点 conventions は「すべて選ぶ」に含まれない（選んだときだけ規約ファイルを送る）ので、それを除いた数と比べる
-      disabled: isBusy || st.recipes.filter((r) => r.id !== 'conventions').every((r) => st.checkedIds.has(r.id)),
+      // 選んだときだけ走る観点（conventions・対象を絞ったセキュリティ）は「すべて選ぶ」に含まれないので、それを除いた数と比べる
+      disabled: isBusy || st.recipes.filter((r) => !isSelectOnly(r)).every((r) => st.checkedIds.has(r.id)),
       onclick: acts.onSelectAll,
     },
     m.selectAll,

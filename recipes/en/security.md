@@ -9,6 +9,12 @@ Review angles:
 - Unvalidated inputs and untrusted data usage (path traversal, deserialization, SSRF, etc.)
 - Cryptographic misuse (weak algorithms, static IV/salt, homegrown crypto)
 - Suppressed error handling that allows failed security checks to pass silently
+- Code injection (evaluating external values as code: `eval`, `exec`, dynamic `import`, etc.)
+- XML handling (XXE through external entities, XEE through entity expansion that exhausts resources; parsers with DTDs or external entities enabled)
+- LDAP injection (concatenating values into filters or DNs without escaping)
+- Mail header injection (using values that may contain line breaks in headers such as recipients or subject)
+- Transport protection (disabling TLS certificate verification: `verify=False`, `InsecureSkipVerify`, `rejectUnauthorized: false`, etc.; sending credentials over plain HTTP)
+- Resource exhaustion (DoS: unbounded input size, loops, recursion or expansion; regular expressions prone to ReDoS)
 
 Rules:
 - Focus **only on changes in the diff and their immediate surroundings**. Do not speculate about unseen code.

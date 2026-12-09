@@ -22,7 +22,16 @@ export const CONVENTIONS_ID = 'conventions';
  * 初めて起動したとき（保存した選択が空のとき）に、チェックしておく観点。**観点 `conventions` は含めない**
  * （選んだときだけ、規約ファイルを送る観点なので、利用者が自分で選ぶまで、チェックしない）。
  */
-export const initialCheckedIds = (recipes: readonly Recipe[]): string[] => recipes.filter((r) => r.id !== CONVENTIONS_ID).map((r) => r.id);
+export const initialCheckedIds = (recipes: readonly Recipe[]): string[] => recipes.filter((r) => !isSelectOnly(r)).map((r) => r.id);
+
+/**
+ * 対象を絞ったセキュリティの観点（組み込み。`<!-- opt-in -->`）。選んだときだけ走る。
+ * 並びは、当てはまる範囲が広い順: Web →（Web で使う）パスワード認証 → OAuth → LLM アプリ → デスクトップ。
+ */
+export const TARGETED_SECURITY_IDS: readonly string[] = ['security-web', 'security-auth', 'security-oauth', 'security-llm', 'security-desktop'];
+
+/** 選んだときだけ走る観点か。初回のチェック・「すべて選ぶ」に含めない（CLI の `--all` と同じ）。 */
+export const isSelectOnly = (r: Pick<Recipe, 'id' | 'opt_in'>): boolean => r.id === CONVENTIONS_ID || !!r.opt_in;
 
 /** コードの観点（組み込み）。Terraform だけの差分では出さない（インフラの担当に、コードの観点は要らない。見たいときは「すべての観点」）。 */
 export const CODE_IDS: readonly string[] = ['bugs', 'errors', 'security', 'performance', 'tests', 'consistency', 'types', 'comments', 'simplify'];
@@ -58,7 +67,7 @@ export function recipesForDiff(recipes: Recipe[], files: { path: string }[]): Re
   return recipes.filter((r) => {
     if (TERRAFORM_IDS.includes(r.id)) return hasTf;
     if (DOC_IDS.includes(r.id)) return hasDoc;
-    if (CODE_IDS.includes(r.id)) return !tfOnly;
+    if (CODE_IDS.includes(r.id) || TARGETED_SECURITY_IDS.includes(r.id)) return !tfOnly;
     return true;
   });
 }
