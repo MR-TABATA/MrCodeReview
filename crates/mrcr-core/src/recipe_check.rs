@@ -5,7 +5,7 @@
 //! - **警告**: 動くが、意図と違う結果になりうる（重大度の基準が無い・マーカーの綴りの誤り・タイトルが無い・組み込みの上書き）。
 
 use crate::i18n::Lang;
-use crate::recipe::{is_valid_recipe_id, title_of, RECIPE_ID_MAX_LEN, RELATED_MARKER, SPEC_MARKER};
+use crate::recipe::{is_valid_recipe_id, title_of, OPT_IN_MARKER, RECIPE_ID_MAX_LEN, RELATED_MARKER, SPEC_MARKER};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,7 +161,7 @@ fn levenshtein(a: &str, b: &str) -> usize {
 }
 
 /// HTML コメント（`<!-- ... -->`）のうち、マーカーに似ているが、完全一致でないもの。
-/// 読み込み側は、`<!-- related -->`・`<!-- spec -->` の完全一致だけを見る（空白の数・大文字小文字も区別）。
+/// 読み込み側は、`<!-- related -->`・`<!-- spec -->`・`<!-- opt-in -->` の完全一致だけを見る（空白の数・大文字小文字も区別）。
 fn marker_typos(text: &str) -> Vec<(String, &'static str)> {
     let mut out: Vec<(String, &'static str)> = Vec::new();
     let mut rest = text;
@@ -170,7 +170,7 @@ fn marker_typos(text: &str) -> Vec<(String, &'static str)> {
         let Some(end) = after.find("-->") else { break };
         let comment = &after[..end + 3];
         rest = &after[end + 3..];
-        if comment == RELATED_MARKER || comment == SPEC_MARKER {
+        if comment == RELATED_MARKER || comment == SPEC_MARKER || comment == OPT_IN_MARKER {
             continue;
         }
         let inner = comment[4..comment.len() - 3].trim().to_lowercase();
@@ -181,6 +181,8 @@ fn marker_typos(text: &str) -> Vec<(String, &'static str)> {
             Some(SPEC_MARKER)
         } else if levenshtein(&inner, "related") <= 2 {
             Some(RELATED_MARKER)
+        } else if levenshtein(&inner, "opt-in") <= 1 {
+            Some(OPT_IN_MARKER)
         } else {
             None
         };
@@ -666,6 +668,16 @@ mod tests {
             ("# 題\n<!-- specs -->\n`high` `medium` `low`", "<!-- specs -->", SPEC_MARKER),
             ("# 題\n<!-- relatd -->\n`high` `medium` `low`", "<!-- relatd -->", RELATED_MARKER),
             ("# 題\n<!--related-->\n`high` `medium` `low`", "<!--related-->", RELATED_MARKER),
+            ("# 題\n<!-- optin -->\n`high` `medium` `low`", "<!-- optin -->", OPT_IN_MARKER),
+            ("# 題\n<!--opt-in-->\n`high` `medium` `low`", "<!--opt-in-->", OPT_IN_MARKER),
+            ("# 題\n<!-- Opt-In -->\n`high` `medium` `low`", "<!-- Opt-In -->", OPT_IN_MARKER),
+            ("# 題\n<!-- opt in -->\n`high` `medium` `low`", "<!-- opt in -->", OPT_IN_MARKER),
+            // 記号だけが違うもの（アンダースコア・長いダッシュ・ハイフンの二重・全角ハイフン）も、警告する
+            ("# 題\n<!-- opt_in -->\n`high` `medium` `low`", "<!-- opt_in -->", OPT_IN_MARKER),
+            ("# 題\n<!-- OPT_IN -->\n`high` `medium` `low`", "<!-- OPT_IN -->", OPT_IN_MARKER),
+            ("# 題\n<!-- opt\u{2013}in -->\n`high` `medium` `low`", "<!-- opt\u{2013}in -->", OPT_IN_MARKER),
+            ("# 題\n<!-- opt--in -->\n`high` `medium` `low`", "<!-- opt--in -->", OPT_IN_MARKER),
+            ("# 題\n<!-- opt\u{ff0d}in -->\n`high` `medium` `low`", "<!-- opt\u{ff0d}in -->", OPT_IN_MARKER),
         ] {
             let c = check_one("x", text);
             assert_eq!(c.issues.len(), 1, "{text:?}: {:?}", kinds(&c));
@@ -675,8 +687,23 @@ mod tests {
     }
 
     #[test]
+    fn the_opt_in_typo_threshold_is_one_edit_so_near_words_are_not_flagged() {
+        // 距離 1（1 文字の違い）は、opt-in の誤記として警告する
+        for text in ["# 題\n<!-- opt-inn -->\n`high` `medium` `low`", "# 題\n<!-- opt-n -->\n`high` `medium` `low`", "# 題\n<!-- optin -->\n`high` `medium` `low`"] {
+            let c = check_one("x", text);
+            assert_eq!(kinds(&c), vec!["marker_typo"], "{text:?}");
+            assert_eq!(c.issues[0].kind, IssueKind::MarkerTypo { found: text.lines().nth(1).unwrap().into(), expected: OPT_IN_MARKER }, "{text:?}");
+        }
+        // 距離 2 以上（別の語・普通のコメント）は、警告しない。しきい値を緩めると、ここで落ちる
+        for comment in ["<!-- option -->", "<!-- optional -->", "<!-- opt -->", "<!-- optimize -->", "<!-- opt-out -->"] {
+            let text = format!("# 題\n{comment}\n`high` `medium` `low`");
+            assert_eq!(kinds(&check_one("x", &text)), Vec::<&str>::new(), "{comment}");
+        }
+    }
+
+    #[test]
     fn exact_markers_and_unrelated_comments_are_not_flagged() {
-        let text = "# 題\n<!-- spec -->\n<!-- related -->\n<!-- メモ: あとで直す -->\n<!-- note -->\n<!-- speed -->\n`high` `medium` `low`";
+        let text = "# 題\n<!-- spec -->\n<!-- related -->\n<!-- opt-in -->\n<!-- メモ: あとで直す -->\n<!-- note -->\n<!-- speed -->\n`high` `medium` `low`";
         assert_eq!(kinds(&check_one("x", text)), Vec::<&str>::new());
     }
 

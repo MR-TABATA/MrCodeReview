@@ -243,6 +243,9 @@ fn run_recipes_show(repo: &Path, lang: &str, id: &str) -> i32 {
     if r.needs_spec {
         markers.push("spec");
     }
+    if r.opt_in {
+        markers.push("opt-in");
+    }
     let markers = if markers.is_empty() { "-".to_string() } else { markers.join(", ") };
     if l == Lang::Ja {
         println!("ID: {}\nタイトル: {}\n提供元: {src}\nマーカー: {markers}", r.id, r.title);
@@ -254,23 +257,33 @@ fn run_recipes_show(repo: &Path, lang: &str, id: &str) -> i32 {
     0
 }
 
+/// `mrcr recipes` の一覧の行（見出し・列名・区切り・各観点）。`<!-- opt-in -->` の観点の行にだけ、注記が付く。
+fn recipes_listing(recipes: &[Recipe], lang: &str) -> Vec<String> {
+    let c = &Lang::from_code(lang).unwrap_or_default().texts().cli;
+    let mut out = vec![
+        c.recipes_heading.to_string(),
+        format!("{:<15} {:<20} {}", "ID", c.recipes_col_title, c.recipes_col_source),
+        "-".repeat(50),
+    ];
+    for r in recipes {
+        let src_label = if r.source == "builtin" { c.recipes_src_builtin } else { c.recipes_src_repo };
+        if r.opt_in {
+            out.push(format!("{:<15} {:<20} {} ({})", r.id, r.title, src_label, c.recipes_note_opt_in));
+        } else {
+            out.push(format!("{:<15} {:<20} {}", r.id, r.title, src_label));
+        }
+    }
+    out
+}
+
 fn run_recipes(repo: &Path, lang: &str) -> i32 {
     let canonical_repo = match repo.canonicalize() {
         Ok(p) => p,
         Err(_) => repo.to_path_buf(),
     };
     let recipes = recipe::list_with_lang(Some(&canonical_repo), lang);
-    let c = &Lang::from_code(lang).unwrap_or_default().texts().cli;
-    println!("{}", c.recipes_heading);
-    println!("{:<15} {:<20} {}", "ID", c.recipes_col_title, c.recipes_col_source);
-    println!("{}", "-".repeat(50));
-    for r in recipes {
-        let src_label = if r.source == "builtin" {
-            c.recipes_src_builtin
-        } else {
-            c.recipes_src_repo
-        };
-        println!("{:<15} {:<20} {}", r.id, r.title, src_label);
+    for line in recipes_listing(&recipes, lang) {
+        println!("{line}");
     }
     0
 }
@@ -480,8 +493,9 @@ fn run_review(args: ReviewArgs) -> i32 {
             eprintln!("エラー: ファイル直接指定（.md / .txt）では全観点（--all）は指定できません。文書レビュー観点（{}）のみ使用できます。", DOC_RECIPES.join(", "));
             return 2;
         }
-        // `conventions` は、選んだときだけ規約ファイルを送る観点なので、全観点には含めない
-        all_recipes.into_iter().filter(|r| r.id != mrcr_core::conventions::RECIPE_ID).collect()
+        // `conventions` は、選んだときだけ規約ファイルを送る観点なので、全観点には含めない。
+        // `<!-- opt-in -->` の印のある観点も、`-r <id>` で名前を指定したときだけ走る。
+        recipe::for_all_run(all_recipes)
     } else {
         let mut list = Vec::new();
         for raw_id in recipe_str.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
@@ -821,6 +835,35 @@ fn run_review(args: ReviewArgs) -> i32 {
         1
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod recipes_listing_tests {
+    use super::*;
+
+    fn rec(id: &str, text: &str) -> Recipe {
+        recipe::list_with_files(&[(id.to_string(), text.to_string())], "ja").into_iter().find(|r| r.id == id).unwrap()
+    }
+
+    #[test]
+    fn only_the_opt_in_recipe_row_carries_the_note_in_both_languages() {
+        let recipes = vec![rec("plain", "# 普通\n本文"), rec("web", "# Web\n本文\n<!-- opt-in -->")];
+        for lang in ["ja", "en"] {
+            let note = Lang::from_code(lang).unwrap().texts().cli.recipes_note_opt_in;
+            assert!(!note.is_empty());
+            let lines = recipes_listing(&recipes, lang);
+            let row = |id: &str| lines.iter().find(|l| l.starts_with(id)).unwrap_or_else(|| panic!("{lang}: {id} の行が無い"));
+            assert!(row("web").contains(note), "{lang}: {}", row("web"));
+            assert!(!row("plain").contains(note), "{lang}: {}", row("plain"));
+            assert_eq!(lines.iter().filter(|l| l.contains(note)).count(), 1, "{lang}");
+        }
+    }
+
+    #[test]
+    fn the_note_is_the_agreed_wording() {
+        assert!(Lang::from_code("ja").unwrap().texts().cli.recipes_note_opt_in.contains("--all に含まれない"));
+        assert!(Lang::from_code("en").unwrap().texts().cli.recipes_note_opt_in.contains("not in --all"));
     }
 }
 

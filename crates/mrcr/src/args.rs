@@ -251,7 +251,7 @@ pub struct ReviewArgs {
     #[arg(short = 'r', long)]
     pub recipe: Option<String>,
 
-    /// 全観点を一括実行する（組み込み＋リポジトリの .mrcodereview/recipes/ の独自レシピ）
+    /// 全観点を一括実行する（組み込み＋リポジトリの .mrcodereview/recipes/ の独自レシピ。`<!-- opt-in -->` の印のある観点と conventions は含まない）
     #[arg(long)]
     pub all: bool,
 
