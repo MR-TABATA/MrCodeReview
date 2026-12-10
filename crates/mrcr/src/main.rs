@@ -156,6 +156,7 @@ fn snap_framed(e: &snapshot::SnapshotError, lang: &str, frame: snapshot::Frame) 
 
 fn run_recipes_check(repo: &Path, lang: &str, only: Option<&str>, strict: bool, json: bool, ai: Option<AiOpts>) -> i32 {
     let lang = Lang::from_code(lang).unwrap_or_default();
+    let t = &lang.texts().run;
     let repo = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
     let mut report = match mrcr_core::recipe_check::check(&repo, only) {
         Ok(r) => r,
@@ -172,7 +173,7 @@ fn run_recipes_check(repo: &Path, lang: &str, only: Option<&str>, strict: bool, 
             let api_key = match resolve_api_key() {
                 Ok(k) => k,
                 Err(e) => {
-                    eprintln!("エラー: {e}");
+                    eprintln!("{}", fill(t.err_plain, &[("e", &e.to_string())]));
                     return 2;
                 }
             };
@@ -183,7 +184,7 @@ fn run_recipes_check(repo: &Path, lang: &str, only: Option<&str>, strict: bool, 
             ))
         };
         if lang == Lang::Ja {
-            eprintln!("AI で確認します（外部の LLM（{}）を呼びます。料金がかかります。送るのは、観点ファイルの本文です）", o.model);
+            eprintln!("{}", fill(t.ai_check, &[("model", &o.model.to_string())]));
         } else {
             eprintln!("Checking with AI (calls an external LLM ({}); charges apply; the recipe file text is sent)", o.model);
         }
@@ -222,12 +223,13 @@ fn run_recipes_check(repo: &Path, lang: &str, only: Option<&str>, strict: bool, 
 /// `mrcr recipes show <id>`。実際に使われる観点（リポジトリ側の上書き後）のヘッダと本文を、標準出力へ。無い id は、標準エラーに理由を出して 2。
 fn run_recipes_show(repo: &Path, lang: &str, id: &str) -> i32 {
     let l = Lang::from_code(lang).unwrap_or_default();
+    let t = &l.texts().run;
     let repo = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
     let all = recipe::list_with_lang(Some(&repo), lang);
     let Some(r) = all.iter().find(|r| r.id == id) else {
         let known: Vec<&str> = all.iter().map(|r| r.id.as_str()).collect();
         if l == Lang::Ja {
-            eprintln!("エラー: 観点「{id}」が見つかりません。ある観点: {}", known.join(", "));
+            eprintln!("{}", fill(t.recipe_unknown, &[("id", &id), ("known", &known.join(", "))]));
         } else {
             eprintln!("Error: no recipe `{id}`. Available: {}", known.join(", "));
         }
@@ -300,6 +302,7 @@ const DOC_DEFAULT_RECIPES: &[&str] = &["doc-core", "doc-claims", "doc-reality", 
 
 /// 対象リポジトリの解決（パス優先 ➔ 履歴からの名前解決 ➔ カレントディレクトリ）
 fn resolve_target_repo(data_dir: &Path, raw_repo: &Path, lang: &str) -> Result<PathBuf, (String, i32)> {
+    let t = &Lang::from_code(lang).unwrap_or_default().texts().run;
     let raw_str = raw_repo.to_string_lossy();
     if raw_str == "." {
         // カレントディレクトリ
@@ -316,21 +319,21 @@ fn resolve_target_repo(data_dir: &Path, raw_repo: &Path, lang: &str) -> Result<P
     // 区切り文字（/ や \）を含む場合はパス指定の誤りとみなし、名前検索を行わずにエラーで止める
     if raw_str.contains('/') || raw_str.contains('\\') {
         return Err((
-            format!("エラー: 指定されたパス ({}) が見つかりません。", raw_repo.display()),
+            fill(t.path_not_found, &[("path", &raw_repo.display().to_string())]),
             2,
         ));
     }
 
     // パス区切りを含まない単一の名前の場合のみ、履歴からフォルダ名として検索
     let name_str = raw_str.as_ref();
-    let matches = store::find_repos_by_name(data_dir, name_str).map_err(|e| (format!("エラー: 履歴の検索に失敗しました: {}", e.into_ja()), 2))?; // main.rs の枠を型にするときに外す;
+    let matches = store::find_repos_by_name(data_dir, name_str).map_err(|e| (fill(t.history_search_failed, &[("cause", &e.message(Lang::from_code(lang).unwrap_or_default()))]), 2))?;
 
     if matches.len() > 1 {
-        let mut msg = format!("エラー: リポジトリ名 '{name_str}' に該当する履歴が複数見つかりました:\n");
+        let mut msg = fill(t.multiple_matches, &[("name", &name_str)]);
         for m in &matches {
             msg.push_str(&format!("  - {m}\n"));
         }
-        msg.push_str("案内: パス（-C <絶対パス>）で明示的に指定してください。");
+        msg.push_str(t.guidance_path);
         return Err((msg, 2));
     } else if matches.len() == 1 {
         let top = snapshot::toplevel(&matches[0]).map_err(|e| (snap_framed(&e, lang, snapshot::Frame::CliHistory(&matches[0])), 2))?;
@@ -338,12 +341,13 @@ fn resolve_target_repo(data_dir: &Path, raw_repo: &Path, lang: &str) -> Result<P
     }
 
     Err((
-        format!("エラー: リポジトリ '{}' が見つかりません。過去のレビュー履歴にも存在しません。\n案内: 初めてレビューするリポジトリは、パス（例: -C /path/to/repo）で指定してください。", raw_repo.display()),
+        fill(t.repo_not_found, &[("path", &raw_repo.display().to_string())]),
         2,
     ))
 }
 
 fn run_review(args: ReviewArgs) -> i32 {
+    let t = &Lang::from_code(&args.lang).unwrap_or_default().texts().run;
     let data_dir = resolve_data_dir();
     let is_file_mode = args.file.is_some();
 
@@ -356,7 +360,7 @@ fn run_review(args: ReviewArgs) -> i32 {
             }
         };
         let repo_dir = PathBuf::from(&snap.repo);
-        (repo_dir, snap, "ファイル直接指定".to_string(), None)
+        (repo_dir, snap, t.base_file.to_string(), None)
     } else {
         let repo_path = match resolve_target_repo(&data_dir, &args.repo, &args.lang) {
             Ok(p) => p,
@@ -369,31 +373,31 @@ fn run_review(args: ReviewArgs) -> i32 {
         let repo_str = match repo_path.to_str() {
             Some(s) => s.to_string(),
             None => {
-                eprintln!("エラー: リポジトリパスが有効な UTF-8 ではありません");
+                eprintln!("{}", t.utf8);
                 return 2;
             }
         };
 
         let repo_name = repo_path.file_name().and_then(|f| f.to_str()).unwrap_or(&repo_str);
-        eprintln!("対象リポジトリ: {repo_name} ({repo_str})");
+        eprintln!("{}", fill(t.target_repo, &[("name", &repo_name), ("path", &repo_str)]));
 
         let (base_label, base_ref, last_info) = if args.since_last {
             match store::last_review_filtered(&data_dir, &repo_str, true) {
                 Ok(None) => {
-                    eprintln!("前回レビュー履歴なし → 未コミット差分を対象にします");
-                    ("未コミット差分（前回レビュー履歴なし）".to_string(), "HEAD".to_string(), None)
+                    eprintln!("{}", t.no_prev);
+                    (t.label_no_prev.to_string(), "HEAD".to_string(), None)
                 }
                 Ok(Some(last)) => {
                     match snapshot::last_review_option(&repo_path, &last, &args.lang) {
                         Ok(Some(base_opt)) => {
                             let short: String = base_opt.value.chars().take(7).collect();
-                            eprintln!("前回レビュー ({short}) 以降の差分を対象にします");
-                            (format!("前回レビュー ({short}) 以降"), base_opt.value, Some(last))
+                            eprintln!("{}", fill(t.since_last, &[("short", &short)]));
+                            (fill(t.label_since_last, &[("short", &short)]), base_opt.value, Some(last))
                         }
                         Ok(None) => {
                             let short: String = last.head.chars().take(7).collect();
-                            eprintln!("エラー: 前回レビューの基準コミット ({short}) が現在のブランチ履歴に見つかりません（rebase やブランチ切替の可能性があります）。");
-                            eprintln!("案内: 差分範囲を指定して実行してください（例: mrcr review -b main）");
+                            eprintln!("{}", fill(t.last_base_missing, &[("short", &short)]));
+                            eprintln!("{}", t.guidance_range);
                             return 2;
                         }
                         Err(e) => {
@@ -403,15 +407,15 @@ fn run_review(args: ReviewArgs) -> i32 {
                     }
                 }
                 Err(e) => {
-                    eprintln!("エラー: 履歴の読み込みに失敗しました: {}", e.into_ja()); // main.rs の枠を型にするときに外す
+                    eprintln!("{}", fill(t.history_read_failed, &[("cause", &e.message(Lang::from_code(&args.lang).unwrap_or_default()))]));
                     return 2;
                 }
             }
         } else if let Some(rev) = args.commit.as_deref() {
             let label = if rev == "HEAD" {
-                "直近のコミット".to_string()
+                t.label_last_commit.to_string()
             } else {
-                format!("コミット {}", rev.chars().take(12).collect::<String>())
+                fill(t.label_commit, &[("rev", &rev.chars().take(12).collect::<String>())])
             };
             (label, rev.to_string(), None)
         } else {
@@ -437,9 +441,9 @@ fn run_review(args: ReviewArgs) -> i32 {
 
     if snap.files.is_empty() {
         if args.stdout {
-            println!("差分がありませんでした (対象範囲: {})", base_label);
+            println!("{}", fill(t.no_diff_println, &[("label", &base_label)]));
         } else {
-            eprintln!("変更されているファイルがありません（差分 0 件）。レビューをスキップしました。");
+            eprintln!("{}", t.no_files);
         }
         return 0;
     }
@@ -456,14 +460,14 @@ fn run_review(args: ReviewArgs) -> i32 {
         }
         let total_diff_lines = added_lines + removed_lines;
         eprintln!(
-            "差分: {} files changed, +{}, -{} (対象範囲: {})",
-            snap.files.len(),
-            added_lines,
-            removed_lines,
-            base_label
+            "{}",
+            fill(
+                t.diff_summary,
+                &[("files", &snap.files.len().to_string()), ("added", &added_lines.to_string()), ("removed", &removed_lines.to_string()), ("label", &base_label)]
+            )
         );
         if total_diff_lines > 2000 {
-            eprintln!("警告: 差分が巨大です（計 {total_diff_lines} 行）。LLM のトークン消費や実行時間が大きくなる可能性があります。");
+            eprintln!("{}", fill(t.huge_diff, &[("lines", &total_diff_lines.to_string())]));
         }
     }
 
@@ -479,7 +483,7 @@ fn run_review(args: ReviewArgs) -> i32 {
     let wants_conventions = !is_file_mode && !args.all && recipe_str.split(',').any(|s| normalize_recipe_id(s) == mrcr_core::conventions::RECIPE_ID);
     let gate = trust_cmd::open_for_review(&data_dir, &repo_path, args.trigger.as_deref() != Some("hook"), wants_conventions);
     for n in gate.notes() {
-        eprintln!("注意: {n}");
+        eprintln!("{}", fill(t.notice, &[("n", &n.to_string())]));
     }
     let (all_recipes, skipped_recipes) = recipe::list_gated(&gate, &args.lang);
     // パスごとの指示。文書の直接指定（.md / .txt）では使わない。確認が済んでいなければ、空（使わなかったことは、上の注意に出ている）
@@ -489,13 +493,13 @@ fn run_review(args: ReviewArgs) -> i32 {
         let changed: Vec<String> = snap.files.iter().map(|f| f.path.clone()).collect();
         let (block, notes) = mrcr_core::instructions::block_for(&gate, &changed, &args.lang);
         for n in notes {
-            eprintln!("注意: {n}");
+            eprintln!("{}", fill(t.notice, &[("n", &n.to_string())]));
         }
         block
     };
     let target_recipes: Vec<Recipe> = if args.all {
         if is_file_mode {
-            eprintln!("エラー: ファイル直接指定（.md / .txt）では全観点（--all）は指定できません。文書レビュー観点（{}）のみ使用できます。", DOC_RECIPES.join(", "));
+            eprintln!("{}", fill(t.file_all, &[("list", &DOC_RECIPES.join(", "))]));
             return 2;
         }
         // `conventions` は、選んだときだけ規約ファイルを送る観点なので、全観点には含めない。
@@ -506,16 +510,16 @@ fn run_review(args: ReviewArgs) -> i32 {
         for raw_id in recipe_str.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
             let id = normalize_recipe_id(raw_id);
             if is_file_mode && !DOC_RECIPES.contains(&id.as_ref()) {
-                eprintln!("エラー: ファイル直接指定（.md / .txt）では文書レビュー観点（{}）のみ指定できます。'{}' は指定できません。", DOC_RECIPES.join(", "), raw_id);
+                eprintln!("{}", fill(t.file_recipes, &[("list", &DOC_RECIPES.join(", ")), ("id", &raw_id)]));
                 return 2;
             }
             match all_recipes.iter().find(|r| r.id == id).cloned() {
                 Some(r) => list.push(r),
                 None if skipped_recipes.iter().any(|s| s.as_str() == &*id) => {
-                    eprintln!("警告: 観点 '{raw_id}' は、このリポジトリの観点で、確認が済んでいないため、飛ばしました（`mrcr trust` で確認できます）。");
+                    eprintln!("{}", fill(t.untrusted_skip, &[("id", &raw_id)]));
                 }
                 None => {
-                    eprintln!("エラー: 観点 '{}' が見つかりません。`mrcr recipes` で一覧を確認してください。", raw_id);
+                    eprintln!("{}", fill(t.recipe_not_found, &[("id", &raw_id)]));
                     return 2;
                 }
             }
@@ -528,18 +532,18 @@ fn run_review(args: ReviewArgs) -> i32 {
     let conv_ctxs: Vec<mrcr_core::spec::SpecContext> = if target_recipes.iter().any(|r| r.id == mrcr_core::conventions::RECIPE_ID) {
         match gate.conventions_blocked() {
             Some(why) => {
-                eprintln!("警告: 観点 '{}' は、走らせませんでした: {why}", mrcr_core::conventions::RECIPE_ID);
+                eprintln!("{}", fill(t.conventions_skipped, &[("id", mrcr_core::conventions::RECIPE_ID), ("why", &why.to_string())]));
                 target_recipes.retain(|r| r.id != mrcr_core::conventions::RECIPE_ID);
                 Vec::new()
             }
             None => {
                 for n in gate.conv.skipped_notes() {
-                    eprintln!("注意: {n}");
+                    eprintln!("{}", fill(t.notice, &[("n", &n.to_string())]));
                 }
                 match mrcr_core::conventions::contexts(&gate.conv) {
                     Ok(v) => v,
                     Err(e) => {
-                        eprintln!("エラー (観点: {}): {e}", mrcr_core::conventions::RECIPE_ID);
+                        eprintln!("{}", fill(t.err_recipe, &[("id", mrcr_core::conventions::RECIPE_ID), ("e", &e.to_string())]));
                         return 2;
                     }
                 }
@@ -549,14 +553,14 @@ fn run_review(args: ReviewArgs) -> i32 {
         Vec::new()
     };
     if target_recipes.is_empty() {
-        eprintln!("エラー: 実行する観点が指定されていません。");
+        eprintln!("{}", t.no_recipes);
         return 2;
     }
 
     if let Some(last) = &last_review_info {
         let uncovered: Vec<_> = target_recipes.iter().filter(|r| !last.covered.contains(&r.id)).map(|r| r.id.as_str()).collect();
         if !uncovered.is_empty() {
-            eprintln!("警告: 今回の観点のうち [{}] は前回未実施のため、前回のコミット以前の差分が含まれていない可能性があります。", uncovered.join(", "));
+            eprintln!("{}", fill(t.uncovered, &[("list", &uncovered.join(", "))]));
         }
     }
 
@@ -568,7 +572,7 @@ fn run_review(args: ReviewArgs) -> i32 {
         let api_key = match resolve_api_key() {
             Ok(k) => k,
             Err(e) => {
-                eprintln!("エラー: {e}");
+                eprintln!("{}", fill(t.err_plain, &[("e", &e.to_string())]));
                 return 2;
             }
         };
@@ -587,7 +591,7 @@ fn run_review(args: ReviewArgs) -> i32 {
 
     // 設計書コンテキストの事前構築（標準入力の2重読み込み防止・ループ外で1度だけ解決）
     if !args.spec.is_empty() && args.spec_text.is_some() {
-        eprintln!("エラー: --spec と --spec-text は同時に指定できません。どちらか一方にしてください。");
+        eprintln!("{}", t.spec_both);
         return 2;
     }
     let shared_spec_ctxs: Vec<mrcr_core::spec::SpecContext> = if !args.spec.is_empty() {
@@ -599,7 +603,7 @@ fn run_review(args: ReviewArgs) -> i32 {
         match mrcr_core::spec::load_spec_set(&repo_path, &args.spec, &mut read_stdin) {
             Ok(v) => v,
             Err(e) => {
-                eprintln!("エラー: {e}");
+                eprintln!("{}", fill(t.err_plain, &[("e", &e.to_string())]));
                 return 2;
             }
         }
@@ -607,12 +611,12 @@ fn run_review(args: ReviewArgs) -> i32 {
         let count = text.chars().count();
         match mrcr_core::spec::SpecContext::new(
             mrcr_core::spec::SpecSource::DirectPaste,
-            format!("貼り付けた要件（{count}文字）"),
+            fill(t.pasted, &[("count", &count.to_string())]),
             text.clone(),
         ) {
             Ok(ctx) => vec![ctx],
             Err(e) => {
-                eprintln!("エラー: {e}");
+                eprintln!("{}", fill(t.err_plain, &[("e", &e.to_string())]));
                 return 2;
             }
         }
@@ -648,12 +652,12 @@ fn run_review(args: ReviewArgs) -> i32 {
             let mut all = conv_ctxs.clone();
             all.extend(shared_spec_ctxs.iter().cloned());
             if let Err(e) = mrcr_core::spec::check_spec_set(&all) {
-                eprintln!("エラー (観点: {}): {e}", r.id);
+                eprintln!("{}", fill(t.err_recipe, &[("id", &r.id), ("e", &e.to_string())]));
                 return 2;
             }
             all
         } else if shared_spec_ctxs.is_empty() && r.needs_spec {
-            eprintln!("エラー (観点: {}): この観点には設計書（基準の文書）が必要です。--spec <PATH> または --spec-text <TEXT> を指定してください。", r.id);
+            eprintln!("{}", fill(t.need_spec, &[("id", &r.id)]));
             return 2;
         } else {
             shared_spec_ctxs.clone()
@@ -674,7 +678,7 @@ fn run_review(args: ReviewArgs) -> i32 {
         let prompt = match recipe::compose_checked(r, &related_block, &spec_block, &instructions_block, &snap.diff_text, &args.lang) {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("エラー (観点: {}): {e}", r.id);
+                eprintln!("{}", fill(t.err_recipe, &[("id", &r.id), ("e", &e.to_string())]));
                 return 2;
             }
         };
@@ -682,7 +686,7 @@ fn run_review(args: ReviewArgs) -> i32 {
         let llm_res = match provider_box.run(&prompt) {
             Ok(res) => res,
             Err(e) => {
-                eprintln!("エラー (観点: {}): LLM の呼び出しに失敗しました: {e}", r.id);
+                eprintln!("{}", fill(t.llm_failed, &[("id", &r.id), ("e", &e.to_string())]));
                 return 2;
             }
         };
@@ -711,7 +715,7 @@ fn run_review(args: ReviewArgs) -> i32 {
                 provider: ProviderInfo {
                     id: provider_id.clone(),
                     label: provider_label.clone(),
-                    note: format!("モデル: {model_name}"),
+                    note: fill(t.model_note, &[("model", &model_name)]),
                 },
                 snapshot: SnapshotRecord::from(&snap),
                 prompt,
@@ -738,12 +742,12 @@ fn run_review(args: ReviewArgs) -> i32 {
             };
 
             if let Err(e) = store::append(&data_dir, &rec) {
-                eprintln!("警告: SQLite への履歴保存に失敗しました: {}", e.into_ja()); // main.rs の枠を型にするときに外す
+                eprintln!("{}", fill(t.save_failed, &[("cause", &e.message(Lang::from_code(&args.lang).unwrap_or_default()))]));
             }
         }
 
         if let Some(e) = parse_failure {
-            eprintln!("エラー (観点: {}): LLM の返事から指摘を読めませんでした: {e}", r.id);
+            eprintln!("{}", fill(t.parse_failed, &[("id", &r.id), ("e", &e.to_string())]));
             return 2;
         }
 
@@ -765,7 +769,7 @@ fn run_review(args: ReviewArgs) -> i32 {
         match report.to_json() {
             Ok(j) => j,
             Err(e) => {
-                eprintln!("エラー: {e}");
+                eprintln!("{}", fill(t.err_plain, &[("e", &e.to_string())]));
                 return 2;
             }
         }
@@ -785,17 +789,17 @@ fn run_review(args: ReviewArgs) -> i32 {
 
         if let Some(parent) = out_path.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
-                eprintln!("エラー: 出力先ディレクトリの作成に失敗しました: {e}");
+                eprintln!("{}", fill(t.mkdir_failed, &[("e", &e.to_string())]));
                 return 2;
             }
             let gitignore_path = parent.join(".gitignore");
             if parent.ends_with(".mrcodereview/out") && !gitignore_path.exists() {
-                let _ = std::fs::write(&gitignore_path, "# コードレビューの書き出し。コミットしない\n*\n");
+                let _ = std::fs::write(&gitignore_path, t.gitignore_comment);
             }
         }
 
         if let Err(e) = std::fs::write(&out_path, &output_content) {
-            eprintln!("エラー: レポートの書き出しに失敗しました ({}): {e}", out_path.display());
+            eprintln!("{}", fill(t.report_failed, &[("path", &out_path.display().to_string()), ("e", &e.to_string())]));
             return 2;
         }
 

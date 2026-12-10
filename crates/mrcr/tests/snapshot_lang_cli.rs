@@ -50,3 +50,27 @@ fn the_same_failure_in_japanese_is_unchanged() {
     assert!(err.contains("は有効な Git リポジトリではありません: git のリポジトリではありません: "), "{err}");
     let _ = std::fs::remove_dir_all(plain.parent().unwrap());
 }
+
+fn review_at(path: &str, data: &PathBuf, lang: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_mrcr"))
+        .args(["--lang", lang, "-C", path])
+        .env("MRCR_DATA_DIR", data)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_missing_path_is_reported_in_english_with_no_japanese_when_lang_is_en_and_unchanged_in_japanese() {
+    let (plain, data) = scratch("missing");
+    let missing = plain.join("no").join("such").join("dir");
+    let missing = missing.to_str().unwrap();
+    let en = review_at(missing, &data, "en");
+    let err = String::from_utf8_lossy(&en.stderr);
+    assert_eq!(en.status.code(), Some(2), "{err}");
+    assert!(err.contains("Error: the given path (") && err.contains("was not found."), "{err}");
+    assert!(!has_japanese(&err), "標準エラーに日本語が混ざっています: {err}");
+    let ja = review_at(missing, &data, "ja");
+    let err = String::from_utf8_lossy(&ja.stderr);
+    assert!(err.contains("エラー: 指定されたパス (") && err.contains(") が見つかりません。"), "{err}");
+    let _ = std::fs::remove_dir_all(plain.parent().unwrap());
+}
