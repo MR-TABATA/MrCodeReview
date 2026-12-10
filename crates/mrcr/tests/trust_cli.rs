@@ -62,6 +62,9 @@ fn mrcr(repo: &Tmp, data: &Tmp, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mrcr"))
         .args(args)
         .env("MRCR_DATA_DIR", &data.0)
+        // 言語は、実行環境の LANG に頼らず、日本語に固定する（設定に言語が無いときは、LANG を見る仕様のため）
+        .env("LANG", "ja_JP.UTF-8")
+        .env_remove("LC_ALL")
         .env("MRCR_CLI", env!("CARGO_BIN_EXE_mrcr"))
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("MRCR_MOCK_RESPONSE")
