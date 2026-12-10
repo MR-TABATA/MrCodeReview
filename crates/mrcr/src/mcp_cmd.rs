@@ -25,7 +25,7 @@ pub fn run(action: Option<McpAction>) -> i32 {
 fn serve() -> i32 {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
-    let dir = crate::resolve_data_dir();
+    let dir = crate::resolve_data_dir(mrcr_core::i18n::Lang::Ja);
 
     for line_res in stdin.lock().lines() {
         let line = match line_res {

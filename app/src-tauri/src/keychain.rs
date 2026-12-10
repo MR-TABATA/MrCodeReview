@@ -51,7 +51,8 @@ impl KeychainError {
         }
     }
 
-    /// 日本語で文にする。呼び出し元をまだ型にしていない所だけで使う（`grep into_ja`）。
+    /// テストで日本語の文を確かめるための近道。
+    #[cfg(test)]
     pub fn into_ja(self) -> String {
         self.message(Lang::Ja)
     }

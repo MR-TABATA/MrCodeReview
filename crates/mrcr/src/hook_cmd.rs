@@ -16,8 +16,8 @@ use std::time::Instant;
 /// `lang` は、人が使う操作（enable / disable / status / log）の表示言語（`--lang`）。
 /// `run`（Git のフックから呼ばれる）は、言語を渡せないので、データの置き場の設定（`settings.json` の `language`）で決める。
 pub fn run(action: HookAction, lang: &str) -> i32 {
-    let dir = crate::resolve_data_dir();
     let human = Lang::from_code(lang).unwrap_or_default();
+    let dir = crate::resolve_data_dir(human);
     let t = human.texts();
     match action {
         HookAction::Enable { repo, recipe, spec } => {

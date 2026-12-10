@@ -29,7 +29,7 @@ const NOTE: &str = "これは、MCR のレビューが、差分から作った�
 const SCAN_LIMIT: usize = 200;
 
 pub fn run(action: HandoffAction) -> i32 {
-    let dir = crate::resolve_data_dir();
+    let dir = crate::resolve_data_dir(mrcr_core::i18n::Lang::Ja);
     let result = match action {
         HandoffAction::List { repo, json } => list(&dir, &repo, json),
         HandoffAction::Get { review_id, repo, json } => get(&dir, &repo, review_id.as_deref(), json),

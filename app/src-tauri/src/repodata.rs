@@ -35,11 +35,6 @@ impl RepoDataError {
             RepoDataError::Store(e) => e.message(lang),
         }
     }
-
-    /// 日本語で文にする。呼び出し元をまだ型にしていない所だけで使う（`grep into_ja`）。
-    pub fn into_ja(self) -> String {
-        self.message(Lang::Ja)
-    }
 }
 
 impl From<db::DbError> for RepoDataError {

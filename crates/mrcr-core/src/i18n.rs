@@ -464,6 +464,16 @@ pub struct InstructionsTexts {
     pub unsupported_glob: &'static str,
 }
 
+/// データの置き場（`datadir.rs`・CLI の起動時）の注意。
+pub struct DatadirTexts {
+    pub both: &'static str,
+    pub legacy_link: &'static str,
+    pub moved_no_link: &'static str,
+    pub move_failed: &'static str,
+    pub no_base: &'static str,
+    pub lock_unsupported: &'static str,
+}
+
 /// Git フック（`mrcr hook`・`crates/mrcr/src/hook_cmd.rs`）の出力と、`hooks.log` に残す文。
 pub struct HookTexts {
     pub st_repo: &'static str,
@@ -937,6 +947,7 @@ pub struct Texts {
     pub app: AppTexts,
     pub run: RunTexts,
     pub hook: HookTexts,
+    pub datadir: DatadirTexts,
     pub related: RelatedTexts,
     pub instr: InstructionsTexts,
     pub byok: ByokTexts,
@@ -1831,6 +1842,14 @@ pub static TEXTS_JA: Texts = Texts {
         too_long: "指示 `{id}` は使いませんでした（本文が {len} 文字で、上限の {max} 文字を超えています。切り詰めはしません）",
         unsupported_glob: "指示 `{id}` の glob `{glob}` は対応しない記法です（{syntax}・`[abc]`・先頭の `!`・不正な `**`）。文字のまま照合するため、何にも当たりません。複数ほしいときは、カンマで glob を並べてください",
     },
+    datadir: DatadirTexts {
+        both: "データの置き場が 2 か所にあり、混ぜずに、新しい方（{new}）だけを使っています。以前の置き場（{old}）にある履歴・仕分けは、画面に出ません（消してはいません）。",
+        legacy_link: "以前の置き場（{old}）がリンクなので、移さず、そちらを使っています。新しい置き場（{new}）にも中身がありますが、画面には出ません（消してはいません）。",
+        moved_no_link: "データの置き場を新しい場所（{new}）へ移しました。ただし、以前の名前（{old}）に、新しい置き場へのリンクを残せませんでした（{why}）。旧版の mrcr や MrkCodeReview 1.x を起動すると、以前の名前に空のデータが作られ、履歴が 2 か所に割れます。",
+        move_failed: "データの置き場を新しい場所（{new}）へ移せませんでした（{e}）。以前の置き場（{old}）を使い続けます。同じ Mac の `mrcr`（コマンド）とは、別のデータを見ている可能性があります。起動のたびに、移しをやり直します。",
+        no_base: "警告: データの置き場の基準（HOME など）が取れないので、一時フォルダ（{dir}）を使います。履歴・仕分けは、再起動や掃除で消えます。残したいときは、MRCR_DATA_DIR で置き場を指定してください。",
+        lock_unsupported: "データの置き場の移しを行いません: ロックを試せませんでした（{why}）。いまある置き場を、そのまま使います。",
+    },
     hook: HookTexts {
         st_repo: "リポジトリ: {repo}",
         st_setting: "設定: {state}（観点: {recipes}）",
@@ -2520,6 +2539,14 @@ pub static TEXTS_EN: Texts = Texts {
         empty: "The instruction `{id}` was not used (the body is empty)",
         too_long: "The instruction `{id}` was not used (the body is {len} characters, over the limit of {max}; it is not truncated)",
         unsupported_glob: "The glob `{glob}` of the instruction `{id}` uses unsupported syntax ({syntax}, `[abc]`, a leading `!`, an invalid `**`). It is matched literally, so it matches nothing. To specify several, list the globs separated by commas",
+    },
+    datadir: DatadirTexts {
+        both: "The data folder exists in two places. They are not merged, and only the new one ({new}) is used. The history and triage in the old folder ({old}) will not be shown (they have not been deleted).",
+        legacy_link: "The old data folder ({old}) is a link, so it was not moved and is used as it is. The new folder ({new}) also has contents, but they will not be shown (they have not been deleted).",
+        moved_no_link: "The data folder was moved to the new location ({new}). However, a link to the new folder could not be left at the old name ({old}) ({why}). If you start an older mrcr or MrkCodeReview 1.x, empty data will be created at the old name and your history will be split into two places.",
+        move_failed: "The data folder could not be moved to the new location ({new}) ({e}). The old folder ({old}) will keep being used. It may differ from the data seen by `mrcr` (the command) on this Mac. The move is retried at every start.",
+        no_base: "Warning: the base for the data folder (such as HOME) could not be determined, so a temporary folder ({dir}) is used. History and triage will be lost on restart or cleanup. To keep them, set the folder with MRCR_DATA_DIR.",
+        lock_unsupported: "The data folder will not be moved: the lock could not be tried ({why}). The current folder is used as it is.",
     },
     hook: HookTexts {
         st_repo: "Repository: {repo}",
@@ -3421,6 +3448,25 @@ mod builtin_recipe_tests {
             ("empty", ja.empty, en.empty),
             ("too_long", ja.too_long, en.too_long),
             ("unsupported_glob", ja.unsupported_glob, en.unsupported_glob),
+        ];
+        assert_eq!(all.len(), 6);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+        }
+    }
+
+    #[test]
+    fn datadir_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().datadir, &Lang::En.texts().datadir);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("both", ja.both, en.both),
+            ("legacy_link", ja.legacy_link, en.legacy_link),
+            ("moved_no_link", ja.moved_no_link, en.moved_no_link),
+            ("move_failed", ja.move_failed, en.move_failed),
+            ("no_base", ja.no_base, en.no_base),
+            ("lock_unsupported", ja.lock_unsupported, en.lock_unsupported),
         ];
         assert_eq!(all.len(), 6);
         for (name, j, e) in all {

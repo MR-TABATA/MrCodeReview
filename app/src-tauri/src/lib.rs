@@ -380,7 +380,7 @@ async fn usage_summary(state: tauri::State<'_, AppState>, since_ms: Option<u64>)
     // 期間で絞り、必要な列だけを読む。重い読み取りは、ほかのコマンドを待たせないよう、別のスレッドで行う
     tauri::async_runtime::spawn_blocking(move || {
         // 読み取りに失敗したら、ゼロに見せず、エラーを返す。読めなかった記録は、件数を添える
-        let (rows, unreadable) = store::usage_rows(&data_dir, since_ms).map_err(|e| i18n::fill(tx().usage_unreadable, &[("cause", &applang::store_error(e))]))?;;
+        let (rows, unreadable) = store::usage_rows(&data_dir, since_ms).map_err(|e| i18n::fill(tx().usage_unreadable, &[("cause", &applang::store_error(e))]))?;
         let mut s = usage::summarize_slim(&rows, since_ms);
         s.unreadable = unreadable;
         Ok(s)
@@ -2116,7 +2116,7 @@ pub fn run() {
             let (data_dir, mut data_notice) = match explicit {
                 Some(p) => (p, lock_notice),
                 None => {
-                    let r = mrcr_core::datadir::resolve_in(&base, mrcr_core::datadir::Mode::Migrate);
+                    let r = mrcr_core::datadir::resolve_in(&base, mrcr_core::datadir::Mode::Migrate, system_lang()); // 設定（language）は置き場の中にあり、まだ読めない。OS の言語で出す
                     (r.dir, [r.notice, lock_notice].into_iter().flatten().reduce(|a, b| format!("{a} ／ {b}")))
                 }
             };

@@ -28,23 +28,20 @@ fn now_ms() -> u64 {
 
 /// データの置き場。GUI と同じ規則（`mrcr_core::datadir`）。旧の名前の置き場があれば、ロックを取れたときだけ移す。
 /// ロックを取れない（GUI が動いている、など）ときは、何も動かさずに、使う置き場だけを決める。
-fn resolve_data_dir() -> PathBuf {
-    resolve_data_dir_in(std::env::var("MRCR_DATA_DIR").ok().map(PathBuf::from), mrcr_core::datadir::default_base())
+fn resolve_data_dir(lang: Lang) -> PathBuf {
+    resolve_data_dir_in(std::env::var("MRCR_DATA_DIR").ok().map(PathBuf::from), mrcr_core::datadir::default_base(), lang)
 }
 
 /// 基準のフォルダが取れないときの置き場と、その警告の文。
-fn fallback_data_dir() -> (PathBuf, String) {
+fn fallback_data_dir(lang: Lang) -> (PathBuf, String) {
     let dir = std::env::temp_dir().join(mrcr_core::datadir::DATA_ID);
-    let warning = format!(
-        "警告: データの置き場の基準（HOME など）が取れないので、一時フォルダ（{}）を使います。履歴・仕分けは、再起動や掃除で消えます。残したいときは、MRCR_DATA_DIR で置き場を指定してください。",
-        dir.display()
-    );
+    let warning = fill(&lang.texts().datadir.no_base, &[("dir", &dir.display().to_string())]);
     (dir, warning)
 }
 
 /// `resolve_data_dir` の本体。環境変数（`explicit`）と基準のフォルダ（`base`）を、引数で受ける（試験できるように）。
 /// `explicit` があれば、ロックも移しもせず、そこをそのまま使う（隔離したデータを、本物と混ぜない）。
-fn resolve_data_dir_in(explicit: Option<PathBuf>, base: Option<PathBuf>) -> PathBuf {
+fn resolve_data_dir_in(explicit: Option<PathBuf>, base: Option<PathBuf>, lang: Lang) -> PathBuf {
     use mrcr_core::applock::{acquire, Acquired};
     use mrcr_core::datadir::{self, Mode};
     if let Some(dir) = explicit {
@@ -53,7 +50,7 @@ fn resolve_data_dir_in(explicit: Option<PathBuf>, base: Option<PathBuf>) -> Path
     let Some(base) = base else {
         // 基準のフォルダが取れない（HOME が無い、など）。止めはしない（--no-save のような、記録を残さない実行もある）が、
         // 履歴・仕分けが、掃除や再起動で消える場所に書かれることを、警告する
-        let (dir, warning) = fallback_data_dir();
+        let (dir, warning) = fallback_data_dir(lang);
         eprintln!("{warning}");
         return dir;
     };
@@ -65,11 +62,11 @@ fn resolve_data_dir_in(explicit: Option<PathBuf>, base: Option<PathBuf>) -> Path
         Acquired::AlreadyRunning => Mode::ReadOnly,
         // ロックを試せなかった。移さないが、理由は言う（旧の置き場が残っていても、なぜ移らないのか分かるように）
         Acquired::Unsupported(why) => {
-            eprintln!("データの置き場の移しを行いません: ロックを試せませんでした（{why}）。いまある置き場を、そのまま使います。");
+            eprintln!("{}", fill(lang.texts().datadir.lock_unsupported, &[("why", &why.to_string())]));
             Mode::ReadOnly
         }
     };
-    datadir::resolve_in(&base, mode).dir
+    datadir::resolve_in(&base, mode, lang).dir
 }
 
 fn resolve_api_key() -> Result<String, String> {
@@ -117,7 +114,7 @@ fn main() {
         Some(Commands::Handoff { action }) => handoff_cmd::run(action),
         Some(Commands::Mcp { action }) => mcp_cmd::run(action),
         Some(Commands::Hook { action }) => hook_cmd::run(action, &cli.review.lang),
-        Some(Commands::Trust { repo, revoke, yes, status, json }) => trust_cmd::run(&resolve_data_dir(), &repo, revoke, yes, status, json, Lang::from_code(&cli.review.lang).unwrap_or_default()),
+        Some(Commands::Trust { repo, revoke, yes, status, json }) => trust_cmd::run(&resolve_data_dir(Lang::from_code(&cli.review.lang).unwrap_or_default()), &repo, revoke, yes, status, json, Lang::from_code(&cli.review.lang).unwrap_or_default()),
         Some(Commands::Review(args)) => run_review(args),
         None => run_review(cli.review),
     };
@@ -344,7 +341,7 @@ fn resolve_target_repo(data_dir: &Path, raw_repo: &Path, lang: &str) -> Result<P
 
 fn run_review(args: ReviewArgs) -> i32 {
     let t = &Lang::from_code(&args.lang).unwrap_or_default().texts().run;
-    let data_dir = resolve_data_dir();
+    let data_dir = resolve_data_dir(Lang::from_code(&args.lang).unwrap_or_default());
     let is_file_mode = args.file.is_some();
 
     let (repo_path, snap, base_label, last_review_info) = if let Some(file_path) = &args.file {
@@ -897,7 +894,7 @@ mod data_dir_tests {
     fn without_the_lock_held_the_legacy_dir_is_moved_and_a_link_is_left() {
         let b = base("moves");
         with_legacy(&b);
-        let got = resolve_data_dir_in(None, Some(b.clone()));
+        let got = resolve_data_dir_in(None, Some(b.clone()), Lang::Ja);
         assert_eq!(got, b.join(DATA_ID));
         assert_eq!(fs::read_to_string(got.join("marker")).unwrap(), "history");
         assert!(fs::symlink_metadata(b.join(LEGACY_ID)).unwrap().file_type().is_symlink(), "旧の名前に、リンクが残る");
@@ -911,7 +908,7 @@ mod data_dir_tests {
         // GUI が動いているつもり: ロックを先に取っておく
         let held = acquire(&lock_file(&b, None));
         assert!(matches!(held, Acquired::Locked(_)));
-        let got = resolve_data_dir_in(None, Some(b.clone()));
+        let got = resolve_data_dir_in(None, Some(b.clone()), Lang::Ja);
         assert_eq!(got, b.join(LEGACY_ID), "移さず、いまある旧の置き場を使う");
         assert!(!b.join(DATA_ID).exists(), "新を作らない");
         assert_eq!(fs::read_to_string(b.join(LEGACY_ID).join("marker")).unwrap(), "history");
@@ -925,7 +922,7 @@ mod data_dir_tests {
         with_legacy(&b);
         // ロックのファイルの場所が「フォルダ」だと、ファイルとして開けない（ロックを試せない）
         fs::create_dir_all(lock_file(&b, None)).unwrap();
-        let got = resolve_data_dir_in(None, Some(b.clone()));
+        let got = resolve_data_dir_in(None, Some(b.clone()), Lang::Ja);
         assert_eq!(got, b.join(LEGACY_ID));
         assert!(!b.join(DATA_ID).exists());
         let _ = fs::remove_dir_all(&b);
@@ -936,7 +933,7 @@ mod data_dir_tests {
         let b = base("explicit");
         with_legacy(&b);
         let custom = b.join("isolated").join("data");
-        let got = resolve_data_dir_in(Some(custom.clone()), Some(b.clone()));
+        let got = resolve_data_dir_in(Some(custom.clone()), Some(b.clone()), Lang::Ja);
         assert_eq!(got, custom, "指定どおり");
         assert_eq!(fs::read_to_string(b.join(LEGACY_ID).join("marker")).unwrap(), "history", "本物の置き場は、無傷");
         assert!(!b.join(DATA_ID).exists(), "新を作らない");
@@ -946,11 +943,11 @@ mod data_dir_tests {
 
     #[test]
     fn without_a_base_directory_the_fallback_is_a_temp_dir_and_says_what_that_means() {
-        let (dir, warning) = fallback_data_dir();
+        let (dir, warning) = fallback_data_dir(Lang::Ja);
         assert_eq!(dir, std::env::temp_dir().join(DATA_ID));
         assert!(warning.contains("一時フォルダ") && warning.contains("消えます") && warning.contains("MRCR_DATA_DIR"), "{warning}");
         assert!(warning.contains(&dir.display().to_string()), "どこを使うかを、書く");
         // 基準が無くても、決定そのものは止まらずに、その置き場を返す（--no-save のような実行を、止めない）
-        assert_eq!(resolve_data_dir_in(None, None), dir);
+        assert_eq!(resolve_data_dir_in(None, None, Lang::Ja), dir);
     }
 }
