@@ -324,7 +324,7 @@ pub fn get(dir: &Path, review_id: &str) -> Result<Option<Handoff>, String> {
     let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let Some(release) = read_release(&conn, review_id)? else { return Ok(None) };
     let rec = store::try_get(dir, review_id).map_err(crate::store::StoreError::into_ja)?.ok_or_else(|| format!("渡した記録はありますが、レビューが見つかりません: {review_id}"))?;
-    let reports = agent_report::try_get_all_with_conn(&conn, review_id, rec.findings.len())?;
+    let reports = agent_report::try_get_all_with_conn(&conn, review_id, rec.findings.len()).map_err(|e| e.into_ja())?;
     handoff_view(&rec, &release, &reports).map(Some)
 }
 
@@ -447,7 +447,7 @@ pub fn report_many_via(dir: &Path, review_id: &str, indices: &[usize], verdict: 
     let source = format!("{via}:{client}");
     // **同じ渡し分の中で**、判定・文章・保存元が同じ再提出は、保存しない（時刻だけ動かさない）。
     // 新しい渡し分（古い申告の時刻が、渡した時刻より前）では、同じ文章でも保存する（さもないと、「前回以前の申告」に見えてしまう）。
-    let existing = agent_report::try_get_all(dir, review_id, max_index + 1)?;
+    let existing = agent_report::try_get_all(dir, review_id, max_index + 1).map_err(|e| e.into_ja())?;
     let mut outcomes = Vec::new();
     let mut to_save: Vec<(usize, AgentReport)> = Vec::new();
     let mut saved_at: Vec<usize> = Vec::new(); // `to_save` の各項目が、`outcomes` の何番目か
@@ -465,9 +465,9 @@ pub fn report_many_via(dir: &Path, review_id: &str, indices: &[usize], verdict: 
         }
     }
     if !to_save.is_empty() {
-        agent_report::save(dir, review_id, &to_save)?;
+        agent_report::save(dir, review_id, &to_save).map_err(|e| e.into_ja())?;
         // 保存したつもりの値ではなく、**実際に入っているもの**を読み戻す。`save` は、より新しい申告があれば、置き換えない（件数にも入らない）。
-        let stored = agent_report::try_get_all(dir, review_id, max_index + 1)?;
+        let stored = agent_report::try_get_all(dir, review_id, max_index + 1).map_err(|e| e.into_ja())?;
         for ((i, wanted), pos) in to_save.iter().zip(saved_at) {
             let actual = stored.get(*i).cloned().flatten().ok_or_else(|| format!("保存した直後に、申告を読めません（{} 番目）", i + 1))?;
             let o = &mut outcomes[pos];
@@ -561,7 +561,7 @@ pub fn targets(dir: &Path, rec: &ReviewRecord) -> Result<Targets, String> {
 pub fn targets_with_reports(dir: &Path, rec: &ReviewRecord) -> Result<(Targets, Vec<Option<AgentReport>>), String> {
     let n = rec.findings.len();
     let t = triage::try_get(dir, &rec.id, n)?;
-    let reports = agent_report::try_get_all(dir, &rec.id, n)?;
+    let reports = agent_report::try_get_all(dir, &rec.id, n).map_err(|e| e.into_ja())?;
     let note_rows = notes::try_get_all(dir, &rec.id, n)?;
     Ok((targets_from_states(&handoff_states(&t, &reports, &note_rows)), reports))
 }

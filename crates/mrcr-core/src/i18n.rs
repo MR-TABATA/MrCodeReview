@@ -489,6 +489,16 @@ pub struct MiscTexts {
     pub report_halted: &'static str,
 }
 
+/// エージェントの報告の取り込み・許可の印（`agent_report.rs`）の失敗。
+pub struct AgentReportTexts {
+    pub save: &'static str,
+    pub read: &'static str,
+    pub consent_read: &'static str,
+    pub consent_write: &'static str,
+    pub consent_clear: &'static str,
+    pub no_source: &'static str,
+}
+
 /// Git フック（`mrcr hook`・`crates/mrcr/src/hook_cmd.rs`）の出力と、`hooks.log` に残す文。
 pub struct HookTexts {
     pub st_repo: &'static str,
@@ -684,6 +694,7 @@ pub struct AppTexts {
     pub update_check_failed: &'static str,
     pub no_update: &'static str,
     pub update_install_failed: &'static str,
+    pub menu_lang_failed: &'static str,
 }
 
 /// LLM の返事の読み取り（`findings.rs`）のエラー文。記録に保存されるので、実行の言語で作る。
@@ -963,6 +974,7 @@ pub struct Texts {
     pub app: AppTexts,
     pub run: RunTexts,
     pub hook: HookTexts,
+    pub agent_report: AgentReportTexts,
     pub misc: MiscTexts,
     pub datadir: DatadirTexts,
     pub related: RelatedTexts,
@@ -1880,6 +1892,14 @@ pub static TEXTS_JA: Texts = Texts {
         report_entry: "レビュー {id} の記録を読み取れません: {e}",
         report_halted: "レポートの元になる記録を読み取れませんでした。出力を止めました（{cause}）",
     },
+    agent_report: AgentReportTexts {
+        save: "報告を保存できません: {e}",
+        read: "エージェントの報告を読み取れません: {e}",
+        consent_read: "許可の印を読み取れません: {e}",
+        consent_write: "許可の印を書けません: {e}",
+        consent_clear: "許可の印を消せません: {e}",
+        no_source: "会話の記録の置き場所を開けません（Claude Code: {cp}: {c}／agy: {ap}: {a}／Copilot CLI: {pp}: {p}）",
+    },
     hook: HookTexts {
         st_repo: "リポジトリ: {repo}",
         st_setting: "設定: {state}（観点: {recipes}）",
@@ -2029,6 +2049,7 @@ pub static TEXTS_JA: Texts = Texts {
         update_check_failed: "更新を確認できませんでした: {e}",
         no_update: "更新はありません",
         update_install_failed: "更新を入れられませんでした: {e}",
+        menu_lang_failed: "メニューの言語を設定できませんでした（{e}）",
     },
     findings: FindingsTexts {
         no_findings_array: "`findings` の配列が無い",
@@ -2592,6 +2613,14 @@ pub static TEXTS_EN: Texts = Texts {
         report_entry: "Cannot read the record of review {id}: {e}",
         report_halted: "Could not read the records the report is built from. The output was stopped ({cause})",
     },
+    agent_report: AgentReportTexts {
+        save: "Cannot save the report: {e}",
+        read: "Cannot read the agent reports: {e}",
+        consent_read: "Cannot read the permission mark: {e}",
+        consent_write: "Cannot write the permission mark: {e}",
+        consent_clear: "Cannot remove the permission mark: {e}",
+        no_source: "Cannot open the conversation log locations (Claude Code: {cp}: {c} / agy: {ap}: {a} / Copilot CLI: {pp}: {p})",
+    },
     hook: HookTexts {
         st_repo: "Repository: {repo}",
         st_setting: "Setting: {state} (aspects: {recipes})",
@@ -2741,6 +2770,7 @@ pub static TEXTS_EN: Texts = Texts {
         update_check_failed: "Could not check for updates: {e}",
         no_update: "No update is available",
         update_install_failed: "Could not install the update: {e}",
+        menu_lang_failed: "Could not set the menu language ({e})",
     },
     findings: FindingsTexts {
         no_findings_array: "The `findings` array is missing",
@@ -3003,8 +3033,9 @@ mod builtin_recipe_tests {
             ("update_check_failed", ja.update_check_failed, en.update_check_failed),
             ("no_update", ja.no_update, en.no_update),
             ("update_install_failed", ja.update_install_failed, en.update_install_failed),
+            ("menu_lang_failed", ja.menu_lang_failed, en.menu_lang_failed),
         ];
-        assert_eq!(all.len(), 52);
+        assert_eq!(all.len(), 53);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
@@ -3538,6 +3569,25 @@ mod builtin_recipe_tests {
             ("report_halted", ja.report_halted, en.report_halted),
         ];
         assert_eq!(all.len(), 11);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+        }
+    }
+
+    #[test]
+    fn agent_report_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().agent_report, &Lang::En.texts().agent_report);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("save", ja.save, en.save),
+            ("read", ja.read, en.read),
+            ("consent_read", ja.consent_read, en.consent_read),
+            ("consent_write", ja.consent_write, en.consent_write),
+            ("consent_clear", ja.consent_clear, en.consent_clear),
+            ("no_source", ja.no_source, en.no_source),
+        ];
+        assert_eq!(all.len(), 6);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");

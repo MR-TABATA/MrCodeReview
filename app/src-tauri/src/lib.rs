@@ -143,7 +143,7 @@ fn review_counts(state: tauri::State<'_, AppState>, ids: Vec<String>) -> Result<
 /// 開いているカードを、履歴の件数と同じ時点のデータに追いつかせるため。読み取りに失敗したら、エラー（画面は、いまの表示を残す）。
 #[tauri::command]
 fn get_agent_reports(state: tauri::State<'_, AppState>, id: String, count: usize) -> Result<Vec<Option<agent_report::AgentReport>>, String> {
-    agent_report::try_get_all(&state.data_dir, &id, count)
+    agent_report::try_get_all(&state.data_dir, &id, count).map_err(applang::agent_report_error)
 }
 
 /// 会話の記録（Claude Code のログ）から、このレビューの「対応の報告」を取り込む。
@@ -197,27 +197,27 @@ fn current_diff_in(data_dir: &Path, id: &str) -> Result<CurrentDiff, String> {
 /// 会話の記録を読む許可が、出ているか。
 #[tauri::command]
 fn agent_log_consent(state: tauri::State<'_, AppState>) -> Result<bool, String> {
-    agent_report::consented(&state.data_dir)
+    agent_report::consented(&state.data_dir).map_err(applang::agent_report_error)
 }
 
 /// 会話の記録を読む許可を、取り消す（取り込み済みの報告は、残る）。
 #[tauri::command]
 fn revoke_agent_log_consent(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    agent_report::revoke_consent(&state.data_dir)
+    agent_report::revoke_consent(&state.data_dir).map_err(applang::agent_report_error)
 }
 
 fn fetch_agent_reports_in(data_dir: &Path, sources: &agent_report::Sources, id: &str, consent: bool) -> Result<AgentFetch, String> {
     let rec = store::get(data_dir, id).ok_or_else(|| i18n::fill(tx().review_not_found_long, &[("id", &id)]))?;
     let n = rec.findings.len();
-    if !agent_report::consented(data_dir)? {
+    if !agent_report::consented(data_dir).map_err(applang::agent_report_error)? {
         if !consent {
             // 許可がなければ、ログには、触らない
-            return Ok(AgentFetch { needs_consent: true, found: 0, updated: 0, files_scanned: 0, files_with_tag: 0, unreadable_lines: 0, ignored: 0, skipped_files: 0, agent_reports: agent_report::try_get_all(data_dir, &rec.id, n)? });
+            return Ok(AgentFetch { needs_consent: true, found: 0, updated: 0, files_scanned: 0, files_with_tag: 0, unreadable_lines: 0, ignored: 0, skipped_files: 0, agent_reports: agent_report::try_get_all(data_dir, &rec.id, n).map_err(applang::agent_report_error)? });
         }
-        agent_report::set_consent(data_dir)?;
+        agent_report::set_consent(data_dir).map_err(applang::agent_report_error)?;
     }
-    let scan = agent_report::scan(sources, &rec.id, n, rec.created_at)?;
-    let updated = agent_report::save(data_dir, &rec.id, &scan.reports)?;
+    let scan = agent_report::scan(sources, &rec.id, n, rec.created_at).map_err(applang::agent_report_error)?;
+    let updated = agent_report::save(data_dir, &rec.id, &scan.reports).map_err(applang::agent_report_error)?;
     Ok(AgentFetch {
         needs_consent: false,
         found: scan.reports.len(),
@@ -227,7 +227,7 @@ fn fetch_agent_reports_in(data_dir: &Path, sources: &agent_report::Sources, id: 
         unreadable_lines: scan.unreadable_lines,
         ignored: scan.ignored,
         skipped_files: scan.skipped_files,
-        agent_reports: agent_report::try_get_all(data_dir, &rec.id, n)?,
+        agent_reports: agent_report::try_get_all(data_dir, &rec.id, n).map_err(applang::agent_report_error)?,
     })
 }
 
@@ -2150,7 +2150,7 @@ pub fn run() {
             if let Err(e) = build_menu_with_lang(app.handle(), resolved_initial_lang)
                 .and_then(|m| app.set_menu(m).map(|_| ()))
             {
-                let msg = format!("メニューの言語を設定できませんでした（{e}）");
+                let msg = i18n::fill(i18n::Lang::from_code(resolved_initial_lang).unwrap_or_default().texts().app.menu_lang_failed, &[("e", &e.to_string())]);
                 eprintln!("{msg}");
                 data_notice = [data_notice, Some(msg)].into_iter().flatten().reduce(|a, b| format!("{a} ／ {b}"));
             }

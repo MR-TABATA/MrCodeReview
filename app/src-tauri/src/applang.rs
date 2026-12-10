@@ -76,6 +76,11 @@ pub fn notes_error(e: mrcr_core::notes::NotesError) -> String {
     e.message(get())
 }
 
+/// エージェントの報告の失敗を、アプリのいまの表示言語で文にする。
+pub fn agent_report_error(e: mrcr_core::agent_report::AgentReportError) -> String {
+    e.message(get())
+}
+
 pub fn snapshot_error(e: mrcr_core::snapshot::SnapshotError) -> String {
     e.message(get())
 }

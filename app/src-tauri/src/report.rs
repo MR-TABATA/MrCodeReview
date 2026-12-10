@@ -297,7 +297,7 @@ fn entry_of(conn: &rusqlite::Connection, rec: &ReviewRecord, n: usize, later: &H
     let log_rows = triage::try_log_with_conn(conn, &rec.id).map_err(ctx)?;
     let states = triage::try_get_with_conn(conn, &rec.id, count).map_err(ctx)?;
     let notes = notes::try_get_all_with_logs(conn, &rec.id, count, &log_rows).map_err(ctx)?;
-    let agents = agent_report::try_get_all_with_conn(conn, &rec.id, count).map_err(ctx)?;
+    let agents = agent_report::try_get_all_with_conn(conn, &rec.id, count).map_err(|e| ctx(e.message(lang)))?;
     let mut logs: HashMap<usize, Vec<LogRow>> = HashMap::new();
     for row in log_rows {
         logs.entry(row.idx).or_default().push(row);
