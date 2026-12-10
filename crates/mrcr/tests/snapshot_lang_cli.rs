@@ -87,7 +87,7 @@ fn hook_status_and_log_print_no_japanese_with_lang_en_and_the_hook_run_follows_s
     git(&["init", "-q"]);
     git(&["commit", "-q", "--allow-empty", "-m", "first"]);
     let mrcr = |args: &[&str], cwd: &std::path::Path| {
-        let o = Command::new(env!("CARGO_BIN_EXE_mrcr")).args(args).current_dir(cwd).env("MRCR_DATA_DIR", &data).output().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_mrcr")).args(args).current_dir(cwd).env("MRCR_DATA_DIR", &data).env("MRCR_CLI", env!("CARGO_BIN_EXE_mrcr")).output().unwrap();
         format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
     };
     let r = repo.to_str().unwrap();
