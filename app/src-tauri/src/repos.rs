@@ -57,6 +57,8 @@ pub enum RepoError {
     /// 他のモジュール（`db`・`snapshot` など）が、すでに文にして返したエラー。
     /// 画面のスナップショット（`snapshot.rs`）の失敗。文にするときは、同じ言語で組み立てる
     Snapshot(snapshot::SnapshotError),
+    /// 履歴のデータベース（`db.rs`）の失敗
+    Db(db::DbError),
     Other(String),
 }
 
@@ -99,6 +101,7 @@ impl RepoError {
             RepoError::Unlinked { repo } => fill(t.unlinked, &[("repo", repo)]),
             RepoError::Unregistered { repo } => fill(t.unregistered, &[("repo", repo)]),
             RepoError::Snapshot(e) => e.message(lang),
+            RepoError::Db(e) => e.message(lang),
             RepoError::Other(s) => s.clone(),
         }
     }
@@ -106,6 +109,12 @@ impl RepoError {
     /// アプリの、いまの表示言語（`applang`）で文にする。画面へ返す境目で使う。
     pub fn localized(&self) -> String {
         self.message(crate::applang::get())
+    }
+}
+
+impl From<db::DbError> for RepoError {
+    fn from(e: db::DbError) -> Self {
+        RepoError::Db(e)
     }
 }
 
@@ -2134,6 +2143,7 @@ mod tests {
             RepoError::Unlinked { .. } => 32,
             RepoError::Unregistered { .. } => 33,
             RepoError::Snapshot(_) => 35,
+            RepoError::Db(_) => 36,
             RepoError::Other(_) => 34,
         }
     }
@@ -2143,7 +2153,7 @@ mod tests {
         let mut ids: Vec<usize> = every_error().iter().map(kind).collect();
         ids.sort_unstable();
         let want: Vec<usize> = (0..34).collect();
-        assert_eq!(ids, want, "`every_error()` に、足し忘れ・重複があります（`Other`・`Snapshot` は入れない）");
+        assert_eq!(ids, want, "`every_error()` に、足し忘れ・重複があります（`Other`・`Snapshot`・`Db` は入れない）");
     }
 
     #[test]

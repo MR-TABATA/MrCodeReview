@@ -195,7 +195,7 @@ fn counts_for(conn: &Connection, keys: &[String]) -> Result<HashMap<String, Repo
 
 /// 各パスの、データの量（読み取りだけ）。
 pub fn summaries(dir: &Path, paths: &[String]) -> Result<Vec<RepoDataRow>, String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(db::DbError::into_ja)?; // repodata.rs を型にするときに外す
     let known = known_repos(&conn)?;
     let keys = resolve_keys(&known, paths);
     let mut uniq: Vec<String> = keys.clone();
@@ -209,7 +209,7 @@ pub fn summaries(dir: &Path, paths: &[String]) -> Result<Vec<RepoDataRow>, Strin
 #[cfg(test)]
 pub fn delete_all(dir: &Path, path: &str) -> Result<RepoData, String> {
     let key = repo_key(path);
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(db::DbError::into_ja)?; // repodata.rs を型にするときに外す
     let tx = conn.unchecked_transaction().map_err(|e| format!("削除を始められません: {e}"))?;
     let removed = delete_in(&tx, &key)?;
     tx.commit().map_err(|e| format!("削除を確定できません: {e}"))?;

@@ -266,6 +266,30 @@ pub fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
     out
 }
 
+/// データベース（`db.rs`）のエラー文。「何をしていたか」の言葉。原因（SQLite・OS の文）は、そのまま続ける。
+pub struct DbTexts {
+    pub create_dir: &'static str,
+    pub open: &'static str,
+    pub create_tables: &'static str,
+    pub migrate_begin: &'static str,
+    pub inspect_columns: &'static str,
+    pub add_seq: &'static str,
+    pub add_day: &'static str,
+    pub fill_day: &'static str,
+    pub read_review_seq: &'static str,
+    pub drop_review_seq: &'static str,
+    pub create_review_seq: &'static str,
+    pub carry_review_seq: &'static str,
+    pub migrate_commit: &'static str,
+    pub assign_seq: &'static str,
+    pub commit_seq: &'static str,
+    pub import_begin: &'static str,
+    pub import_triage: &'static str,
+    pub import_commit: &'static str,
+    pub write_meta: &'static str,
+    pub newer_schema: &'static str,
+}
+
 /// 画面のスナップショット（`snapshot.rs`）のエラー文。`{cause}` などのプレースホルダは `fill` で埋める。
 pub struct SnapshotTexts {
     pub git_spawn: &'static str,
@@ -487,6 +511,7 @@ pub struct Texts {
     pub xlsx_history_headers: &'static [(&'static str, f64)],
     pub repos: ReposTexts,
     pub snapshot: SnapshotTexts,
+    pub db: DbTexts,
     pub cli: CliTexts,
 }
 
@@ -1166,6 +1191,28 @@ pub static TEXTS_JA: Texts = Texts {
         ("方法", 16.0),
         ("そのときの HEAD", 16.0),
     ],
+    db: DbTexts {
+        create_dir: "保存先を作れない",
+        open: "データベースを開けない",
+        create_tables: "表を作れない",
+        migrate_begin: "移行を始められない",
+        inspect_columns: "列を調べられない",
+        add_seq: "seq 列を足せない",
+        add_day: "day 列を足せない",
+        fill_day: "day を振れない",
+        read_review_seq: "review_seq を読めない",
+        drop_review_seq: "古い review_seq を削除できない",
+        create_review_seq: "review_seq を作れない",
+        carry_review_seq: "review_seq を引き継げない",
+        migrate_commit: "移行を確定できない",
+        assign_seq: "連番を振れない",
+        commit_seq: "連番を確定できない",
+        import_begin: "取り込みを始められない",
+        import_triage: "仕分けを取り込めない",
+        import_commit: "取り込みを確定できない",
+        write_meta: "meta を書けない",
+        newer_schema: "新しい版のアプリが作ったデータベースです（スキーマ {version} > {supported}）。このアプリを更新してください",
+    },
     snapshot: SnapshotTexts {
         git_spawn: "git を起動できません: {cause}",
         not_a_repo: "git のリポジトリではありません: {repo}",
@@ -1460,6 +1507,28 @@ pub static TEXTS_EN: Texts = Texts {
         ("Method", 16.0),
         ("HEAD at time", 16.0),
     ],
+    db: DbTexts {
+        create_dir: "Cannot create the data folder",
+        open: "Cannot open the database",
+        create_tables: "Cannot create the tables",
+        migrate_begin: "Cannot start the migration",
+        inspect_columns: "Cannot inspect the columns",
+        add_seq: "Cannot add the seq column",
+        add_day: "Cannot add the day column",
+        fill_day: "Cannot fill in day",
+        read_review_seq: "Cannot read review_seq",
+        drop_review_seq: "Cannot drop the old review_seq",
+        create_review_seq: "Cannot create review_seq",
+        carry_review_seq: "Cannot carry over review_seq",
+        migrate_commit: "Cannot commit the migration",
+        assign_seq: "Cannot assign sequence numbers",
+        commit_seq: "Cannot commit sequence numbers",
+        import_begin: "Cannot start the import",
+        import_triage: "Cannot import the triage states",
+        import_commit: "Cannot commit the import",
+        write_meta: "Cannot write meta",
+        newer_schema: "This database was created by a newer version of the app (schema {version} > {supported}). Please update this app",
+    },
     snapshot: SnapshotTexts {
         git_spawn: "Cannot start git: {cause}",
         not_a_repo: "Not a git repository: {repo}",

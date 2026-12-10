@@ -115,58 +115,144 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn e<T: std::fmt::Display>(what: &'static str) -> impl FnOnce(T) -> String {
-    move |err| format!("{what}: {err}")
+/// データベースを開く・移す・取り込む途中の「何をしていたか」。表示の言語は、画面に出す直前（`DbError::message`）で決める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    CreateDir,
+    Open,
+    CreateTables,
+    MigrateBegin,
+    InspectColumns,
+    AddSeq,
+    AddDay,
+    FillDay,
+    ReadReviewSeq,
+    DropReviewSeq,
+    CreateReviewSeq,
+    CarryReviewSeq,
+    MigrateCommit,
+    AssignSeq,
+    CommitSeq,
+    ImportBegin,
+    ImportTriage,
+    ImportCommit,
+    WriteMeta,
+    /// 言語に依らない（SQLite の語そのもの）
+    BusyTimeout,
+    JournalMode,
+    UserVersion,
 }
 
-pub fn open(dir: &Path) -> Result<Connection, String> {
-    std::fs::create_dir_all(dir).map_err(e("保存先を作れない"))?;
-    let conn = Connection::open(dir.join(FILE)).map_err(e("データベースを開けない"))?;
-    conn.busy_timeout(Duration::from_secs(5)).map_err(e("busy_timeout"))?;
-    conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))
-        .map_err(e("journal_mode"))?;
+/// `db.rs` の失敗。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DbError {
+    /// 何をしていたか＋原因（SQLite・OS の文。翻訳しない）
+    Step { step: Step, cause: String },
+    /// 新しい版のアプリが作ったデータベース
+    NewerSchema { version: i64, supported: i64 },
+    /// `store.rs` など、まだ型にしていないモジュールの失敗（文のまま）
+    Other(String),
+}
 
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(e("user_version"))?;
-    if version > SCHEMA_VERSION {
-        return Err(format!(
-            "新しい版のアプリが作ったデータベースです（スキーマ {version} > {SCHEMA_VERSION}）。このアプリを更新してください"
-        ));
+impl DbError {
+    pub fn message(&self, lang: crate::i18n::Lang) -> String {
+        let t = &lang.texts().db;
+        match self {
+            DbError::Step { step, cause } => {
+                let what = match step {
+                    Step::CreateDir => t.create_dir,
+                    Step::Open => t.open,
+                    Step::CreateTables => t.create_tables,
+                    Step::MigrateBegin => t.migrate_begin,
+                    Step::InspectColumns => t.inspect_columns,
+                    Step::AddSeq => t.add_seq,
+                    Step::AddDay => t.add_day,
+                    Step::FillDay => t.fill_day,
+                    Step::ReadReviewSeq => t.read_review_seq,
+                    Step::DropReviewSeq => t.drop_review_seq,
+                    Step::CreateReviewSeq => t.create_review_seq,
+                    Step::CarryReviewSeq => t.carry_review_seq,
+                    Step::MigrateCommit => t.migrate_commit,
+                    Step::AssignSeq => t.assign_seq,
+                    Step::CommitSeq => t.commit_seq,
+                    Step::ImportBegin => t.import_begin,
+                    Step::ImportTriage => t.import_triage,
+                    Step::ImportCommit => t.import_commit,
+                    Step::WriteMeta => t.write_meta,
+                    Step::BusyTimeout => "busy_timeout",
+                    Step::JournalMode => "journal_mode",
+                    Step::UserVersion => "user_version",
+                };
+                format!("{what}: {cause}")
+            }
+            DbError::NewerSchema { version, supported } => crate::i18n::fill(t.newer_schema, &[("version", &version.to_string()), ("supported", &supported.to_string())]),
+            DbError::Other(s) => s.clone(),
+        }
     }
-    conn.execute_batch(SCHEMA).map_err(e("表を作れない"))?;
+
+    /// 日本語で文にする。次のどちらかのときだけ使う: ① エージェントが読む出力（日本語で固定・範囲外）、② 呼び出し元を、まだ型にしていない所
+    /// （②は、その呼び出し元を型にしたときに、外す。`grep into_ja` で数えられる）。
+    pub fn into_ja(self) -> String {
+        self.message(crate::i18n::Lang::Ja)
+    }
+}
+
+impl From<String> for DbError {
+    fn from(s: String) -> Self {
+        DbError::Other(s)
+    }
+}
+
+fn e<T: std::fmt::Display>(step: Step) -> impl FnOnce(T) -> DbError {
+    move |err| DbError::Step { step, cause: err.to_string() }
+}
+
+pub fn open(dir: &Path) -> Result<Connection, DbError> {
+    std::fs::create_dir_all(dir).map_err(e(Step::CreateDir))?;
+    let conn = Connection::open(dir.join(FILE)).map_err(e(Step::Open))?;
+    conn.busy_timeout(Duration::from_secs(5)).map_err(e(Step::BusyTimeout))?;
+    conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))
+        .map_err(e(Step::JournalMode))?;
+
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(e(Step::UserVersion))?;
+    if version > SCHEMA_VERSION {
+        return Err(DbError::NewerSchema { version, supported: SCHEMA_VERSION });
+    }
+    conn.execute_batch(SCHEMA).map_err(e(Step::CreateTables))?;
     if version < SCHEMA_VERSION {
         // 列の追加・日ごと連番の振り直し・版の更新は、1 つのトランザクション。途中で失敗したら、すべて元に戻す
-        let tx = conn.unchecked_transaction().map_err(e("移行を始められない"))?;
+        let tx = conn.unchecked_transaction().map_err(e(Step::MigrateBegin))?;
         let has_seq: bool = tx
             .prepare("SELECT 1 FROM pragma_table_info('reviews') WHERE name = 'seq'")
             .and_then(|mut s| s.exists([]))
-            .map_err(e("列を調べられない"))?;
+            .map_err(e(Step::InspectColumns))?;
         if !has_seq {
-            tx.execute("ALTER TABLE reviews ADD COLUMN seq INTEGER", []).map_err(e("seq 列を足せない"))?;
+            tx.execute("ALTER TABLE reviews ADD COLUMN seq INTEGER", []).map_err(e(Step::AddSeq))?;
         }
         let has_review_day: bool = tx
             .prepare("SELECT 1 FROM pragma_table_info('reviews') WHERE name = 'day'")
             .and_then(|mut s| s.exists([]))
-            .map_err(e("列を調べられない"))?;
+            .map_err(e(Step::InspectColumns))?;
         if !has_review_day {
-            tx.execute("ALTER TABLE reviews ADD COLUMN day TEXT", []).map_err(e("day 列を足せない"))?;
+            tx.execute("ALTER TABLE reviews ADD COLUMN day TEXT", []).map_err(e(Step::AddDay))?;
         }
         tx.execute("UPDATE reviews SET day = date(created_at / 1000, 'unixepoch', 'localtime') WHERE day IS NULL", [])
-            .map_err(e("day を振れない"))?;
+            .map_err(e(Step::FillDay))?;
         let has_day: bool = tx
             .prepare("SELECT 1 FROM pragma_table_info('review_seq') WHERE name = 'day'")
             .and_then(|mut s| s.exists([]))
-            .map_err(e("列を調べられない"))?;
+            .map_err(e(Step::InspectColumns))?;
         if !has_day {
             // 旧形式（日の無い最終値）は、捨てずに引き継ぐ。消した最新の番号を、また使わないため。
             // 日は分からないので、そのリポジトリ・観点の最新の記録の日（記録が無ければ今日）に置く
             let old: Vec<(String, String, i64)> = {
-                let mut st = tx.prepare("SELECT repo, recipe_id, last FROM review_seq").map_err(e("review_seq を読めない"))?;
+                let mut st = tx.prepare("SELECT repo, recipe_id, last FROM review_seq").map_err(e(Step::ReadReviewSeq))?;
                 let rows = st
                     .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-                    .map_err(e("review_seq を読めない"))?;
-                rows.collect::<Result<_, _>>().map_err(e("review_seq を読めない"))?
+                    .map_err(e(Step::ReadReviewSeq))?;
+                rows.collect::<Result<_, _>>().map_err(e(Step::ReadReviewSeq))?
             };
-            tx.execute("DROP TABLE IF EXISTS review_seq", []).map_err(e("古い review_seq を削除できない"))?;
+            tx.execute("DROP TABLE IF EXISTS review_seq", []).map_err(e(Step::DropReviewSeq))?;
             tx.execute(
                 "CREATE TABLE review_seq (
                   repo      TEXT NOT NULL,
@@ -177,7 +263,7 @@ pub fn open(dir: &Path) -> Result<Connection, String> {
                 )",
                 [],
             )
-            .map_err(e("review_seq を作れない"))?;
+            .map_err(e(Step::CreateReviewSeq))?;
             for (repo, recipe, last) in old {
                 tx.execute(
                     "INSERT INTO review_seq (repo, recipe_id, day, last)
@@ -188,12 +274,12 @@ pub fn open(dir: &Path) -> Result<Connection, String> {
                      ON CONFLICT (repo, recipe_id, day) DO UPDATE SET last = MAX(last, excluded.last)",
                     params![repo, recipe, last],
                 )
-                .map_err(e("review_seq を引き継げない"))?;
+                .map_err(e(Step::CarryReviewSeq))?;
             }
         }
         backfill_seq_daily_in(&tx)?;
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(e("user_version"))?;
-        tx.commit().map_err(e("移行を確定できない"))?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(e(Step::UserVersion))?;
+        tx.commit().map_err(e(Step::MigrateCommit))?;
     }
     import_legacy(&conn, dir)?;
     Ok(conn)
@@ -201,15 +287,15 @@ pub fn open(dir: &Path) -> Result<Connection, String> {
 
 /// 番号の無い記録にだけ、同じリポジトリ・同じ観点・同じ日の中で、実行時刻の順に日ごと連番を振る（すでにある番号は、変えない）。
 /// 連番の最終値（review_seq）も、ここで揃える。何度呼んでも、振り直さない。
-pub(crate) fn backfill_seq(conn: &Connection) -> Result<(), String> {
-    let tx = conn.unchecked_transaction().map_err(|err| format!("連番を振れない: {err}"))?;
+pub(crate) fn backfill_seq(conn: &Connection) -> Result<(), DbError> {
+    let tx = conn.unchecked_transaction().map_err(e(Step::AssignSeq))?;
     backfill_seq_daily_in(&tx)?;
-    tx.commit().map_err(|err| format!("連番を確定できない: {err}"))
+    tx.commit().map_err(e(Step::CommitSeq))
 }
 
 /// `backfill_seq` の中身。トランザクションは呼んだ側が持つ。
-fn backfill_seq_daily_in(tx: &Connection) -> Result<(), String> {
-    let w = |err: rusqlite::Error| format!("連番を振れない: {err}");
+fn backfill_seq_daily_in(tx: &Connection) -> Result<(), DbError> {
+    let w = |err: rusqlite::Error| DbError::Step { step: Step::AssignSeq, cause: err.to_string() };
     tx.execute("UPDATE reviews SET day = date(created_at / 1000, 'unixepoch', 'localtime') WHERE day IS NULL", []).map_err(w)?;
     // (リポジトリ, 観点, 日) ごとの、いま使われている最大の番号（履歴の最大値と、記録した最終値の大きいほう）
     let mut max: HashMap<(String, String, String), i64> = HashMap::new();
@@ -260,7 +346,7 @@ fn backfill_seq_daily_in(tx: &Connection) -> Result<(), String> {
 }
 
 /// 以前の JSONL / JSON を、初回だけ取り込む。壊れた行は飛ばす。取り込み済みの印は meta に残す。
-fn import_legacy(conn: &Connection, dir: &Path) -> Result<(), String> {
+fn import_legacy(conn: &Connection, dir: &Path) -> Result<(), DbError> {
     let done: Option<String> = conn
         .query_row("SELECT value FROM meta WHERE key = ?1", [LEGACY_FLAG], |r| r.get(0))
         .ok();
@@ -270,7 +356,7 @@ fn import_legacy(conn: &Connection, dir: &Path) -> Result<(), String> {
     let jsonl = dir.join("reviews.jsonl");
     let triage_json = dir.join("triage.json");
     if jsonl.exists() || triage_json.exists() {
-        let tx = conn.unchecked_transaction().map_err(e("取り込みを始められない"))?;
+        let tx = conn.unchecked_transaction().map_err(e(Step::ImportBegin))?;
         if let Ok(text) = std::fs::read_to_string(&jsonl) {
             for rec in text.lines().filter_map(|l| serde_json::from_str::<ReviewRecord>(l).ok()) {
                 crate::store::insert(&tx, &rec, true)?;
@@ -285,17 +371,17 @@ fn import_legacy(conn: &Connection, dir: &Path) -> Result<(), String> {
                                 "INSERT OR IGNORE INTO triage (review_id, idx, state) VALUES (?1, ?2, ?3)",
                                 params![id, i as i64, s],
                             )
-                            .map_err(e("仕分けを取り込めない"))?;
+                            .map_err(e(Step::ImportTriage))?;
                         }
                     }
                 }
             }
         }
-        tx.commit().map_err(e("取り込みを確定できない"))?;
+        tx.commit().map_err(e(Step::ImportCommit))?;
         backfill_seq(conn)?;
     }
     conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?1, '1')", [LEGACY_FLAG])
-        .map_err(e("meta を書けない"))?;
+        .map_err(e(Step::WriteMeta))?;
     Ok(())
 }
 
@@ -337,7 +423,8 @@ mod tests {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1).unwrap();
         drop(conn);
         let err = open(&d).unwrap_err();
-        assert!(err.contains("新しい版"), "{err}");
+        assert!(matches!(err, DbError::NewerSchema { .. }), "{err:?}");
+        assert!(err.message(crate::i18n::Lang::Ja).contains("新しい版"), "{err:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -441,5 +528,115 @@ mod tests {
         assert_eq!(day2, day);
 
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ── DbError: 言語の検査 ──
+
+    fn every_step() -> Vec<Step> {
+        vec![
+            Step::CreateDir,
+            Step::Open,
+            Step::CreateTables,
+            Step::MigrateBegin,
+            Step::InspectColumns,
+            Step::AddSeq,
+            Step::AddDay,
+            Step::FillDay,
+            Step::ReadReviewSeq,
+            Step::DropReviewSeq,
+            Step::CreateReviewSeq,
+            Step::CarryReviewSeq,
+            Step::MigrateCommit,
+            Step::AssignSeq,
+            Step::CommitSeq,
+            Step::ImportBegin,
+            Step::ImportTriage,
+            Step::ImportCommit,
+            Step::WriteMeta,
+            Step::BusyTimeout,
+            Step::JournalMode,
+            Step::UserVersion,
+        ]
+    }
+
+    /// 種類ごとの番号。**ワイルドカードを置かない**ので、`Step` に種類を足すと、ここがコンパイルできなくなる。
+    fn kind(s: &Step) -> usize {
+        match s {
+            Step::CreateDir => 0,
+            Step::Open => 1,
+            Step::CreateTables => 2,
+            Step::MigrateBegin => 3,
+            Step::InspectColumns => 4,
+            Step::AddSeq => 5,
+            Step::AddDay => 6,
+            Step::FillDay => 7,
+            Step::ReadReviewSeq => 8,
+            Step::DropReviewSeq => 9,
+            Step::CreateReviewSeq => 10,
+            Step::CarryReviewSeq => 11,
+            Step::MigrateCommit => 12,
+            Step::AssignSeq => 13,
+            Step::CommitSeq => 14,
+            Step::ImportBegin => 15,
+            Step::ImportTriage => 16,
+            Step::ImportCommit => 17,
+            Step::WriteMeta => 18,
+            Step::BusyTimeout => 19,
+            Step::JournalMode => 20,
+            Step::UserVersion => 21,
+        }
+    }
+
+    fn has_japanese(s: &str) -> bool {
+        s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn the_list_of_every_step_covers_every_kind() {
+        let mut ids: Vec<usize> = every_step().iter().map(kind).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (0..22).collect::<Vec<_>>(), "`every_step()` に、足し忘れ・重複があります");
+    }
+
+    #[test]
+    fn every_step_in_english_has_no_japanese_and_keeps_the_cause_as_is() {
+        for step in every_step() {
+            let e = DbError::Step { step, cause: "x-cause".into() };
+            let en = e.message(crate::i18n::Lang::En);
+            assert!(!has_japanese(&en), "{step:?} => {en}");
+            assert!(en.ends_with(": x-cause"), "原因が、そのまま続くこと: {en}");
+            assert!(!en.contains('{') && !en.contains('}'), "{en}");
+        }
+        let en = DbError::NewerSchema { version: 9, supported: 4 }.message(crate::i18n::Lang::En);
+        assert!(!has_japanese(&en) && en.contains("9 > 4"), "{en}");
+    }
+
+    #[test]
+    fn japanese_messages_are_unchanged_from_before_the_conversion() {
+        let ja = |step, cause: &str| DbError::Step { step, cause: cause.into() }.into_ja();
+        assert_eq!(ja(Step::CreateDir, "c"), "保存先を作れない: c");
+        assert_eq!(ja(Step::Open, "c"), "データベースを開けない: c");
+        assert_eq!(ja(Step::AssignSeq, "c"), "連番を振れない: c");
+        assert_eq!(ja(Step::CommitSeq, "c"), "連番を確定できない: c");
+        assert_eq!(ja(Step::ReadReviewSeq, "c"), "review_seq を読めない: c");
+        assert_eq!(ja(Step::BusyTimeout, "c"), "busy_timeout: c");
+        assert_eq!(ja(Step::UserVersion, "c"), "user_version: c");
+        assert_eq!(
+            DbError::NewerSchema { version: 9, supported: 4 }.into_ja(),
+            "新しい版のアプリが作ったデータベースです（スキーマ 9 > 4）。このアプリを更新してください"
+        );
+    }
+
+    #[test]
+    fn a_real_failure_to_create_the_folder_has_the_right_kind_and_is_english_when_asked() {
+        let d = scratch("notdir");
+        std::fs::create_dir_all(d.parent().unwrap()).unwrap();
+        std::fs::write(&d, "a file, not a folder").unwrap();
+        let e = open(&d.join("sub")).unwrap_err();
+        assert!(matches!(e, DbError::Step { step: Step::CreateDir, .. }), "{e:?}");
+        let en = e.message(crate::i18n::Lang::En);
+        assert!(en.starts_with("Cannot create the data folder: "), "{en}");
+        assert!(!has_japanese(&en), "{en}");
+        let _ = std::fs::remove_file(&d);
     }
 }

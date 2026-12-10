@@ -396,7 +396,7 @@ pub fn build(data_dir: &Path, o: &Options, app_name: &str, app_version: &str) ->
             .collect(),
     };
     picked.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
-    let conn = db::open(data_dir).map_err(|e| format!("レポートの元になる記録を読み取れませんでした。出力を止めました（{e}）"))?;
+    let conn = db::open(data_dir).map_err(|e| format!("レポートの元になる記録を読み取れませんでした。出力を止めました（{}）", e.into_ja()))?; // report.rs を型にするときに外す;
     let resolved_lang = match o.lang.as_deref().and_then(crate::i18n::Lang::from_code) {
         Some(l) => l.code().to_string(),
         None => {

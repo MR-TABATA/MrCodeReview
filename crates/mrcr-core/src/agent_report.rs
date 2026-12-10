@@ -535,7 +535,7 @@ pub fn scan(sources: &Sources, review_id: &str, n_findings: usize, not_before_ms
 
 /// 取り出した報告を保存する。同じ指摘に、すでにある報告より**古くなければ**、置き換える。変えた件数を返す。
 pub fn save(dir: &Path, review_id: &str, reports: &[(usize, AgentReport)]) -> Result<usize, String> {
-    let mut conn = db::open(dir)?;
+    let mut conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let tx = conn.transaction().map_err(|e| format!("報告を保存できません: {e}"))?;
     let mut changed = 0;
     for (idx, r) in reports {
@@ -556,7 +556,7 @@ pub fn save(dir: &Path, review_id: &str, reports: &[(usize, AgentReport)]) -> Re
 
 /// `n` 件の指摘それぞれの報告。無い指摘は None（「記録なし」）。読み取りに失敗したら、エラー（成果物用）。
 pub fn try_get_all(dir: &Path, review_id: &str, n: usize) -> Result<Vec<Option<AgentReport>>, String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     try_get_all_with_conn(&conn, review_id, n)
 }
 
@@ -587,7 +587,7 @@ pub fn get_all(dir: &Path, review_id: &str, n: usize) -> Vec<Option<AgentReport>
 // ── 許可（ログを読んでよいか。初めての、1 回だけ） ──
 
 pub fn consented(dir: &Path) -> Result<bool, String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     match conn.query_row("SELECT value FROM meta WHERE key = ?1", [CONSENT_KEY], |r| r.get::<_, String>(0)) {
         Ok(v) => Ok(v == "1"),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
@@ -596,7 +596,7 @@ pub fn consented(dir: &Path) -> Result<bool, String> {
 }
 
 pub fn set_consent(dir: &Path) -> Result<(), String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     conn.execute("INSERT INTO meta (key, value) VALUES (?1, '1') ON CONFLICT (key) DO UPDATE SET value = '1'", [CONSENT_KEY])
         .map_err(|e| format!("許可の印を書けません: {e}"))?;
     Ok(())
@@ -604,7 +604,7 @@ pub fn set_consent(dir: &Path) -> Result<(), String> {
 
 /// 許可を取り消す。取り込み済みの報告は、残す。次に「対応内容を取り込む」を押したときに、もう一度、聞く。
 pub fn revoke_consent(dir: &Path) -> Result<(), String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     conn.execute("DELETE FROM meta WHERE key = ?1", [CONSENT_KEY]).map_err(|e| format!("許可の印を消せません: {e}"))?;
     Ok(())
 }

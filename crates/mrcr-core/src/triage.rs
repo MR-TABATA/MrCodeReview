@@ -26,7 +26,7 @@ pub fn is_stored_state(state: &str) -> bool {
 /// n 件の指摘それぞれの状態。行が無い分は "new"（未仕分け）。表に未知の値があっても "new" に戻す。
 /// 読み取りに失敗したときは、**エラーを返す**（全部「未仕分け」に見せない）。成果物（レポート）は、こちらを使う。
 pub fn try_get(dir: &Path, review_id: &str, n: usize) -> Result<Vec<String>, String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     try_get_with_conn(&conn, review_id, n)
 }
 
@@ -68,7 +68,7 @@ pub fn put_with_sources(dir: &Path, review_id: &str, states_with_source: &[(Stri
         return Ok(());
     }
     let at = db::now_ms();
-    let mut conn = db::open(dir)?;
+    let mut conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let tx = conn.transaction().map_err(|e| format!("仕分けを書き始められない: {e}"))?;
     for (i, (s, source)) in states_with_source.iter().enumerate().filter(|(_, (s, _))| is_stored_state(s)) {
         tx.execute(
@@ -100,7 +100,7 @@ pub fn set_with(dir: &Path, review_id: &str, index: usize, state: &str, n: usize
     if index >= n {
         return Err(format!("指摘 {index} 番は無い（{n} 件）"));
     }
-    let mut conn = db::open(dir)?;
+    let mut conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let tx = conn.transaction().map_err(|e| format!("仕分けを書き始められない: {e}"))?;
     let w = |e: rusqlite::Error| format!("仕分けを書けない: {e}");
     if state == NEW {
@@ -141,7 +141,7 @@ pub struct LogRow {
 /// 読み取りに失敗したときは、**エラーを返す**（空の履歴を、「記録なし」に見せない）。
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn try_log(dir: &Path, review_id: &str) -> Result<Vec<LogRow>, String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     try_log_with_conn(&conn, review_id)
 }
 

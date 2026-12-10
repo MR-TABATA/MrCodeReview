@@ -275,7 +275,7 @@ pub(crate) fn insert(conn: &Connection, rec: &ReviewRecord, or_ignore: bool) -> 
 /// 履歴に足す。**連番もここで決める**（同じリポジトリ・同じ観点・同じ日の、最大 + 1。履歴を消しても、使った番号は使い回さない）。
 /// 番号を決めて書くまでを 1 つの書き込みにする（同時に走っても、同じ番号にならない）。決めた番号は、`rec.seq` に入る。
 pub fn append_numbered(dir: &Path, rec: &mut ReviewRecord) -> Result<(), String> {
-    let mut conn = db::open(dir)?;
+    let mut conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let w = |e: rusqlite::Error| format!("履歴に書けない: {e}");
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(w)?;
     let (repo, recipe) = (rec.repo.clone(), rec.recipe.id.clone());
@@ -344,7 +344,7 @@ pub fn load_all(dir: &Path) -> Vec<ReviewRecord> {
 /// データベースを開けない・読み取りに失敗したときは、空にせず、エラーにする。壊れた記録（JSON が読めない行）は、
 /// 全体を止めず、飛ばして、その件数を返す（黙って抜かない。呼ぶ側が、出力に書く）。
 pub fn try_load_all(dir: &Path) -> Result<(Vec<ReviewRecord>, usize), String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let mut stmt = conn.prepare("SELECT record FROM reviews ORDER BY created_at DESC, rowid DESC").map_err(|e| format!("履歴を読み取れません: {e}"))?;
     let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| format!("履歴を読み取れません: {e}"))?;
     let (mut out, mut unreadable) = (Vec::new(), 0usize);
@@ -363,7 +363,7 @@ pub fn try_load_all(dir: &Path) -> Result<(Vec<ReviewRecord>, usize), String> {
 /// （`ok` 列は、どちらも 0）、その少数の行だけ、記録の JSON を読んで見分ける。JSON が読めない行は、数に入れず、件数を返す。
 pub fn usage_rows(dir: &Path, since_ms: Option<u64>) -> Result<(Vec<crate::usage::Slim>, usize), String> {
     use crate::provider::Usage;
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let w = |e: rusqlite::Error| format!("履歴を読み取れません: {e}");
     let since = since_ms.map(|s| s.min(i64::MAX as u64) as i64);
     let mut stmt = conn
@@ -420,7 +420,7 @@ pub fn get(dir: &Path, id: &str) -> Option<ReviewRecord> {
 /// 無ければ `Ok(None)`。データベースを開けない・読み取りに失敗・記録が壊れている（JSON が読めない）ときは、`Err`（原因つき）。
 /// 原因を失わせたくないとき（渡す・報告する、など）は、こちらを使う。
 pub fn try_get(dir: &Path, id: &str) -> Result<Option<ReviewRecord>, String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     match conn.query_row("SELECT record FROM reviews WHERE id = ?1", [id], |r| r.get::<_, String>(0)) {
         Ok(json) => serde_json::from_str::<ReviewRecord>(&json).map(Some).map_err(|e| format!("レビューの記録を読めません（{id}）: {e}")),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
@@ -454,7 +454,7 @@ pub fn last_review(dir: &Path, repo: &str) -> Result<Option<crate::snapshot::Las
 
 /// フック除外オプションつきの `last_review`。`exclude_hooks = true` の場合、フック実行（`trigger == "hook"`）を除外する。
 pub fn last_review_filtered(dir: &Path, repo: &str, exclude_hooks: bool) -> Result<Option<crate::snapshot::LastReview>, String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let w = |e: rusqlite::Error| format!("履歴の記録を読めません: {e}");
     let sql = if exclude_hooks {
         "SELECT recipe_id, created_at, json_extract(record, '$.snapshot.head') \
@@ -504,7 +504,7 @@ pub fn last_review_filtered(dir: &Path, repo: &str, exclude_hooks: bool) -> Resu
 
 /// 履歴（reviews 表）から、フォルダ名が `name` と一致し、かつローカルに実在する Git リポジトリのパスを検索する。
 pub fn find_repos_by_name(dir: &Path, name: &str) -> Result<Vec<String>, String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let w = |e: rusqlite::Error| format!("履歴を読めません: {e}");
     let mut stmt = conn.prepare("SELECT DISTINCT repo FROM reviews").map_err(w)?;
     let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(w)?;
@@ -672,7 +672,7 @@ fn triage_counts_for(conn: &Connection, ids: &[String]) -> Result<std::collectio
 /// まとめて実行のあとの帯を、報告・仕分けの進みに合わせて、自動で更新するため。無い id は、返さない（失敗とは、区別する）。
 /// **読み取りに失敗したら、`Err`**（空の一覧に見せない）。
 pub fn counts_for(dir: &Path, ids: &[String]) -> Result<Vec<(String, usize, TriageCounts)>, String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let by_review = triage_counts_for(&conn, ids).map_err(|e| format!("仕分けを数えられません: {e}"))?;
     // 指摘の件数は、1 回（400 件ずつ）の問い合わせでまとめて取る（レビューごとに、1 件ずつ問い合わせない）
     let mut findings_of: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
@@ -787,7 +787,7 @@ pub fn open_counts(conn: &Connection, repos: &[String]) -> Result<std::collectio
 /// 履歴のレビューを、選んだ分だけ消す。**元に戻せない。** そのレビューに紐づく、仕分け・仕分けの履歴・エージェントの申告・対応メモ・
 /// 「CLI に渡した」記録も、同じトランザクションで消す（途中で失敗したら、何も消えない）。消した件数を返す（無い ID は、数えない）。
 pub fn delete_reviews(dir: &Path, ids: &[String]) -> Result<usize, String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let tx = conn.unchecked_transaction().map_err(|e| format!("削除を始められません: {e}"))?;
     let mut removed = 0;
     for id in ids {

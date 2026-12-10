@@ -32,7 +32,7 @@ pub struct Note {
 /// 読み取りに失敗したときは、**エラーを返す**（メモや対応済みの印が消えたまま、何事も無かったように見せない）。
 /// 成果物（レポート）は、こちらを使う。
 pub fn try_get_all(dir: &Path, review_id: &str, n: usize) -> Result<Vec<Note>, String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     try_get_all_with_conn(&conn, review_id, n)
 }
 
@@ -88,7 +88,7 @@ pub fn set_memo(dir: &Path, review_id: &str, index: usize, n: usize, memo: &str,
     if memo.chars().count() > MAX_MEMO_CHARS {
         return Err(format!("メモが長すぎます（{} 文字まで。いまは {} 文字）", MAX_MEMO_CHARS, memo.chars().count()));
     }
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let at = if memo.is_empty() { None } else { Some(at as i64) };
     conn.execute(
         "INSERT INTO finding_note (review_id, idx, memo, memo_at) VALUES (?1, ?2, ?3, ?4) \
@@ -107,7 +107,7 @@ pub fn set_done(dir: &Path, review_id: &str, index: usize, n: usize, done: bool,
     if done && triage::get(dir, review_id, n)[index] != triage::FIX {
         return Err("「対応」にした指摘だけ、対応済みにできます（先に、仕分けを「対応」にしてください）".into());
     }
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     if done {
         conn.execute(
             "INSERT INTO finding_note (review_id, idx, done_at, done_head) VALUES (?1, ?2, ?3, ?4) \

@@ -220,7 +220,7 @@ pub fn persist_releases(dir: &Path, plans: &[(Release, Ensured)]) -> Result<(), 
     if to_write.is_empty() {
         return Ok(());
     }
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let tx = conn.unchecked_transaction().map_err(|e| format!("渡した記録を保存できません: {e}"))?;
     for r in to_write {
         let json = serde_json::to_string(r).map_err(|e| format!("渡した記録を作れません: {e}"))?;
@@ -279,7 +279,7 @@ fn checked_numbers(rec: &ReviewRecord, fix: &[usize], hold: &[usize]) -> Result<
 
 fn write_release(dir: &Path, r: &Release) -> Result<(), String> {
     let json = serde_json::to_string(r).map_err(|e| format!("渡した記録を作れません: {e}"))?;
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     conn.execute(
         "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         params![key(&r.review_id), json],
@@ -293,7 +293,7 @@ pub fn revoke(dir: &Path, review_id: &str) -> Result<bool, String> {
     if !valid_id(review_id) {
         return Err(format!("レビューの識別子が正しくありません: {review_id}"));
     }
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let n = conn
         .execute("DELETE FROM meta WHERE key = ?1", [key(review_id)])
         .map_err(|e| format!("渡した記録を取り消せません: {e}"))?;
@@ -321,7 +321,7 @@ pub fn get(dir: &Path, review_id: &str) -> Result<Option<Handoff>, String> {
     if !valid_id(review_id) {
         return Err(format!("レビューの識別子が正しくありません: {review_id}"));
     }
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let Some(release) = read_release(&conn, review_id)? else { return Ok(None) };
     let rec = store::try_get(dir, review_id)?.ok_or_else(|| format!("渡した記録はありますが、レビューが見つかりません: {review_id}"))?;
     let reports = agent_report::try_get_all_with_conn(&conn, review_id, rec.findings.len())?;
@@ -333,7 +333,7 @@ pub fn get(dir: &Path, review_id: &str) -> Result<Option<Handoff>, String> {
 /// 1 回の SQL で、`meta`（渡した記録）と `reviews` の**列**（リポジトリ・観点）だけを読む。レビュー全体の JSON（プロンプトと応答の全文を含む）は読まない。
 /// 読めなかった記録は、黙って落とさず、**種類と理由つきで**返す。
 pub fn list(dir: &Path, repo: Option<&str>) -> Result<(Vec<ReleaseSummary>, Vec<Unreadable>), String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let w = |e: rusqlite::Error| format!("渡した記録の一覧を読み取れません: {e}");
     let mut stmt = conn
         .prepare(
@@ -435,7 +435,7 @@ pub fn report_many_via(dir: &Path, review_id: &str, indices: &[usize], verdict: 
         return Err("報告する指摘が、指定されていません".to_string());
     };
     let release = {
-        let conn = db::open(dir)?;
+        let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
         read_release(&conn, review_id)?
     }
     .ok_or_else(|| format!("このレビューは、渡されていません: {review_id}"))?;
@@ -596,7 +596,7 @@ pub fn ensure_release(dir: &Path, review_id: &str, fix: &[usize], hold: &[usize]
     }
     let rec = store::try_get(dir, review_id)?.ok_or_else(|| format!("レビューが見つかりません: {review_id}"))?;
     let old = {
-        let conn = db::open(dir)?;
+        let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
         read_release(&conn, review_id)? // 壊れていれば、ここで Err（上書きしない）
     };
     let (r, how) = plan_release(&rec, old.as_ref(), fix, hold, by, now)?;
@@ -609,7 +609,7 @@ pub fn ensure_release(dir: &Path, review_id: &str, fix: &[usize], hold: &[usize]
 /// 渡した記録のすべて（`meta` を 1 回読むだけ）。レビューの ID → 読めた記録、または、読めなかった理由。
 /// 一覧で、「渡し済みか」を、レビューごとに DB を開き直さずに調べるため。
 pub fn releases(dir: &Path) -> Result<std::collections::HashMap<String, Result<Release, String>>, String> {
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let w = |e: rusqlite::Error| format!("渡した記録を読み取れません: {e}");
     let mut stmt = conn.prepare("SELECT key, value FROM meta WHERE substr(key, 1, ?1) = ?2").map_err(w)?;
     let rows: Vec<(String, String)> = stmt
@@ -634,7 +634,7 @@ pub fn pending_review_ids(dir: &Path, repo_keys: &[String], limit: usize) -> Res
     if repo_keys.is_empty() {
         return Err("リポジトリのパスがありません".to_string());
     }
-    let conn = db::open(dir)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let marks = repo_keys.iter().map(|_| "?").collect::<Vec<_>>().join(",");
     let sql = format!(
         "SELECT r.id FROM reviews r WHERE r.repo IN ({marks}) AND r.ok = 1 AND r.findings_count > 0 \
