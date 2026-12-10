@@ -183,7 +183,7 @@ fn current_diff_in(data_dir: &Path, id: &str) -> Result<CurrentDiff, String> {
     let base = if rec.snapshot.base.hash.is_empty() { rec.snapshot.head.clone() } else { rec.snapshot.base.hash.clone() };
     let top = snapshot::toplevel(&rec.repo).map_err(|e| applang::snapshot_framed(e, snapshot::Frame::OpenRepoAt(&rec.repo)))?;
     let eff = settings::load_effective(data_dir, Some(Path::new(&top)))?;
-    let snap = snapshot::take_with_base(&rec.repo, &eff.settings.snapshot_limits(), Some(&base)).map_err(applang::snapshot_error)?;
+    let snap = snapshot::take_with_base(&rec.repo, &eff.settings.snapshot_limits().in_lang(applang::get()), Some(&base)).map_err(applang::snapshot_error)?;
     Ok(CurrentDiff {
         same_as_review: snap.diff_hash == rec.snapshot.diff_hash,
         diff_hash: snap.diff_hash,
@@ -845,7 +845,7 @@ fn preview_checked(data_dir: &Path, repo: &str, base: Option<&str>) -> Result<sn
     // 個人の設定に、このリポジトリ側の設定を重ねたもので、取り込む
     let top = snapshot::toplevel(repo).map_err(applang::snapshot_error)?;
     let eff = settings::load_effective(data_dir, Some(Path::new(&top)))?;
-    snapshot::take_with_base(repo, &eff.settings.snapshot_limits(), base).map_err(applang::snapshot_error)
+    snapshot::take_with_base(repo, &eff.settings.snapshot_limits().in_lang(applang::get()), base).map_err(applang::snapshot_error)
 }
 
 /// リポジトリ内の基準文書（.md / .txt）の一覧を取得する。
@@ -1197,7 +1197,7 @@ fn run_review_with_specs(
     } else {
         let top = snapshot::toplevel(repo).map_err(applang::snapshot_error)?;
         let effective = settings::load_effective(data_dir, Some(Path::new(&top)))?;
-        snapshot::take_with_base(repo, &effective.settings.snapshot_limits(), base).map_err(applang::snapshot_error)?
+        snapshot::take_with_base(repo, &effective.settings.snapshot_limits().in_lang(applang::get()), base).map_err(applang::snapshot_error)?
     };
     let top = if is_file {
         Path::new(repo).parent().unwrap_or(Path::new(".")).to_string_lossy().to_string()

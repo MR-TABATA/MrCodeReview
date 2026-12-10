@@ -8,7 +8,7 @@
     {
       "name": "mrcr",
       "description": "MrCodeReview (MCR) CLI integration: run reviews with /mrcr, handle triage handoffs with /mrcr-handoff, and write review recipes with the mrcr-recipes skill",
-      "version": "2.6.1",
+      "version": "2.6.2",
       "source": "./",
       "author": {
         "name": "MR-TABATA"

@@ -133,7 +133,7 @@ export function dirGroupColor(dirPath: string): string {
 
 export function renderAppIcon(title: string, iconUrl?: string | null, isDoc = false): HTMLElement {
   if (isDoc) {
-    const wrap = h('span', { class: 'repo-app-icon-doc', title: '文書ファイル' });
+    const wrap = h('span', { class: 'repo-app-icon-doc', title: msg(getAppLang()).repoView.docFileTitle });
     wrap.append(icon('report', 16));
     return wrap;
   }

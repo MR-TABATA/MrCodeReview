@@ -231,6 +231,7 @@ export interface Messages {
     emptyTitle: string;
     emptyHint: string;
     appIconTitle: (title: string) => string;
+    docFileTitle: string;
     groupCollapseTitle: (name: string) => string;
     renameTitle: string;
     setNameTitle: string;
@@ -983,6 +984,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       emptyTitle: '登録されたリポジトリがありません。',
       emptyHint: '「+ 追加」からリポジトリを登録してください。',
       appIconTitle: (title) => `${title} のアプリアイコン`,
+      docFileTitle: '文書ファイル',
       groupCollapseTitle: (name) => `${name}（クリックで折りたたみ）`,
       renameTitle: '表示名を変更',
       setNameTitle: '表示名をつける',
@@ -1875,6 +1877,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       emptyTitle: 'No registered repositories.',
       emptyHint: 'Register a repository using "+ Add".',
       appIconTitle: (title) => `${title} app icon`,
+      docFileTitle: 'Document file',
       groupCollapseTitle: (name) => `${name} (click to collapse)`,
       renameTitle: 'Rename',
       setNameTitle: 'Set display name',

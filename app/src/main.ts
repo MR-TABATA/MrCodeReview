@@ -4051,6 +4051,8 @@ async function boot(): Promise<void> {
     const s = await invoke<SettingsView>('get_settings', { repo: null });
     const lang = resolveLang(s.values.language);
     setAppLang(lang);
+    // 設計書の指定欄は、モジュールの読み込み時（既定の言語）に作られる。起動時の言語を、ここで渡す（言語の切り替えのときだけ渡すと、英語で起動しても日本語のまま）
+    specViewInstance?.setMessages(msg(lang));
     await invoke('set_menu_language', { lang: String(s.values.language ?? 'auto') });
   } catch (e) {
     console.error('get_settings language', e);

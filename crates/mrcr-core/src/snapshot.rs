@@ -171,6 +171,15 @@ pub struct Limits {
     pub max_total_bytes: usize,
     pub max_untracked: usize,
     pub lockfiles: Vec<String>,
+    /// 「送らない」理由の文の言語（スナップショットに保存される）。
+    pub lang: Lang,
+}
+
+impl Limits {
+    pub fn in_lang(mut self, lang: Lang) -> Self {
+        self.lang = lang;
+        self
+    }
 }
 
 impl Default for Limits {
@@ -180,6 +189,7 @@ impl Default for Limits {
             max_total_bytes: MAX_TOTAL_BYTES,
             max_untracked: MAX_UNTRACKED,
             lockfiles: DEFAULT_LOCKFILES.map(String::from).to_vec(),
+            lang: Lang::default(),
         }
     }
 }
@@ -310,29 +320,30 @@ pub fn new_file_diff(rel: &str, bytes: &[u8], executable: bool) -> String {
 
 /// 未追跡ファイル 1 つを、全体が追加された行の差分にする。
 /// 読む前にサイズで弾くので、巨大なファイルをメモリに載せない。symlink は辿らない。
-fn untracked_chunk(root: &Path, rel: &str, max_file_bytes: usize) -> Result<Option<(String, String)>, Excluded> {
+fn untracked_chunk(root: &Path, rel: &str, max_file_bytes: usize, lang: Lang) -> Result<Option<(String, String)>, Excluded> {
     use std::os::unix::fs::PermissionsExt;
+    let tx = &lang.texts().exclude;
     let skip = |reason: String| Excluded { path: rel.to_string(), reason };
     if rel.contains('\n') {
         // `diff --git` の 1 行に収められない。差分の形式を壊さないよう、取り込まない
-        return Err(skip("ファイル名に改行を含む".into()));
+        return Err(skip(tx.newline_name.into()));
     }
     let full = root.join(rel);
-    let meta = std::fs::symlink_metadata(&full).map_err(|e| skip(format!("読めない（{e}）")))?;
+    let meta = std::fs::symlink_metadata(&full).map_err(|e| skip(fill(tx.unreadable, &[("cause", &e.to_string())])))?;
     if meta.file_type().is_symlink() {
-        return Err(skip("シンボリックリンク（辿らない）".into()));
+        return Err(skip(tx.symlink.into()));
     }
     if meta.is_dir() {
         return Ok(None); // 入れ子の git リポジトリなど。中身は追わない
     }
     if meta.len() == 0 {
         // git は空ファイルでも「新規ファイル」の差分（中身なし）を返す。送ってもノイズなので弾く。
-        return Err(skip("空のファイル".into()));
+        return Err(skip(tx.empty.into()));
     }
     if meta.len() as usize > max_file_bytes {
-        return Err(skip(format!("1 ファイルの上限を超えた（{} バイト > {max_file_bytes}）", meta.len())));
+        return Err(skip(fill(tx.file_too_big, &[("bytes", &meta.len().to_string()), ("max", &max_file_bytes.to_string())])));
     }
-    let bytes = std::fs::read(&full).map_err(|e| skip(format!("読めない（{e}）")))?;
+    let bytes = std::fs::read(&full).map_err(|e| skip(fill(tx.unreadable, &[("cause", &e.to_string())])))?;
     Ok(Some((rel.to_string(), new_file_diff(rel, &bytes, meta.permissions().mode() & 0o111 != 0))))
 }
 
@@ -346,7 +357,7 @@ pub fn untracked_chunks_with(root: &Path, paths: &[String], limits: &Limits) -> 
     let mut chunks = Vec::new();
     let mut excluded = Vec::new();
     for rel in paths.iter().take(limits.max_untracked) {
-        match untracked_chunk(root, rel, limits.max_file_bytes) {
+        match untracked_chunk(root, rel, limits.max_file_bytes, limits.lang) {
             Ok(Some(c)) => chunks.push(c),
             Ok(None) => {}
             Err(e) => excluded.push(e),
@@ -354,8 +365,8 @@ pub fn untracked_chunks_with(root: &Path, paths: &[String], limits: &Limits) -> 
     }
     if paths.len() > limits.max_untracked {
         excluded.push(Excluded {
-            path: format!("（他の未追跡 {} 件）", paths.len() - limits.max_untracked),
-            reason: format!("未追跡が多すぎる（先頭 {} 件だけ取り込んだ）", limits.max_untracked),
+            path: fill(limits.lang.texts().exclude.untracked_more_path, &[("n", &(paths.len() - limits.max_untracked).to_string())]),
+            reason: fill(limits.lang.texts().exclude.untracked_more_reason, &[("n", &limits.max_untracked.to_string())]),
         });
     }
     (chunks, excluded)
@@ -368,24 +379,25 @@ pub fn select(chunks: Vec<(String, String)>) -> (Vec<FileDiff>, Vec<Excluded>) {
 }
 
 pub fn select_with(chunks: Vec<(String, String)>, limits: &Limits) -> (Vec<FileDiff>, Vec<Excluded>) {
+    let tx = &limits.lang.texts().exclude;
     let mut files = Vec::new();
     let mut excluded = Vec::new();
     let mut total = 0usize;
     for (path, text) in chunks {
         let bytes = text.len();
         if is_lockfile(&path, &limits.lockfiles) {
-            excluded.push(Excluded { path, reason: "ロックファイル".into() });
+            excluded.push(Excluded { path, reason: tx.lockfile.into() });
         } else if text.contains("\nBinary files ") || text.contains("\nGIT binary patch") {
-            excluded.push(Excluded { path, reason: "バイナリ".into() });
+            excluded.push(Excluded { path, reason: tx.binary.into() });
         } else if bytes > limits.max_file_bytes {
             excluded.push(Excluded {
                 path,
-                reason: format!("1 ファイルの上限を超えた（{bytes} バイト > {}）", limits.max_file_bytes),
+                reason: fill(tx.file_too_big, &[("bytes", &bytes.to_string()), ("max", &limits.max_file_bytes.to_string())]),
             });
         } else if total + bytes > limits.max_total_bytes {
             excluded.push(Excluded {
                 path,
-                reason: format!("合計の上限を超えた（上限 {} バイト）", limits.max_total_bytes),
+                reason: fill(tx.total_too_big, &[("max", &limits.max_total_bytes.to_string())]),
             });
         } else {
             total += bytes;
@@ -1195,6 +1207,26 @@ mod tests {
         assert!(chunks[0].1.contains("+a\n+b\n"));
         assert!(!chunks[0].1.contains("-a"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 「送らない」理由は、取り込むときの言語で作る（画面に出る。日本語の文が英語の画面に混ざらない）。
+    #[test]
+    fn excluded_reasons_follow_the_language_in_limits() {
+        let lim = Limits { max_file_bytes: 50, max_total_bytes: 200, ..Limits::default() };
+        let chunk = |name: &str, body: &str| (name.to_string(), format!("diff --git a/{name} b/{name}\n{body}"));
+        let chunks = vec![
+            chunk("package-lock.json", "+x\n"),
+            chunk("img.png", "Binary files a/img.png and b/img.png differ\n\nBinary files "),
+            chunk("big.txt", &"+x\n".repeat(40)),
+        ];
+        let (_, ja) = select_with(chunks.clone(), &lim);
+        let (_, en) = select_with(chunks, &lim.clone().in_lang(Lang::En));
+        let reasons = |v: &[Excluded]| v.iter().map(|e| e.reason.clone()).collect::<Vec<_>>();
+        assert_eq!(reasons(&ja)[0], "ロックファイル");
+        assert_eq!(reasons(&en)[0], "Lockfile");
+        assert_eq!(reasons(&en)[1], "Binary file");
+        assert!(reasons(&en)[2].starts_with("Over the per-file limit ("), "{:?}", reasons(&en));
+        assert!(reasons(&en).iter().all(|r| !r.chars().any(|c| ('\u{3040}'..='\u{9fff}').contains(&c))), "{:?}", reasons(&en));
     }
 
     #[test]
