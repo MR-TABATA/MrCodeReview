@@ -391,6 +391,35 @@ pub struct SpecTexts {
     pub stdin_name: &'static str,
 }
 
+/// API キーの保管（GUI の `keychain.rs`）の失敗。
+pub struct KeychainTexts {
+    pub empty: &'static str,
+    pub bad_length: &'static str,
+    pub bad_chars: &'static str,
+    pub bad_quote: &'static str,
+    pub no_security: &'static str,
+    pub bad_item: &'static str,
+    pub bad_key_chars: &'static str,
+    pub save_failed: &'static str,
+    pub readback_failed: &'static str,
+    pub no_stdin: &'static str,
+    pub stdin_write: &'static str,
+    pub save_io: &'static str,
+    pub read_failed: &'static str,
+    pub delete_failed: &'static str,
+    pub unsupported: &'static str,
+}
+
+/// 登録リポジトリの履歴の集計・削除（GUI の `repodata.rs`）の失敗。
+pub struct RepoDataTexts {
+    pub read_history: &'static str,
+    pub count: &'static str,
+    pub begin_delete: &'static str,
+    pub commit_delete: &'static str,
+    pub delete_table: &'static str,
+    pub delete_history: &'static str,
+}
+
 /// Git フック（`mrcr hook`・`crates/mrcr/src/hook_cmd.rs`）の出力と、`hooks.log` に残す文。
 pub struct HookTexts {
     pub st_repo: &'static str,
@@ -864,6 +893,8 @@ pub struct Texts {
     pub app: AppTexts,
     pub run: RunTexts,
     pub hook: HookTexts,
+    pub keychain: KeychainTexts,
+    pub repodata: RepoDataTexts,
     pub spec: SpecTexts,
     pub provider: ProviderTexts,
     pub conv: ConventionsTexts,
@@ -1691,6 +1722,31 @@ pub static TEXTS_JA: Texts = Texts {
         stdin_read: "標準入力からの読み込みに失敗しました: {cause}",
         stdin_name: "標準入力の要件（{count}文字）",
     },
+    keychain: KeychainTexts {
+        empty: "キーが空です",
+        bad_length: "キーの長さが合いません（20〜400 文字）。貼り付けの途中で切れていないか確かめてください",
+        bad_chars: "キーに使えない文字（空白・改行・日本語など）が入っています",
+        bad_quote: "キーに使えない文字（引用符・バックスラッシュ）が入っています",
+        no_security: "キーチェーンを使えません（security を起動できない: {cause}）",
+        bad_item: "キーチェーンの項目名に、使えない文字が入っています",
+        bad_key_chars: "キーに使えない文字（空白・引用符・バックスラッシュ・改行など）が入っています",
+        save_failed: "キーチェーンに保存できませんでした: {stderr}",
+        readback_failed: "キーチェーンに保存できませんでした（保存したはずのキーを、読み戻せませんでした）",
+        no_stdin: "キーチェーンを使えません（標準入力を開けない）",
+        stdin_write: "キーチェーンに保存できませんでした（標準入力に書けない: {cause}）",
+        save_io: "キーチェーンに保存できませんでした: {cause}",
+        read_failed: "キーチェーンから読めませんでした: {stderr}",
+        delete_failed: "キーチェーンから消せませんでした: {stderr}",
+        unsupported: "API キーの保管は、いまは macOS のキーチェーンだけに対応しています",
+    },
+    repodata: RepoDataTexts {
+        read_history: "履歴を読めません: {cause}",
+        count: "件数を数えられません: {cause}",
+        begin_delete: "削除を始められません: {cause}",
+        commit_delete: "削除を確定できません: {cause}",
+        delete_table: "{table} を消せません: {cause}",
+        delete_history: "履歴を消せません: {cause}",
+    },
     hook: HookTexts {
         st_repo: "リポジトリ: {repo}",
         st_setting: "設定: {state}（観点: {recipes}）",
@@ -2319,6 +2375,31 @@ pub static TEXTS_EN: Texts = Texts {
         stdin_once: "Standard input (--spec -) can be used only once",
         stdin_read: "Failed to read from standard input: {cause}",
         stdin_name: "Requirements from standard input ({count} characters)",
+    },
+    keychain: KeychainTexts {
+        empty: "The key is empty",
+        bad_length: "The key length is wrong (20 to 400 characters). Check that the paste was not cut off",
+        bad_chars: "The key contains characters that cannot be used (spaces, line breaks, non-ASCII characters, etc.)",
+        bad_quote: "The key contains characters that cannot be used (quotes, backslashes)",
+        no_security: "Cannot use the keychain (cannot start security: {cause})",
+        bad_item: "The keychain item name contains characters that cannot be used",
+        bad_key_chars: "The key contains characters that cannot be used (spaces, quotes, backslashes, line breaks, etc.)",
+        save_failed: "Could not save to the keychain: {stderr}",
+        readback_failed: "Could not save to the keychain (the key that should have been saved could not be read back)",
+        no_stdin: "Cannot use the keychain (cannot open standard input)",
+        stdin_write: "Could not save to the keychain (cannot write to standard input: {cause})",
+        save_io: "Could not save to the keychain: {cause}",
+        read_failed: "Could not read from the keychain: {stderr}",
+        delete_failed: "Could not delete from the keychain: {stderr}",
+        unsupported: "Storing the API key is currently supported only in the macOS keychain",
+    },
+    repodata: RepoDataTexts {
+        read_history: "Cannot read the history: {cause}",
+        count: "Cannot count the records: {cause}",
+        begin_delete: "Cannot start the deletion: {cause}",
+        commit_delete: "Cannot commit the deletion: {cause}",
+        delete_table: "Cannot delete from {table}: {cause}",
+        delete_history: "Cannot delete the history: {cause}",
     },
     hook: HookTexts {
         st_repo: "Repository: {repo}",
@@ -3095,6 +3176,53 @@ mod builtin_recipe_tests {
             if name != "breakdown_sep" {
                 assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
             }
+        }
+    }
+
+    #[test]
+    fn keychain_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().keychain, &Lang::En.texts().keychain);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("empty", ja.empty, en.empty),
+            ("bad_length", ja.bad_length, en.bad_length),
+            ("bad_chars", ja.bad_chars, en.bad_chars),
+            ("bad_quote", ja.bad_quote, en.bad_quote),
+            ("no_security", ja.no_security, en.no_security),
+            ("bad_item", ja.bad_item, en.bad_item),
+            ("bad_key_chars", ja.bad_key_chars, en.bad_key_chars),
+            ("save_failed", ja.save_failed, en.save_failed),
+            ("readback_failed", ja.readback_failed, en.readback_failed),
+            ("no_stdin", ja.no_stdin, en.no_stdin),
+            ("stdin_write", ja.stdin_write, en.stdin_write),
+            ("save_io", ja.save_io, en.save_io),
+            ("read_failed", ja.read_failed, en.read_failed),
+            ("delete_failed", ja.delete_failed, en.delete_failed),
+            ("unsupported", ja.unsupported, en.unsupported),
+        ];
+        assert_eq!(all.len(), 15);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+        }
+    }
+
+    #[test]
+    fn repodata_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().repodata, &Lang::En.texts().repodata);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("read_history", ja.read_history, en.read_history),
+            ("count", ja.count, en.count),
+            ("begin_delete", ja.begin_delete, en.begin_delete),
+            ("commit_delete", ja.commit_delete, en.commit_delete),
+            ("delete_table", ja.delete_table, en.delete_table),
+            ("delete_history", ja.delete_history, en.delete_history),
+        ];
+        assert_eq!(all.len(), 6);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
         }
     }
 }

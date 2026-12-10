@@ -57,11 +57,11 @@ impl AnthropicApi {
     }
 
     /// キーの取り出し方を差し替えられる形（試験では、キーチェーンに触れずに、「項目が無い」「読めない」を作る）。
-    fn key_with(&self, lookup: impl FnOnce() -> Result<Option<String>, String>) -> Result<String, String> {
+    fn key_with(&self, lookup: impl FnOnce() -> Result<Option<String>, keychain::KeychainError>) -> Result<String, String> {
         if let Some(k) = &self.key_override {
             return Ok(k.clone());
         }
-        lookup()?.ok_or_else(|| self.lang.texts().provider.key_unset.to_string())
+        lookup().map_err(|e| e.message(self.lang))?.ok_or_else(|| self.lang.texts().provider.key_unset.to_string())
     }
 }
 
@@ -390,7 +390,7 @@ mod tests {
         let api = AnthropicApi { key_override: None, ..api_to("http://127.0.0.1:1/v1/messages".into()) };
         let e = api.key_with(|| Ok(None)).unwrap_err();
         assert!(e.contains("未設定") && e.contains("設定画面"), "{e}");
-        let e = api.key_with(|| Err("キーチェーンから読めませんでした: boom".into())).unwrap_err();
+        let e = api.key_with(|| Err(keychain::KeychainError::ReadFailed { stderr: "boom".into() })).unwrap_err();
         assert!(e.contains("boom"), "キーチェーンの失敗を、「未設定」にすり替えない: {e}");
         assert_eq!(api.key_with(|| Ok(Some("sk-ant-x".into()))).unwrap(), "sk-ant-x");
         assert_eq!(api_to("http://x".into()).key_with(|| panic!("上書きがあれば、キーチェーンを見ない")).unwrap(), TEST_KEY);

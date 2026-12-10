@@ -56,6 +56,16 @@ pub fn spec_error(e: mrcr_core::spec::SpecError) -> String {
     e.message(get())
 }
 
+/// API キーの保管の失敗を、アプリのいまの表示言語で文にする。
+pub fn keychain_error(e: crate::keychain::KeychainError) -> String {
+    e.message(get())
+}
+
+/// 履歴の集計・削除の失敗を、アプリのいまの表示言語で文にする。
+pub fn repodata_error(e: crate::repodata::RepoDataError) -> String {
+    e.message(get())
+}
+
 pub fn snapshot_error(e: mrcr_core::snapshot::SnapshotError) -> String {
     e.message(get())
 }

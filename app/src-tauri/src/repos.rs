@@ -59,6 +59,8 @@ pub enum RepoError {
     Snapshot(snapshot::SnapshotError),
     /// 履歴のデータベース（`db.rs`）の失敗
     Db(db::DbError),
+    /// 履歴の集計・削除（`repodata.rs`）の失敗
+    Data(crate::repodata::RepoDataError),
     Other(String),
 }
 
@@ -102,6 +104,7 @@ impl RepoError {
             RepoError::Unregistered { repo } => fill(t.unregistered, &[("repo", repo)]),
             RepoError::Snapshot(e) => e.message(lang),
             RepoError::Db(e) => e.message(lang),
+            RepoError::Data(e) => e.message(lang),
             RepoError::Other(s) => s.clone(),
         }
     }
@@ -115,6 +118,12 @@ impl RepoError {
 impl From<db::DbError> for RepoError {
     fn from(e: db::DbError) -> Self {
         RepoError::Db(e)
+    }
+}
+
+impl From<crate::repodata::RepoDataError> for RepoError {
+    fn from(e: crate::repodata::RepoDataError) -> Self {
+        RepoError::Data(e)
     }
 }
 
@@ -2144,6 +2153,7 @@ mod tests {
             RepoError::Unregistered { .. } => 33,
             RepoError::Snapshot(_) => 35,
             RepoError::Db(_) => 36,
+            RepoError::Data(_) => 37,
             RepoError::Other(_) => 34,
         }
     }

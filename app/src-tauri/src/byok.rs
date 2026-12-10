@@ -33,7 +33,7 @@ pub fn status(dir: &Path) -> Status {
         match keychain::get(keychain::SERVICE, keychain::ACCOUNT_ANTHROPIC) {
             Ok(Some(k)) => (true, Some(keychain::last4(&k)), None),
             Ok(None) => (false, None, None),
-            Err(e) => (false, None, Some(e)),
+            Err(e) => (false, None, Some(e.message(crate::applang::get()))),
         }
     } else {
         (false, None, None)

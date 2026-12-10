@@ -515,7 +515,7 @@ async fn repo_status(paths: Vec<String>) -> Result<Vec<RepoStatus>, String> {
 #[tauri::command]
 async fn repo_data(state: tauri::State<'_, AppState>, paths: Vec<String>) -> Result<Vec<repodata::RepoDataRow>, String> {
     let data_dir = state.data_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || repodata::summaries(&data_dir, &paths)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || repodata::summaries(&data_dir, &paths).map_err(applang::repodata_error)).await.map_err(|e| e.to_string())?
 }
 
 /// 登録の一覧と、枠の上限。初回だけ、以前の版（画面の `localStorage`）の登録を取り込む（上限は見ない。取り込み済みなら、読むだけ）。
@@ -594,14 +594,14 @@ fn byok_status(state: tauri::State<'_, AppState>) -> byok::Status {
 /// API キーを、macOS キーチェーンに保存する（`settings.json` などには書かない）。
 #[tauri::command]
 fn byok_save_key(key: String) -> Result<(), String> {
-    let key = keychain::validate_key(&key)?;
-    keychain::set(keychain::SERVICE, keychain::ACCOUNT_ANTHROPIC, &key)
+    let key = keychain::validate_key(&key).map_err(applang::keychain_error)?;
+    keychain::set(keychain::SERVICE, keychain::ACCOUNT_ANTHROPIC, &key).map_err(applang::keychain_error)
 }
 
 /// 保存したキーを、キーチェーンから消す。
 #[tauri::command]
 fn byok_delete_key() -> Result<(), String> {
-    keychain::delete(keychain::SERVICE, keychain::ACCOUNT_ANTHROPIC)
+    keychain::delete(keychain::SERVICE, keychain::ACCOUNT_ANTHROPIC).map_err(applang::keychain_error)
 }
 
 /// モデル名と最大出力トークンを保存する（キーではない設定。`byok.json`）。
