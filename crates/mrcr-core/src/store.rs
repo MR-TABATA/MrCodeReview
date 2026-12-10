@@ -1111,8 +1111,8 @@ mod tests {
         for since in [None, Some(0), Some(125), Some(1_000)] {
             let (rows, unreadable) = usage_rows(&d, since).unwrap();
             assert_eq!(unreadable, 0);
-            let fast = crate::usage::summarize_slim(&rows, since);
-            let full = crate::usage::summarize(&all, since);
+            let fast = crate::usage::summarize_slim(&rows, since, crate::i18n::Lang::Ja);
+            let full = crate::usage::summarize(&all, since, crate::i18n::Lang::Ja);
             assert_eq!(json(&fast), json(&full), "since={since:?}");
         }
         // 期間の絞りは、SQL で行う（絞った外の記録は、そもそも、行として来ない）

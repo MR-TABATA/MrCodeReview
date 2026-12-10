@@ -377,11 +377,12 @@ fn open_recipe_file_checked(repo: String, file: String, reveal: bool) -> Result<
 #[tauri::command]
 async fn usage_summary(state: tauri::State<'_, AppState>, since_ms: Option<u64>) -> Result<usage::Summary, String> {
     let data_dir = state.data_dir.clone();
+    let lang = applang::get();
     // 期間で絞り、必要な列だけを読む。重い読み取りは、ほかのコマンドを待たせないよう、別のスレッドで行う
     tauri::async_runtime::spawn_blocking(move || {
         // 読み取りに失敗したら、ゼロに見せず、エラーを返す。読めなかった記録は、件数を添える
         let (rows, unreadable) = store::usage_rows(&data_dir, since_ms).map_err(|e| i18n::fill(tx().usage_unreadable, &[("cause", &applang::store_error(e))]))?;
-        let mut s = usage::summarize_slim(&rows, since_ms);
+        let mut s = usage::summarize_slim(&rows, since_ms, lang);
         s.unreadable = unreadable;
         Ok(s)
     })
@@ -2106,9 +2107,9 @@ pub fn run() {
             let lock_path = mrcr_core::datadir::lock_file(&base, explicit.as_deref());
             let (lock, lock_notice) = match applock::acquire_retry(&lock_path, 10, std::time::Duration::from_millis(100)) {
                 applock::Acquired::Locked(l) => (Some(l), None),
-                applock::Acquired::AlreadyRunning => applock::tell_already_running_and_exit(),
+                applock::Acquired::AlreadyRunning => applock::tell_already_running_and_exit(system_lang()),
                 applock::Acquired::Unsupported(why) => {
-                    let notice = applock::unsupported_notice(&why);
+                    let notice = applock::unsupported_notice(&why, system_lang());
                     eprintln!("{notice}");
                     (None, Some(notice))
                 }

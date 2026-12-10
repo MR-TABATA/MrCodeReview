@@ -159,7 +159,7 @@ fn log_cmd(lang: Lang, dir: &Path, repo: &str, count: usize, json: bool) -> i32 
             (Some(c), None) => fill(h.commit_only, &[("c", c)]),
             _ => h.commit_unknown.to_string(),
         };
-        let tail = [r.findings.map(|n| fill(h.findings_n, &[("n", &n.to_string())])), r.ms.map(|ms| secs(h, ms))].into_iter().flatten().collect::<Vec<_>>().join("・");
+        let tail = [r.findings.map(|n| fill(h.findings_n, &[("n", &n.to_string())])), r.ms.map(|ms| secs(h, ms))].into_iter().flatten().collect::<Vec<_>>().join(h.item_sep);
         println!("{}  {commit}  [{}]{}", clock(r.started_at_ms), state_label(h, &r.state), if tail.is_empty() { String::new() } else { format!("  {tail}") });
         for st in &r.steps {
             if st.ok {

@@ -474,6 +474,17 @@ pub struct DatadirTexts {
     pub lock_unsupported: &'static str,
 }
 
+/// 使用量の表の行名・設計書未指定・二重起動の案内（小さな文をまとめた表）。
+pub struct MiscTexts {
+    pub total: &'static str,
+    pub linter: &'static str,
+    pub unknown_model: &'static str,
+    pub no_spec: &'static str,
+    pub lock_unsupported: &'static str,
+    pub already_title: &'static str,
+    pub already_message: &'static str,
+}
+
 /// Git フック（`mrcr hook`・`crates/mrcr/src/hook_cmd.rs`）の出力と、`hooks.log` に残す文。
 pub struct HookTexts {
     pub st_repo: &'static str,
@@ -501,6 +512,7 @@ pub struct HookTexts {
     pub commit_only: &'static str,
     pub commit_unknown: &'static str,
     pub findings_n: &'static str,
+    pub item_sep: &'static str,
     pub step_failed: &'static str,
     pub step_running: &'static str,
     pub reason_last: &'static str,
@@ -947,6 +959,7 @@ pub struct Texts {
     pub app: AppTexts,
     pub run: RunTexts,
     pub hook: HookTexts,
+    pub misc: MiscTexts,
     pub datadir: DatadirTexts,
     pub related: RelatedTexts,
     pub instr: InstructionsTexts,
@@ -1850,6 +1863,15 @@ pub static TEXTS_JA: Texts = Texts {
         no_base: "警告: データの置き場の基準（HOME など）が取れないので、一時フォルダ（{dir}）を使います。履歴・仕分けは、再起動や掃除で消えます。残したいときは、MRCR_DATA_DIR で置き場を指定してください。",
         lock_unsupported: "データの置き場の移しを行いません: ロックを試せませんでした（{why}）。いまある置き場を、そのまま使います。",
     },
+    misc: MiscTexts {
+        total: "合計",
+        linter: "リンター（LLM を使わない）",
+        unknown_model: "モデル不明",
+        no_spec: "設計書（基準の文書）が指定されていません。ファイルを選択するか要件テキストを貼り付けてください。",
+        lock_unsupported: "同時起動を防げませんでした（{reason}）。MrCodeReview を、同時に開かないでください。",
+        already_title: "すでに起動しています",
+        already_message: "もう一つの MrCodeReview が、動いています。そちらを使うか、終了してから、開いてください。",
+    },
     hook: HookTexts {
         st_repo: "リポジトリ: {repo}",
         st_setting: "設定: {state}（観点: {recipes}）",
@@ -1876,6 +1898,7 @@ pub static TEXTS_JA: Texts = Texts {
         commit_only: "コミット {c}",
         commit_unknown: "（コミットの記録なし）",
         findings_n: "指摘 {n} 件",
+        item_sep: "・",
         step_failed: "失敗",
         step_running: "実行中…",
         reason_last: "{l} ／ 最後の行: {last}",
@@ -2548,6 +2571,15 @@ pub static TEXTS_EN: Texts = Texts {
         no_base: "Warning: the base for the data folder (such as HOME) could not be determined, so a temporary folder ({dir}) is used. History and triage will be lost on restart or cleanup. To keep them, set the folder with MRCR_DATA_DIR.",
         lock_unsupported: "The data folder will not be moved: the lock could not be tried ({why}). The current folder is used as it is.",
     },
+    misc: MiscTexts {
+        total: "Total",
+        linter: "Linter (no LLM)",
+        unknown_model: "Unknown model",
+        no_spec: "No design document (reference document) was specified. Select a file or paste the requirements text.",
+        lock_unsupported: "Could not prevent simultaneous launches ({reason}). Do not open MrCodeReview more than once at the same time.",
+        already_title: "Already running",
+        already_message: "Another MrCodeReview is running. Use that one, or quit it before opening this one.",
+    },
     hook: HookTexts {
         st_repo: "Repository: {repo}",
         st_setting: "Setting: {state} (aspects: {recipes})",
@@ -2574,6 +2606,7 @@ pub static TEXTS_EN: Texts = Texts {
         commit_only: "Commit {c}",
         commit_unknown: "(no commit recorded)",
         findings_n: "{n} findings",
+        item_sep: ", ",
         step_failed: "failed",
         step_running: "running…",
         reason_last: "{l} / last line: {last}",
@@ -3469,6 +3502,26 @@ mod builtin_recipe_tests {
             ("lock_unsupported", ja.lock_unsupported, en.lock_unsupported),
         ];
         assert_eq!(all.len(), 6);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+        }
+    }
+
+    #[test]
+    fn misc_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().misc, &Lang::En.texts().misc);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("total", ja.total, en.total),
+            ("linter", ja.linter, en.linter),
+            ("unknown_model", ja.unknown_model, en.unknown_model),
+            ("no_spec", ja.no_spec, en.no_spec),
+            ("lock_unsupported", ja.lock_unsupported, en.lock_unsupported),
+            ("already_title", ja.already_title, en.already_title),
+            ("already_message", ja.already_message, en.already_message),
+        ];
+        assert_eq!(all.len(), 7);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");

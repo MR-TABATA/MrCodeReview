@@ -188,7 +188,7 @@ pub fn compose_checked(
     lang: &str,
 ) -> Result<String, String> {
     if recipe.needs_spec && spec_block.trim().is_empty() {
-        return Err("設計書（基準の文書）が指定されていません。ファイルを選択するか要件テキストを貼り付けてください。".into());
+        return Err(crate::i18n::Lang::from_code(lang).unwrap_or_default().texts().misc.no_spec.to_string());
     }
     Ok(compose_with_instructions(recipe, related_block, spec_block, instructions_block, diff_text, lang))
 }
