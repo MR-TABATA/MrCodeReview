@@ -266,6 +266,13 @@ pub fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
     out
 }
 
+/// LLM の返事の読み取り（`findings.rs`）のエラー文。記録に保存されるので、実行の言語で作る。
+pub struct FindingsTexts {
+    pub no_findings_array: &'static str,
+    pub not_json: &'static str,
+    pub no_json: &'static str,
+}
+
 /// 履歴（`store.rs`）のエラー文。`{cause}` などのプレースホルダは `fill` で埋める。
 pub struct StoreTexts {
     pub write_history: &'static str,
@@ -532,6 +539,7 @@ pub struct Texts {
     pub snapshot: SnapshotTexts,
     pub db: DbTexts,
     pub store: StoreTexts,
+    pub findings: FindingsTexts,
     pub cli: CliTexts,
 }
 
@@ -1211,6 +1219,11 @@ pub static TEXTS_JA: Texts = Texts {
         ("方法", 16.0),
         ("そのときの HEAD", 16.0),
     ],
+    findings: FindingsTexts {
+        no_findings_array: "`findings` の配列が無い",
+        not_json: "JSON として読めない: {cause}",
+        no_json: "応答に JSON が見つからない",
+    },
     store: StoreTexts {
         write_history: "履歴に書けない: {cause}",
         write_history_range: "履歴に書けない: 作成時刻が範囲外です（{created_at}）",
@@ -1544,6 +1557,11 @@ pub static TEXTS_EN: Texts = Texts {
         ("Method", 16.0),
         ("HEAD at time", 16.0),
     ],
+    findings: FindingsTexts {
+        no_findings_array: "The `findings` array is missing",
+        not_json: "Cannot read it as JSON: {cause}",
+        no_json: "No JSON was found in the response",
+    },
     store: StoreTexts {
         write_history: "Cannot write to the history: {cause}",
         write_history_range: "Cannot write to the history: the creation time is out of range ({created_at})",
@@ -1709,7 +1727,7 @@ mod builtin_recipe_tests {
             let (head, rest) = line.split_once("\"line\":").unwrap_or_else(|| panic!("{name}: line の欄が無い"));
             let (_, tail) = rest.split_once(",\"severity\"").unwrap_or_else(|| panic!("{name}: severity の欄が無い"));
             let json = format!("{head}\"line\":null,\"severity\"{tail}");
-            let found = crate::findings::parse(&json).unwrap_or_else(|e| panic!("{name}: 雛形が読めない: {e}"));
+            let found = crate::findings::parse(&json).unwrap_or_else(|e| panic!("{name}: 雛形が読めない: {}", e.message(Lang::Ja)));
             assert_eq!(found.len(), 1, "{name}");
             assert!(!found[0].title.is_empty() && !found[0].detail.is_empty() && !found[0].evidence.is_empty(), "{name}: 欄が欠けている");
             for key in ["`title`", "`detail`"] {

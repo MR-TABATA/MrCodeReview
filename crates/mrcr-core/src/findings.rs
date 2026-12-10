@@ -56,7 +56,7 @@ fn str_field(v: &Value, key: &str) -> String {
 /// 最初の `{` から最後の `}` までを切ると、前後の説明文に `{...}` があるときに壊れる
 /// （「{src/main.rs} の結果です … ※ {test} は除外」など）。そこで、各 `{` から順に、
 /// JSON として 1 つ読めるかを試し、`findings` を持つ最初のものを採る。
-fn find_findings_object(text: &str) -> Result<Value, String> {
+fn find_findings_object(text: &str) -> Result<Value, ParseError> {
     let mut saw_other_object = false;
     let mut first_error: Option<String> = None;
     for (i, _) in text.match_indices('{') {
@@ -70,20 +70,42 @@ fn find_findings_object(text: &str) -> Result<Value, String> {
         }
     }
     if saw_other_object {
-        Err("`findings` の配列が無い".into())
-    } else if let Some(e) = first_error {
-        Err(format!("JSON として読めない: {e}"))
+        Err(ParseError::NoFindingsArray)
+    } else if let Some(cause) = first_error {
+        Err(ParseError::NotJson { cause })
     } else {
-        Err("応答に JSON が見つからない".into())
+        Err(ParseError::NoJson)
     }
 }
 
-pub fn parse(text: &str) -> Result<Vec<Finding>, String> {
+/// LLM の返事を読めなかった理由。記録（`parse_error`）に保存するので、書く時点で、実行の言語で文にする（`message`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParseError {
+    /// JSON はあるが、`findings` の配列が無い
+    NoFindingsArray,
+    /// JSON として読めない（`cause` は、JSON の読み取りの文）
+    NotJson { cause: String },
+    /// 返事に JSON が無い
+    NoJson,
+}
+
+impl ParseError {
+    pub fn message(&self, lang: crate::i18n::Lang) -> String {
+        let t = &lang.texts().findings;
+        match self {
+            ParseError::NoFindingsArray => t.no_findings_array.to_string(),
+            ParseError::NotJson { cause } => crate::i18n::fill(t.not_json, &[("cause", cause)]),
+            ParseError::NoJson => t.no_json.to_string(),
+        }
+    }
+}
+
+pub fn parse(text: &str) -> Result<Vec<Finding>, ParseError> {
     let v = find_findings_object(text)?;
     let arr = v
         .get("findings")
         .and_then(|x| x.as_array())
-        .ok_or("`findings` の配列が無い")?;
+        .ok_or(ParseError::NoFindingsArray)?;
     Ok(arr
         .iter()
         .map(|f| Finding {
@@ -414,10 +436,29 @@ mod tests {
 
     #[test]
     fn error_messages_tell_the_cases_apart() {
-        assert!(parse("JSON なし").unwrap_err().contains("見つからない"));
-        assert!(parse("{bad").unwrap_err().contains("JSON として読めない"));
-        assert!(parse(r#"{"other":1}"#).unwrap_err().contains("`findings` の配列が無い"));
-        assert!(parse(r#"{"findings": 5}"#).unwrap_err().contains("`findings` の配列が無い"));
+        let ja = |t: &str| parse(t).unwrap_err().message(crate::i18n::Lang::Ja);
+        assert!(ja("JSON なし").contains("見つからない"));
+        assert!(ja("{bad").contains("JSON として読めない"));
+        assert!(ja(r#"{"other":1}"#).contains("`findings` の配列が無い"));
+        assert!(ja(r#"{"findings": 5}"#).contains("`findings` の配列が無い"));
+    }
+
+    #[test]
+    fn parse_errors_have_the_right_kind_and_are_english_when_asked() {
+        use crate::i18n::Lang;
+        let has_japanese = |s: &str| s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c));
+        assert_eq!(parse("JSON なし").unwrap_err(), ParseError::NoJson);
+        assert!(matches!(parse("{bad").unwrap_err(), ParseError::NotJson { .. }));
+        assert_eq!(parse(r#"{"other":1}"#).unwrap_err(), ParseError::NoFindingsArray);
+        assert_eq!(parse(r#"{"findings": 5}"#).unwrap_err(), ParseError::NoFindingsArray);
+        for t in ["JSON なし", "{bad", r#"{"other":1}"#] {
+            let en = parse(t).unwrap_err().message(Lang::En);
+            assert!(!has_japanese(&en), "{en}");
+        }
+        assert_eq!(ParseError::NoJson.message(Lang::En), "No JSON was found in the response");
+        assert_eq!(ParseError::NoFindingsArray.message(Lang::Ja), "`findings` の配列が無い");
+        assert_eq!(ParseError::NotJson { cause: "c".into() }.message(Lang::Ja), "JSON として読めない: c");
+        assert_eq!(ParseError::NotJson { cause: "c".into() }.message(Lang::En), "Cannot read it as JSON: c");
     }
 
     #[test]

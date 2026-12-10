@@ -1341,7 +1341,7 @@ fn run_review_with_specs(
                     }
                     rec.findings = f;
                 }
-                Err(e) => rec.parse_error = Some(e),
+                Err(e) => rec.parse_error = Some(e.message(i18n::Lang::from_code(resolved_lang).unwrap_or_default())),
             }
             rec.response_text = resp.text;
         }

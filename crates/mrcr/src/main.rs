@@ -691,7 +691,7 @@ fn run_review(args: ReviewArgs) -> i32 {
 
         let (mut findings, parse_err) = match findings::parse(&llm_res.text) {
             Ok(f) => (f, None),
-            Err(e) => (Vec::new(), Some(e)),
+            Err(e) => (Vec::new(), Some(e.message(Lang::from_code(&args.lang).unwrap_or_default()))),
         };
         // 返事を読めなかったことを「指摘 0 件（終了コード 0）」にしない。フックが、レビューされないままコミットを通してしまう
         let parse_failure = parse_err.clone();
