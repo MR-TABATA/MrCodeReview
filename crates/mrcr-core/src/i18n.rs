@@ -340,6 +340,36 @@ pub struct TrustCmdTexts {
     pub done: &'static str,
 }
 
+/// LLM プロバイダ（`provider.rs`・GUI の `provider.rs`）が返す、API 失敗の文と、画面に出す案内。
+pub struct ProviderTexts {
+    pub core_key_missing: &'static str,
+    pub model_note: &'static str,
+    pub core_request_failed: &'static str,
+    pub core_read_failed: &'static str,
+    pub core_json_failed: &'static str,
+    pub core_api_error: &'static str,
+    pub core_no_text: &'static str,
+    pub key_unset: &'static str,
+    pub hint_401: &'static str,
+    pub hint_403: &'static str,
+    pub hint_404: &'static str,
+    pub hint_429: &'static str,
+    pub hint_529: &'static str,
+    pub api_error_http: &'static str,
+    pub bad_response: &'static str,
+    pub api_error: &'static str,
+    pub truncated: &'static str,
+    pub stopped_early: &'static str,
+    pub no_body: &'static str,
+    pub model_unknown: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    pub body_unreadable: &'static str,
+    pub connect_failed: &'static str,
+    pub mock_label: &'static str,
+    pub mock_note: &'static str,
+}
+
 /// Git フック（`mrcr hook`・`crates/mrcr/src/hook_cmd.rs`）の出力と、`hooks.log` に残す文。
 pub struct HookTexts {
     pub st_repo: &'static str,
@@ -813,6 +843,7 @@ pub struct Texts {
     pub app: AppTexts,
     pub run: RunTexts,
     pub hook: HookTexts,
+    pub provider: ProviderTexts,
     pub conv: ConventionsTexts,
     pub trust: TrustTexts,
     pub tcmd: TrustCmdTexts,
@@ -1591,6 +1622,34 @@ pub static TEXTS_JA: Texts = Texts {
         declined: "使わないことにしたものがあります（そのぶんの確認は記録していません）",
         done: "確認しました: {key}",
     },
+    provider: ProviderTexts {
+        core_key_missing: "Anthropic API キーが設定されていません。",
+        model_note: "モデル: {model}",
+        core_request_failed: "API リクエスト失敗: {e}",
+        core_read_failed: "応答の読み込み失敗: {e}",
+        core_json_failed: "API 応答 JSON パース失敗: {e}",
+        core_api_error: "API エラー",
+        core_no_text: "応答にテキストが見つかりません",
+        key_unset: "Anthropic API キーが未設定です。設定画面の「LLM プロバイダ」で、キーを保存してください",
+        hint_401: "（キーが正しくないか、無効です）",
+        hint_403: "（このキーには、使う権限がありません）",
+        hint_404: "（モデル名が正しいか、設定で確かめてください）",
+        hint_429: "（利用上限か、混み合っています。少し待つか、プランを確かめてください）",
+        hint_529: "（API が混み合っています。少し待って、もう一度）",
+        api_error_http: "Anthropic API のエラー（HTTP {code}）{hint}: {msg}",
+        bad_response: "API の応答を読めませんでした: {e}",
+        api_error: "Anthropic API のエラー: {msg}",
+        truncated: "応答が最大出力トークン（{max}）で途切れました。設定の「最大出力トークン」を上げて、もう一度実行してください",
+        stopped_early: "応答が途中で終わりました（stop_reason: {reason}）。結果が欠けている恐れがあるので、使いません。もう一度実行してください",
+        no_body: "API の応答に、本文がありませんでした",
+        model_unknown: "{model}（応答にモデル名なし）",
+        label: "Anthropic API（自分のキー）",
+        note: "自分の API キーで、Anthropic の API を直接呼ぶ（BYOK）。モデル: {model}。送るのは、「送った内容」タブのプロンプト全文（観点の文章・差分・関連コード）で、api.anthropic.com に送られる。キーは macOS キーチェーンにだけ保存し、履歴・ログ・記録には残さない。トークンは、API が返した実測値を記録する。",
+        body_unreadable: "（エラーの本文を読めませんでした: {why}）",
+        connect_failed: "API に接続できませんでした（{secs} 秒の待ち時間・ネットワークを確かめてください）: {t}",
+        mock_label: "モック（偽の応答・外へ送らない）",
+        mock_note: "画面の試験用。差分の最初の追加行を引用した指摘 1 件と、差分に無い行を引用した指摘 1 件（根拠不一致の見本）を返す。設計書（基準の文書）を渡したときは、各文書の最初の行を引用した指摘を 1 件ずつと、どの文書にも無い引用の指摘 1 件も返す。トークンは文字数からの偽の値。",
+    },
     hook: HookTexts {
         st_repo: "リポジトリ: {repo}",
         st_setting: "設定: {state}（観点: {recipes}）",
@@ -2172,6 +2231,34 @@ pub static TEXTS_EN: Texts = Texts {
         yes_confirm_conv: "Because of --yes, approving the convention files. Targets:",
         declined: "Some items were declined (their approval was not recorded)",
         done: "Approved: {key}",
+    },
+    provider: ProviderTexts {
+        core_key_missing: "The Anthropic API key is not set.",
+        model_note: "Model: {model}",
+        core_request_failed: "API request failed: {e}",
+        core_read_failed: "Failed to read the response: {e}",
+        core_json_failed: "Failed to parse the API response JSON: {e}",
+        core_api_error: "API error",
+        core_no_text: "No text was found in the response",
+        key_unset: "The Anthropic API key is not set. Save the key under \"LLM provider\" in the settings",
+        hint_401: " (the key is wrong or invalid)",
+        hint_403: " (this key has no permission to use it)",
+        hint_404: " (check the model name in the settings)",
+        hint_429: " (the usage limit was reached or the service is busy. Wait a moment or check your plan)",
+        hint_529: " (the API is busy. Wait a moment and try again)",
+        api_error_http: "Anthropic API error (HTTP {code}){hint}: {msg}",
+        bad_response: "Could not read the API response: {e}",
+        api_error: "Anthropic API error: {msg}",
+        truncated: "The response was cut off at the maximum output tokens ({max}). Raise \"Maximum output tokens\" in the settings and run it again",
+        stopped_early: "The response ended midway (stop_reason: {reason}). The result may be incomplete, so it is not used. Run it again",
+        no_body: "The API response had no body",
+        model_unknown: "{model} (no model name in the response)",
+        label: "Anthropic API (your own key)",
+        note: "Calls Anthropic's API directly with your own API key (BYOK). Model: {model}. What is sent is the full prompt shown in the \"Sent content\" tab (the aspect text, the diff and related code), and it goes to api.anthropic.com. The key is stored only in the macOS keychain and is not left in the history, logs or records. Tokens are recorded as the measured values the API returns.",
+        body_unreadable: " (the body of the error could not be read: {why})",
+        connect_failed: "Could not connect to the API (check the {secs} second timeout and the network): {t}",
+        mock_label: "Mock (fake responses, nothing is sent out)",
+        mock_note: "For testing the screen. Returns one finding that quotes the first added line of the diff and one that quotes a line that is not in the diff (a sample of an evidence mismatch). When reference documents (design documents) are given, it also returns one finding per document that quotes the document's first line, and one finding whose quote is in none of the documents. Tokens are fake values derived from the character count.",
     },
     hook: HookTexts {
         st_repo: "Repository: {repo}",
@@ -2877,6 +2964,45 @@ mod builtin_recipe_tests {
             if !["names_sep", "unavailable_sep", "unavailable_with"].contains(&name) {
                 assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
             }
+        }
+    }
+
+    #[test]
+    fn provider_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().provider, &Lang::En.texts().provider);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("core_key_missing", ja.core_key_missing, en.core_key_missing),
+            ("model_note", ja.model_note, en.model_note),
+            ("core_request_failed", ja.core_request_failed, en.core_request_failed),
+            ("core_read_failed", ja.core_read_failed, en.core_read_failed),
+            ("core_json_failed", ja.core_json_failed, en.core_json_failed),
+            ("core_api_error", ja.core_api_error, en.core_api_error),
+            ("core_no_text", ja.core_no_text, en.core_no_text),
+            ("key_unset", ja.key_unset, en.key_unset),
+            ("hint_401", ja.hint_401, en.hint_401),
+            ("hint_403", ja.hint_403, en.hint_403),
+            ("hint_404", ja.hint_404, en.hint_404),
+            ("hint_429", ja.hint_429, en.hint_429),
+            ("hint_529", ja.hint_529, en.hint_529),
+            ("api_error_http", ja.api_error_http, en.api_error_http),
+            ("bad_response", ja.bad_response, en.bad_response),
+            ("api_error", ja.api_error, en.api_error),
+            ("truncated", ja.truncated, en.truncated),
+            ("stopped_early", ja.stopped_early, en.stopped_early),
+            ("no_body", ja.no_body, en.no_body),
+            ("model_unknown", ja.model_unknown, en.model_unknown),
+            ("label", ja.label, en.label),
+            ("note", ja.note, en.note),
+            ("body_unreadable", ja.body_unreadable, en.body_unreadable),
+            ("connect_failed", ja.connect_failed, en.connect_failed),
+            ("mock_label", ja.mock_label, en.mock_label),
+            ("mock_note", ja.mock_note, en.mock_note),
+        ];
+        assert_eq!(all.len(), 26);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
         }
     }
 }

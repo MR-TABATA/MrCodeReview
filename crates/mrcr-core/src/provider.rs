@@ -1,4 +1,5 @@
 use crate::byok;
+use crate::i18n::{fill, Lang};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
@@ -41,6 +42,8 @@ pub struct AnthropicApi {
     pub timeout: Duration,
     pub endpoint: String,
     pub api_key: Option<String>,
+    /// エラー文・案内の言語（実行の言語）。
+    pub lang: Lang,
 }
 
 impl AnthropicApi {
@@ -51,13 +54,19 @@ impl AnthropicApi {
             timeout,
             endpoint: ANTHROPIC_ENDPOINT.into(),
             api_key,
+            lang: Lang::Ja,
         }
+    }
+
+    pub fn with_lang(mut self, lang: Lang) -> Self {
+        self.lang = lang;
+        self
     }
 
     fn key(&self) -> Result<String, String> {
         self.api_key
             .clone()
-            .ok_or_else(|| "Anthropic API キーが設定されていません。".to_string())
+            .ok_or_else(|| self.lang.texts().provider.core_key_missing.to_string())
     }
 }
 
@@ -66,7 +75,7 @@ impl Provider for AnthropicApi {
         ProviderInfo {
             id: "anthropic-api".into(),
             label: "Anthropic API".into(),
-            note: format!("モデル: {}", self.model),
+            note: fill(self.lang.texts().provider.model_note, &[("model", &self.model)]),
         }
     }
 
@@ -84,19 +93,20 @@ impl Provider for AnthropicApi {
             .set("anthropic-version", "2023-06-01")
             .set("content-type", "application/json")
             .send_json(&body)
-            .map_err(|e| format!("API リクエスト失敗: {e}"))?;
+            .map_err(|e| fill(self.lang.texts().provider.core_request_failed, &[("e", &e.to_string())]))?;
 
         let text = resp
             .into_string()
-            .map_err(|e| format!("応答の読み込み失敗: {e}"))?;
-        parse_anthropic(&text, self.max_tokens)
+            .map_err(|e| fill(self.lang.texts().provider.core_read_failed, &[("e", &e.to_string())]))?;
+        parse_anthropic(&text, self.max_tokens, self.lang)
     }
 }
 
-fn parse_anthropic(body: &str, _max_tokens: u64) -> Result<LlmResponse, String> {
-    let v: Value = serde_json::from_str(body).map_err(|e| format!("API 応答 JSON パース失敗: {e}"))?;
+fn parse_anthropic(body: &str, _max_tokens: u64, lang: Lang) -> Result<LlmResponse, String> {
+    let pt = &lang.texts().provider;
+    let v: Value = serde_json::from_str(body).map_err(|e| fill(pt.core_json_failed, &[("e", &e.to_string())]))?;
     if v["type"] == "error" {
-        let msg = v["error"]["message"].as_str().unwrap_or("API エラー");
+        let msg = v["error"]["message"].as_str().unwrap_or(pt.core_api_error);
         return Err(msg.to_string());
     }
 
@@ -104,7 +114,7 @@ fn parse_anthropic(body: &str, _max_tokens: u64) -> Result<LlmResponse, String> 
         .as_array()
         .and_then(|arr| arr.iter().find(|c| c["type"] == "text"))
         .and_then(|c| c["text"].as_str())
-        .ok_or_else(|| "応答にテキストが見つかりません".to_string())?
+        .ok_or_else(|| pt.core_no_text.to_string())?
         .to_string();
 
     let model = v["model"].as_str().unwrap_or("").to_string();

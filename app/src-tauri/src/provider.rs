@@ -4,22 +4,23 @@
 //! - `mock`: 外へ何も送らない偽の応答（画面の試験用）。
 
 use crate::{byok, keychain};
+use mrcr_core::i18n::{fill, Lang};
 pub use mrcr_core::provider::{DEFAULT_TIMEOUT, LlmResponse, Provider, ProviderInfo, Usage};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub fn all(data_dir: PathBuf, byok: byok::Config) -> Vec<Box<dyn Provider>> {
-    all_with(data_dir, DEFAULT_TIMEOUT, byok)
+pub fn all(data_dir: PathBuf, byok: byok::Config, lang: Lang) -> Vec<Box<dyn Provider>> {
+    all_with(data_dir, DEFAULT_TIMEOUT, byok, lang)
 }
 
 /// 画面に出す LLM の一覧。`[anthropic-api, mock]`（先頭が BYOK）。
-pub fn all_with(_data_dir: PathBuf, timeout: Duration, byok: byok::Config) -> Vec<Box<dyn Provider>> {
-    vec![Box::new(AnthropicApi::new(byok, timeout)), Box::new(Mock)]
+pub fn all_with(_data_dir: PathBuf, timeout: Duration, byok: byok::Config, lang: Lang) -> Vec<Box<dyn Provider>> {
+    vec![Box::new(AnthropicApi::new(byok, timeout).with_lang(lang)), Box::new(Mock { lang })]
 }
 
-pub fn get_with(id: &str, data_dir: PathBuf, timeout: Duration, byok: byok::Config) -> Option<Box<dyn Provider>> {
-    all_with(data_dir, timeout, byok).into_iter().find(|p| p.info().id == id)
+pub fn get_with(id: &str, data_dir: PathBuf, timeout: Duration, byok: byok::Config, lang: Lang) -> Option<Box<dyn Provider>> {
+    all_with(data_dir, timeout, byok, lang).into_iter().find(|p| p.info().id == id)
 }
 
 // ── Anthropic API（BYOK） ────────────────────────────────────────────────────
@@ -37,11 +38,18 @@ pub struct AnthropicApi {
     pub endpoint: String,
     /// 試験用: キーチェーンを使わず、このキーを使う。
     pub key_override: Option<String>,
+    /// エラー文・案内の言語（実行の言語。一覧に出す案内は、アプリの言語）。
+    pub lang: Lang,
 }
 
 impl AnthropicApi {
     pub fn new(cfg: byok::Config, timeout: Duration) -> Self {
-        AnthropicApi { model: cfg.model, max_tokens: cfg.max_tokens, timeout, endpoint: ANTHROPIC_ENDPOINT.into(), key_override: None }
+        AnthropicApi { model: cfg.model, max_tokens: cfg.max_tokens, timeout, endpoint: ANTHROPIC_ENDPOINT.into(), key_override: None, lang: Lang::Ja }
+    }
+
+    pub fn with_lang(mut self, lang: Lang) -> Self {
+        self.lang = lang;
+        self
     }
 
     fn key(&self) -> Result<String, String> {
@@ -53,7 +61,7 @@ impl AnthropicApi {
         if let Some(k) = &self.key_override {
             return Ok(k.clone());
         }
-        lookup()?.ok_or_else(|| "Anthropic API キーが未設定です。設定画面の「LLM プロバイダ」で、キーを保存してください".to_string())
+        lookup()?.ok_or_else(|| self.lang.texts().provider.key_unset.to_string())
     }
 }
 
@@ -83,45 +91,47 @@ fn error_message(body: &str) -> String {
 }
 
 /// API のエラー応答から、画面に出す文を作る。
-fn api_error(code: u16, body: &str, key: &str) -> String {
+fn api_error(code: u16, body: &str, key: &str, lang: Lang) -> String {
+    let pt = &lang.texts().provider;
     let msg = error_message(body);
     let hint = match code {
-        401 => "（キーが正しくないか、無効です）",
-        403 => "（このキーには、使う権限がありません）",
-        404 => "（モデル名が正しいか、設定で確かめてください）",
-        429 => "（利用上限か、混み合っています。少し待つか、プランを確かめてください）",
-        529 => "（API が混み合っています。少し待って、もう一度）",
+        401 => pt.hint_401,
+        403 => pt.hint_403,
+        404 => pt.hint_404,
+        429 => pt.hint_429,
+        529 => pt.hint_529,
         _ => "",
     };
-    redact(&format!("Anthropic API のエラー（HTTP {code}）{hint}: {}", truncate_chars(&msg, 300)), key)
+    redact(&fill(pt.api_error_http, &[("code", &code.to_string()), ("hint", hint), ("msg", &truncate_chars(&msg, 300))]), key)
 }
 
 /// 成功した応答（本文は JSON）を読む。トークンは、API が返した実測値だけ（足りなければ None）。
-fn parse_anthropic(body: &str, max_tokens: u64, requested_model: &str) -> Result<LlmResponse, String> {
-    let v: Value = serde_json::from_str(body).map_err(|e| format!("API の応答を読めませんでした: {e}"))?;
+fn parse_anthropic(body: &str, max_tokens: u64, requested_model: &str, lang: Lang) -> Result<LlmResponse, String> {
+    let pt = &lang.texts().provider;
+    let v: Value = serde_json::from_str(body).map_err(|e| fill(pt.bad_response, &[("e", &e.to_string())]))?;
     if v["type"] == "error" {
-        return Err(format!("Anthropic API のエラー: {}", truncate_chars(&error_message(body), 300)));
+        return Err(fill(pt.api_error, &[("msg", &truncate_chars(&error_message(body), 300))]));
     }
     let text: String = v["content"]
         .as_array()
         .map(|blocks| blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join(""))
         .unwrap_or_default();
     if v["stop_reason"] == "max_tokens" {
-        return Err(format!("応答が最大出力トークン（{max_tokens}）で途切れました。設定の「最大出力トークン」を上げて、もう一度実行してください"));
+        return Err(fill(pt.truncated, &[("max", &max_tokens.to_string())]));
     }
     // 正常に終わった印（end_turn・stop_sequence）か、印が無いとき以外は、途中で終わった可能性がある（拒否・中断など）。
     // 欠けた結果を「指摘なし」と取り違えないよう、使わない。
     if let Some(reason) = v["stop_reason"].as_str().filter(|r| !matches!(*r, "end_turn" | "stop_sequence")) {
-        return Err(format!("応答が途中で終わりました（stop_reason: {reason}）。結果が欠けている恐れがあるので、使いません。もう一度実行してください"));
+        return Err(fill(pt.stopped_early, &[("reason", reason)]));
     }
     if text.trim().is_empty() {
-        return Err("API の応答に、本文がありませんでした".into());
+        return Err(pt.no_body.to_string());
     }
     let n = |k: &str| v["usage"][k].as_u64();
     Ok(LlmResponse {
         text,
         // 応答にモデル名が無いときは、要求したモデル名に「応答になし」を添えて残す（実際に使ったモデルを、あとから追えるように）
-        model: v["model"].as_str().map(String::from).unwrap_or_else(|| format!("{requested_model}（応答にモデル名なし）")),
+        model: v["model"].as_str().map(String::from).unwrap_or_else(|| fill(pt.model_unknown, &[("model", requested_model)])),
         usage: Usage {
             input_tokens: n("input_tokens"),
             output_tokens: n("output_tokens"),
@@ -137,11 +147,8 @@ impl Provider for AnthropicApi {
     fn info(&self) -> ProviderInfo {
         ProviderInfo {
             id: "anthropic-api".into(),
-            label: "Anthropic API（自分のキー）".into(),
-            note: format!(
-                "自分の API キーで、Anthropic の API を直接呼ぶ（BYOK）。モデル: {}。送るのは、「送った内容」タブのプロンプト全文（観点の文章・差分・関連コード）で、api.anthropic.com に送られる。キーは macOS キーチェーンにだけ保存し、履歴・ログ・記録には残さない。トークンは、API が返した実測値を記録する。",
-                self.model
-            ),
+            label: self.lang.texts().provider.label.into(),
+            note: fill(self.lang.texts().provider.note, &[("model", &self.model)]),
         }
     }
 
@@ -161,8 +168,8 @@ impl Provider for AnthropicApi {
             .send_json(body);
         match res {
             Ok(r) => {
-                let text = r.into_string().map_err(|e| format!("API の応答を読めませんでした: {}", redact(&e.to_string(), &key)))?;
-                parse_anthropic(&text, self.max_tokens, &self.model)
+                let text = r.into_string().map_err(|e| fill(self.lang.texts().provider.bad_response, &[("e", &redact(&e.to_string(), &key))]))?;
+                parse_anthropic(&text, self.max_tokens, &self.model, self.lang)
             }
             Err(ureq::Error::Status(code, r)) => {
                 // 本文を読めなくても、HTTP コードの案内は出す。読めなかったことも、添える
@@ -170,20 +177,22 @@ impl Provider for AnthropicApi {
                     Ok(b) => (b, None),
                     Err(e) => (String::new(), Some(redact(&e.to_string(), &key))),
                 };
-                let mut msg = api_error(code, &body, &key);
+                let mut msg = api_error(code, &body, &key, self.lang);
                 if let Some(why) = unreadable {
-                    msg.push_str(&format!("（エラーの本文を読めませんでした: {why}）"));
+                    msg.push_str(&fill(self.lang.texts().provider.body_unreadable, &[("why", &why)]));
                 }
                 Err(msg)
             }
-            Err(ureq::Error::Transport(t)) => Err(redact(&format!("API に接続できませんでした（{} 秒の待ち時間・ネットワークを確かめてください）: {t}", self.timeout.as_secs()), &key)),
+            Err(ureq::Error::Transport(t)) => Err(redact(&fill(self.lang.texts().provider.connect_failed, &[("secs", &self.timeout.as_secs().to_string()), ("t", &t.to_string())]), &key)),
         }
     }
 }
 
 // ── mock ────────────────────────────────────────────────────────────────────
 
-pub struct Mock;
+pub struct Mock {
+    pub lang: Lang,
+}
 
 /// プロンプトの中の基準の文書（`# 基準の文書（名前）` の見出しで始まるブロック）から、（名前, 本文の最初の空でない行）を、出てきた順に拾う。
 fn spec_docs_in(prompt: &str) -> Vec<(String, String)> {
@@ -204,8 +213,8 @@ impl Provider for Mock {
     fn info(&self) -> ProviderInfo {
         ProviderInfo {
             id: "mock".into(),
-            label: "モック（偽の応答・外へ送らない）".into(),
-            note: "画面の試験用。差分の最初の追加行を引用した指摘 1 件と、差分に無い行を引用した指摘 1 件（根拠不一致の見本）を返す。設計書（基準の文書）を渡したときは、各文書の最初の行を引用した指摘を 1 件ずつと、どの文書にも無い引用の指摘 1 件も返す。トークンは文字数からの偽の値。".into(),
+            label: self.lang.texts().provider.mock_label.into(),
+            note: self.lang.texts().provider.mock_note.into(),
         }
     }
 
@@ -318,7 +327,7 @@ mod tests {
     const TEST_KEY: &str = "sk-ant-api03-TESTKEYTESTKEYTESTKEY";
 
     fn api_to(endpoint: String) -> AnthropicApi {
-        AnthropicApi { model: "claude-sonnet-5-5".into(), max_tokens: 4096, timeout: Duration::from_secs(5), endpoint, key_override: Some(TEST_KEY.into()) }
+        AnthropicApi { model: "claude-sonnet-5-5".into(), max_tokens: 4096, timeout: Duration::from_secs(5), endpoint, lang: Lang::Ja, key_override: Some(TEST_KEY.into()) }
     }
 
     #[test]
@@ -358,11 +367,11 @@ mod tests {
     #[test]
     fn anthropic_truncated_or_empty_answers_are_errors_not_silent_zero_findings() {
         let cut = r#"{"model":"m","content":[{"type":"text","text":"{\"findings\":[{\"file\":"}],"stop_reason":"max_tokens","usage":{"input_tokens":1,"output_tokens":4096}}"#;
-        let e = parse_anthropic(cut, 4096, "m").unwrap_err();
+        let e = parse_anthropic(cut, 4096, "m", Lang::Ja).unwrap_err();
         assert!(e.contains("途切れ") && e.contains("4096") && e.contains("最大出力トークン"), "{e}");
-        assert!(parse_anthropic(r#"{"model":"m","content":[],"stop_reason":"end_turn"}"#, 1, "m").unwrap_err().contains("本文"));
-        assert!(parse_anthropic("not json", 1, "m").unwrap_err().contains("読めません"));
-        assert!(parse_anthropic(r#"{"type":"error","error":{"message":"overloaded"}}"#, 1, "m").unwrap_err().contains("overloaded"));
+        assert!(parse_anthropic(r#"{"model":"m","content":[],"stop_reason":"end_turn"}"#, 1, "m", Lang::Ja).unwrap_err().contains("本文"));
+        assert!(parse_anthropic("not json", 1, "m", Lang::Ja).unwrap_err().contains("読めません"));
+        assert!(parse_anthropic(r#"{"type":"error","error":{"message":"overloaded"}}"#, 1, "m", Lang::Ja).unwrap_err().contains("overloaded"));
     }
 
     #[test]
@@ -423,14 +432,14 @@ mod tests {
     #[test]
     fn a_response_that_stopped_for_another_reason_is_not_used_as_a_complete_answer() {
         let refused = r#"{"model":"m","content":[{"type":"text","text":"{\"findings\":[]}"}],"stop_reason":"refusal"}"#;
-        let e = parse_anthropic(refused, 4096, "m").unwrap_err();
+        let e = parse_anthropic(refused, 4096, "m", Lang::Ja).unwrap_err();
         assert!(e.contains("途中で終わりました") && e.contains("refusal"), "{e}");
         for ok in ["end_turn", "stop_sequence"] {
             let body = format!(r#"{{"model":"m","content":[{{"type":"text","text":"{{}}"}}],"stop_reason":"{ok}"}}"#);
-            assert!(parse_anthropic(&body, 4096, "m").is_ok(), "{ok}");
+            assert!(parse_anthropic(&body, 4096, "m", Lang::Ja).is_ok(), "{ok}");
         }
         let no_reason = r#"{"model":"m","content":[{"type":"text","text":"{}"}]}"#;
-        assert!(parse_anthropic(no_reason, 4096, "m").is_ok(), "印が無いときは、本文があれば使う（従来どおり）");
+        assert!(parse_anthropic(no_reason, 4096, "m", Lang::Ja).is_ok(), "印が無いときは、本文があれば使う（従来どおり）");
     }
 
     #[test]
@@ -438,23 +447,23 @@ mod tests {
         let body = |reason: &str| format!(r#"{{"model":"m","content":[{{"type":"text","text":"{{}}"}}],"stop_reason":{reason}}}"#);
         // 通る: 正常終了の 2 つと、null（印が無いのと同じ）
         for ok in ["\"end_turn\"", "\"stop_sequence\"", "null"] {
-            assert!(parse_anthropic(&body(ok), 4096, "m").is_ok(), "{ok} は通る");
+            assert!(parse_anthropic(&body(ok), 4096, "m", Lang::Ja).is_ok(), "{ok} は通る");
         }
         // 拒否する: max_tokens（専用の案内）と、それ以外のすべて
-        let e = parse_anthropic(&body("\"max_tokens\""), 4096, "m").unwrap_err();
+        let e = parse_anthropic(&body("\"max_tokens\""), 4096, "m", Lang::Ja).unwrap_err();
         assert!(e.contains("最大出力トークン"), "{e}");
         for other in ["pause_turn", "tool_use", "refusal", "model_context_window_exceeded", "something_new"] {
-            let e = parse_anthropic(&body(&format!("\"{other}\"")), 4096, "m").unwrap_err();
+            let e = parse_anthropic(&body(&format!("\"{other}\"")), 4096, "m", Lang::Ja).unwrap_err();
             assert!(e.contains("途中で終わりました") && e.contains(other), "{other}: {e}");
         }
         // 文字列でない値（数値など）は、理由として読めない＝印が無いのと同じ。本文があれば使う
-        assert!(parse_anthropic(&body("42"), 4096, "m").is_ok());
+        assert!(parse_anthropic(&body("42"), 4096, "m", Lang::Ja).is_ok());
     }
 
     #[test]
     fn a_response_without_a_model_name_records_the_requested_one_and_says_so() {
         let body = r#"{"content":[{"type":"text","text":"{}"}],"stop_reason":"end_turn"}"#;
-        let r = parse_anthropic(body, 4096, "claude-sonnet-5-5").unwrap();
+        let r = parse_anthropic(body, 4096, "claude-sonnet-5-5", Lang::Ja).unwrap();
         assert!(r.model.contains("claude-sonnet-5-5") && r.model.contains("応答にモデル名なし"), "{}", r.model);
     }
 
@@ -468,16 +477,16 @@ mod tests {
 
     #[test]
     fn distribution_build_lists_only_byok_and_mock() {
-        let ids: Vec<String> = all(PathBuf::from("/data"), byok::Config::default()).iter().map(|p| p.info().id).collect();
+        let ids: Vec<String> = all(PathBuf::from("/data"), byok::Config::default(), Lang::Ja).iter().map(|p| p.info().id).collect();
         assert_eq!(ids, ["anthropic-api", "mock"], "配布ビルドに、CLI の LLM は入らない");
-        assert!(get_with("claude-cli", PathBuf::from("/data"), Duration::from_secs(1), byok::Config::default()).is_none());
-        assert!(get_with("agy-cli", PathBuf::from("/data"), Duration::from_secs(1), byok::Config::default()).is_none());
+        assert!(get_with("claude-cli", PathBuf::from("/data"), Duration::from_secs(1), byok::Config::default(), Lang::Ja).is_none());
+        assert!(get_with("agy-cli", PathBuf::from("/data"), Duration::from_secs(1), byok::Config::default(), Lang::Ja).is_none());
     }
 
     #[test]
     fn mock_quotes_a_real_line_and_one_invented() {
         let prompt = "x\n```diff\ndiff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1,2 @@\n x\n+  danger(id);\n```\n";
-        let r = Mock.run(prompt).unwrap();
+        let r = Mock { lang: Lang::Ja }.run(prompt).unwrap();
         let mut f = crate::findings::parse(&r.text).unwrap();
         assert_eq!(f.len(), 2);
         let files = vec![crate::snapshot::FileDiff { path: "a.js".into(), bytes: 0, text: "+  danger(id);\n".into() }];
@@ -489,7 +498,7 @@ mod tests {
     #[test]
     fn mock_quotes_the_first_line_of_every_spec_document_and_one_invented_quote() {
         let prompt = "指示\n# 基準の文書（docs/a.md）\n\n# 要件A\n本文A\n\n# 基準の文書（docs/b.md # 認証）\n\n## 認証\n本文B\n\n# 基準の文書（貼り付けた要件（3文字））\n\nメモ\n\n```diff\ndiff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1,2 @@\n x\n+  danger(id);\n```\n";
-        let r = Mock.run(prompt).unwrap();
+        let r = Mock { lang: Lang::Ja }.run(prompt).unwrap();
         let f = crate::findings::parse(&r.text).unwrap();
         let quotes: Vec<&str> = f.iter().filter_map(|x| x.spec_quote.as_deref()).collect();
         assert_eq!(quotes, ["# 要件A", "## 認証", "メモ", "（モック）この一文は、どの設計書にも無い。"]);
@@ -499,14 +508,38 @@ mod tests {
     #[test]
     fn mock_adds_no_spec_findings_without_a_spec_document() {
         let prompt = "x\n```diff\ndiff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1,2 @@\n x\n+  danger(id);\n```\n";
-        let f = crate::findings::parse(&Mock.run(prompt).unwrap().text).unwrap();
+        let f = crate::findings::parse(&Mock { lang: Lang::Ja }.run(prompt).unwrap().text).unwrap();
         assert_eq!(f.len(), 2);
         assert!(f.iter().all(|x| x.spec_quote.is_none()));
     }
 
     #[test]
     fn mock_with_empty_diff_returns_no_findings() {
-        let r = Mock.run("```diff\n```\n").unwrap();
+        let r = Mock { lang: Lang::Ja }.run("```diff\n```\n").unwrap();
         assert!(crate::findings::parse(&r.text).unwrap().is_empty());
+    }
+
+    #[test]
+    fn english_errors_have_no_japanese_and_japanese_is_unchanged() {
+        let has_ja = |s: &str| s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c));
+        let cut = r#"{"model":"m","content":[{"type":"text","text":"x"}],"stop_reason":"max_tokens"}"#;
+        let refused = r#"{"model":"m","content":[{"type":"text","text":"x"}],"stop_reason":"refusal"}"#;
+        for (lang, expect_ja) in [(Lang::En, false), (Lang::Ja, true)] {
+            let errors = [
+                parse_anthropic(cut, 4096, "m", lang).unwrap_err(),
+                parse_anthropic(refused, 4096, "m", lang).unwrap_err(),
+                parse_anthropic("not json", 1, "m", lang).unwrap_err().replace("expected", "").replace("at line 1 column 1", ""),
+                parse_anthropic(r#"{"model":"m","content":[],"stop_reason":"end_turn"}"#, 1, "m", lang).unwrap_err(),
+                api_error(401, "{}", "k", lang),
+                api_error(500, "{\"error\":{\"message\":\"boom\"}}", "k", lang),
+            ];
+            for e in &errors {
+                assert_eq!(has_ja(e), expect_ja, "{lang:?}: {e}");
+            }
+        }
+        let api = AnthropicApi { lang: Lang::En, ..api_to("http://x".into()) };
+        assert!(!has_ja(&api.info().note) && !has_ja(&api.info().label));
+        assert!(!has_ja(&Mock { lang: Lang::En }.info().label) && !has_ja(&Mock { lang: Lang::En }.info().note));
+        assert!(api_error(401, "{}", "k", Lang::Ja).contains("キーが正しくないか"), "日本語の文は、変更前と同じ");
     }
 }

@@ -475,7 +475,7 @@ fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
 fn list_providers(state: tauri::State<'_, AppState>) -> Vec<ProviderInfo> {
     // 設定ファイルが壊れているときも、一覧は出す（理由は、設定画面の「LLM プロバイダ」に出る）
     let cfg = byok::load(&state.data_dir).unwrap_or_default();
-    provider::all(state.data_dir.clone(), cfg).iter().map(|p| p.info()).collect()
+    provider::all(state.data_dir.clone(), cfg, applang::get()).iter().map(|p| p.info()).collect()
 }
 
 /// 登録リポジトリの状態（設定の「リポジトリ」タブ）。読み取りだけ（`git rev-parse`）。
@@ -1253,7 +1253,7 @@ fn run_review_with_specs(
     let started = Instant::now();
     let (prompt, result, notes) = {
         let byok_cfg = byok::load(&data_dir)?;
-        let provider = provider::get_with(provider_id, data_dir.to_path_buf(), settings.llm_timeout(), byok_cfg)
+        let provider = provider::get_with(provider_id, data_dir.to_path_buf(), settings.llm_timeout(), byok_cfg, i18n::Lang::from_code(resolved_lang).unwrap_or_default())
             .ok_or_else(|| i18n::fill(tx().provider_missing, &[("id", &provider_id)]))?;
         provider_info = provider.info();
         // 差分に出ていない関連コードも見る観点（`<!-- related -->`）は、使用箇所を集めて、差分の前に添える

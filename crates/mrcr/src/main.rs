@@ -181,13 +181,9 @@ fn run_recipes_check(repo: &Path, lang: &str, only: Option<&str>, strict: bool, 
                 byok::Config { model: o.model.clone(), max_tokens: byok::DEFAULT_MAX_TOKENS },
                 std::time::Duration::from_secs(o.timeout),
                 Some(api_key),
-            ))
+            ).with_lang(lang))
         };
-        if lang == Lang::Ja {
-            eprintln!("{}", fill(t.ai_check, &[("model", &o.model.to_string())]));
-        } else {
-            eprintln!("Checking with AI (calls an external LLM ({}); charges apply; the recipe file text is sent)", o.model);
-        }
+        eprintln!("{}", fill(t.ai_check, &[("model", &o.model.to_string())]));
         // 数本ずつ同時に送る（観点どうしは独立）。モックは、返事の順番を固定するため、1 本ずつ
         let concurrency = if o.mock { 1 } else { 4 };
         let progress = |n: usize, total: usize, id: &str| eprintln!("[{n}/{total}] {id}");
@@ -583,7 +579,8 @@ fn run_review(args: ReviewArgs) -> i32 {
             },
             std::time::Duration::from_secs(args.timeout),
             Some(api_key),
-        );
+        )
+        .with_lang(Lang::from_code(&args.lang).unwrap_or_default());
         (Box::new(api), "anthropic-api".into(), "Anthropic API (CLI)".into())
     };
 
