@@ -490,6 +490,20 @@ pub struct MiscTexts {
     pub report_halted: &'static str,
 }
 
+/// 差分を「送らない」ファイルの理由（`snapshot.rs`。スナップショットに保存され、画面に出る）。
+pub struct ExcludeTexts {
+    pub lockfile: &'static str,
+    pub binary: &'static str,
+    pub newline_name: &'static str,
+    pub unreadable: &'static str,
+    pub symlink: &'static str,
+    pub empty: &'static str,
+    pub file_too_big: &'static str,
+    pub total_too_big: &'static str,
+    pub untracked_more_path: &'static str,
+    pub untracked_more_reason: &'static str,
+}
+
 /// エージェントの報告の取り込み・許可の印（`agent_report.rs`）の失敗。
 pub struct AgentReportTexts {
     pub save: &'static str,
@@ -977,6 +991,7 @@ pub struct Texts {
     pub hook: HookTexts,
     pub agent_report: AgentReportTexts,
     pub misc: MiscTexts,
+    pub exclude: ExcludeTexts,
     pub datadir: DatadirTexts,
     pub related: RelatedTexts,
     pub instr: InstructionsTexts,
@@ -1880,6 +1895,18 @@ pub static TEXTS_JA: Texts = Texts {
         no_base: "警告: データの置き場の基準（HOME など）が取れないので、一時フォルダ（{dir}）を使います。履歴・仕分けは、再起動や掃除で消えます。残したいときは、MRCR_DATA_DIR で置き場を指定してください。",
         lock_unsupported: "データの置き場の移しを行いません: ロックを試せませんでした（{why}）。いまある置き場を、そのまま使います。",
     },
+    exclude: ExcludeTexts {
+        lockfile: "ロックファイル",
+        binary: "バイナリ",
+        newline_name: "ファイル名に改行を含む",
+        unreadable: "読めない（{cause}）",
+        symlink: "シンボリックリンク（辿らない）",
+        empty: "空のファイル",
+        file_too_big: "1 ファイルの上限を超えた（{bytes} バイト > {max}）",
+        total_too_big: "合計の上限を超えた（上限 {max} バイト）",
+        untracked_more_path: "（他の未追跡 {n} 件）",
+        untracked_more_reason: "未追跡が多すぎる（先頭 {n} 件だけ取り込んだ）",
+    },
     misc: MiscTexts {
         total: "合計",
         linter: "リンター（LLM を使わない）",
@@ -2601,6 +2628,18 @@ pub static TEXTS_EN: Texts = Texts {
         move_failed: "The data folder could not be moved to the new location ({new}) ({e}). The old folder ({old}) will keep being used. It may differ from the data seen by `mrcr` (the command) on this Mac. The move is retried at every start.",
         no_base: "Warning: the base for the data folder (such as HOME) could not be determined, so a temporary folder ({dir}) is used. History and triage will be lost on restart or cleanup. To keep them, set the folder with MRCR_DATA_DIR.",
         lock_unsupported: "The data folder will not be moved: the lock could not be tried ({why}). The current folder is used as it is.",
+    },
+    exclude: ExcludeTexts {
+        lockfile: "Lockfile",
+        binary: "Binary file",
+        newline_name: "File name contains a newline",
+        unreadable: "Could not read ({cause})",
+        symlink: "Symbolic link (not followed)",
+        empty: "Empty file",
+        file_too_big: "Over the per-file limit ({bytes} bytes > {max})",
+        total_too_big: "Over the total limit ({max} bytes)",
+        untracked_more_path: "(other untracked: {n})",
+        untracked_more_reason: "Too many untracked files (only the first {n} were included)",
     },
     misc: MiscTexts {
         total: "Total",
@@ -3548,6 +3587,29 @@ mod builtin_recipe_tests {
             ("lock_unsupported", ja.lock_unsupported, en.lock_unsupported),
         ];
         assert_eq!(all.len(), 6);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+        }
+    }
+
+    #[test]
+    fn exclude_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().exclude, &Lang::En.texts().exclude);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("lockfile", ja.lockfile, en.lockfile),
+            ("binary", ja.binary, en.binary),
+            ("newline_name", ja.newline_name, en.newline_name),
+            ("unreadable", ja.unreadable, en.unreadable),
+            ("symlink", ja.symlink, en.symlink),
+            ("empty", ja.empty, en.empty),
+            ("file_too_big", ja.file_too_big, en.file_too_big),
+            ("total_too_big", ja.total_too_big, en.total_too_big),
+            ("untracked_more_path", ja.untracked_more_path, en.untracked_more_path),
+            ("untracked_more_reason", ja.untracked_more_reason, en.untracked_more_reason),
+        ];
+        assert_eq!(all.len(), 10);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");

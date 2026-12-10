@@ -36,7 +36,7 @@ const TABLE_FILES: &[&str] = &["crates/mrcr-core/src/i18n.rs", "app/src/locales.
 /// - 記録に保存される名前
 /// - 変えると既存の環境が壊れる目印（フックのファイルの目印）
 /// - 設定の項目の日本語の原文（英語は `locales.ts` にあり、別のテストが揃いを確かめる）
-/// - 画面に出る可能性があり、見直しを待つもの（`snapshot.rs` の除外の理由・基準の件名）
+/// - 画面に出る可能性があり、見直しを待つもの（`snapshot.rs` の基準の件名。除外の理由は表に移した）
 const ALLOWED: &[(&str, usize)] = &[
     // 開発者向けの診断（案内の表示に失敗したときの標準エラー）
     ("app/src-tauri/src/applock.rs", 1),
@@ -69,7 +69,7 @@ const ALLOWED: &[(&str, usize)] = &[
     // プロンプトの見出し・節の文
     ("crates/mrcr-core/src/related.rs", 6),
     // 除外の理由・基準の件名（画面に出る可能性があり、見直しを待つ）
-    ("crates/mrcr-core/src/snapshot.rs", 15),
+    ("crates/mrcr-core/src/snapshot.rs", 3),
     // 開発者向けの診断・保存される試験データ
     ("crates/mrcr-core/src/store.rs", 11),
     // CLI の --help の説明（日本語のままと決めた）

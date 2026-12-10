@@ -416,9 +416,9 @@ fn run_review(args: ReviewArgs) -> i32 {
         };
 
         let taken = if !args.since_last && args.commit.is_some() {
-            snapshot::take_commit(&repo_str, &snapshot::Limits::default(), &base_ref)
+            snapshot::take_commit(&repo_str, &snapshot::Limits::default().in_lang(Lang::from_code(&args.lang).unwrap_or_default()), &base_ref)
         } else {
-            snapshot::take_with_base(&repo_str, &snapshot::Limits::default(), Some(&base_ref))
+            snapshot::take_with_base(&repo_str, &snapshot::Limits::default().in_lang(Lang::from_code(&args.lang).unwrap_or_default()), Some(&base_ref))
         };
         let snap = match taken {
             Ok(s) => s,

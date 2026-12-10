@@ -98,6 +98,7 @@ impl Settings {
             max_total_bytes: self.max_total_bytes,
             max_untracked: self.max_untracked_files,
             lockfiles: self.ignored_lockfiles.clone(),
+            lang: Default::default(), // 呼び出し側が `.in_lang(..)` で、画面の言語にする
         }
     }
 
