@@ -202,7 +202,7 @@ fn candidates(dir: &Path, keys: &[String]) -> Result<(Vec<Candidate>, Vec<Proble
             Ok(Some(r)) => r,
             Ok(None) => continue, // 調べている間に、消えた
             Err(reason) => {
-                problems.push(Problem { review_id: id, reason });
+                problems.push(Problem { review_id: id, reason: reason.into_ja() }); // エージェント向けの出力は日本語で固定（範囲外）
                 continue;
             }
         };
@@ -334,7 +334,7 @@ pub(crate) fn get(dir: &Path, repo: &Path, review_id: Option<&str>, json: bool) 
     match review_id {
         Some(id) => {
             // ID を指定したら、走査の上限とは無関係に、そのレビューを直接読む。読めなければ、エラー。
-            let rec = store::try_get(dir, id)?.ok_or_else(|| format!("レビューが見つかりません: {id}"))?;
+            let rec = store::try_get(dir, id).map_err(|e| e.into_ja())?.ok_or_else(|| format!("レビューが見つかりません: {id}"))?;
             if !keys.contains(&rec.repo) {
                 return Err(format!("別のリポジトリのレビューです: {}", one_line(&rec.repo)));
             }

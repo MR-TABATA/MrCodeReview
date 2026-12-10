@@ -170,7 +170,7 @@ pub fn release(dir: &Path, review_id: &str, fix: &[usize], hold: &[usize], by: &
         return Err(format!("渡した人の名前が正しくありません: {by}"));
     }
     // 読めなかったこと（壊れている・DB の失敗）と、無いことを、区別する（原因を失わせない）。
-    let rec = store::try_get(dir, review_id)?.ok_or_else(|| format!("レビューが見つかりません: {review_id}"))?;
+    let rec = store::try_get(dir, review_id).map_err(crate::store::StoreError::into_ja)?.ok_or_else(|| format!("レビューが見つかりません: {review_id}"))?;
     let (r, _) = plan_release(&rec, None, fix, hold, by, now)?;
     write_release(dir, &r)?;
     Ok(r)
@@ -323,7 +323,7 @@ pub fn get(dir: &Path, review_id: &str) -> Result<Option<Handoff>, String> {
     }
     let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
     let Some(release) = read_release(&conn, review_id)? else { return Ok(None) };
-    let rec = store::try_get(dir, review_id)?.ok_or_else(|| format!("渡した記録はありますが、レビューが見つかりません: {review_id}"))?;
+    let rec = store::try_get(dir, review_id).map_err(crate::store::StoreError::into_ja)?.ok_or_else(|| format!("渡した記録はありますが、レビューが見つかりません: {review_id}"))?;
     let reports = agent_report::try_get_all_with_conn(&conn, review_id, rec.findings.len())?;
     handoff_view(&rec, &release, &reports).map(Some)
 }
@@ -594,7 +594,7 @@ pub fn ensure_release(dir: &Path, review_id: &str, fix: &[usize], hold: &[usize]
     if !valid_name(by) {
         return Err(format!("渡した人の名前が正しくありません: {by}"));
     }
-    let rec = store::try_get(dir, review_id)?.ok_or_else(|| format!("レビューが見つかりません: {review_id}"))?;
+    let rec = store::try_get(dir, review_id).map_err(crate::store::StoreError::into_ja)?.ok_or_else(|| format!("レビューが見つかりません: {review_id}"))?;
     let old = {
         let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
         read_release(&conn, review_id)? // 壊れていれば、ここで Err（上書きしない）

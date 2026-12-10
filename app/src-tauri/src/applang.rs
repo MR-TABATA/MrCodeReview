@@ -36,6 +36,11 @@ pub fn snapshot_framed(e: mrcr_core::snapshot::SnapshotError, frame: mrcr_core::
     e.framed(get(), frame)
 }
 
+/// 履歴（`store.rs`）の失敗を、アプリのいまの表示言語で文にする（画面へ返す境目で使う）。
+pub fn store_error(e: mrcr_core::store::StoreError) -> String {
+    e.message(get())
+}
+
 pub fn snapshot_error(e: mrcr_core::snapshot::SnapshotError) -> String {
     e.message(get())
 }

@@ -368,7 +368,7 @@ fn entry_of(conn: &rusqlite::Connection, rec: &ReviewRecord, n: usize, later: &H
 /// **読み取りに失敗したら、エラーを返し、出力を止める**（空のレポートや、「記録なし」だらけのレポートに見せない）。
 /// 壊れていて読めなかった記録は、飛ばして、その件数を、出力の「注意」に書く（黙って抜かない）。
 pub fn build(data_dir: &Path, o: &Options, app_name: &str, app_version: &str) -> Result<Report, String> {
-    let (pool, unreadable) = store::try_load_all(data_dir).map_err(|e| format!("レポートの元になる記録を読み取れませんでした。出力を止めました（{e}）"))?;
+    let (pool, unreadable) = store::try_load_all(data_dir).map_err(|e| format!("レポートの元になる記録を読み取れませんでした。出力を止めました（{}）", e.into_ja()))?; // report.rs を型にするときに外す
     // 「その後」は、選ばなかったレビューも含めて作る（選んだレビューの指摘が、あとのレビューで、どうなったか）。キーは、レビューの識別子なので、リポジトリで絞らなくてよい
     let all = &pool;
     let mut later: HashMap<(String, usize), Later> = HashMap::new();

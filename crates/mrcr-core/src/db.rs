@@ -150,7 +150,9 @@ pub enum DbError {
     Step { step: Step, cause: String },
     /// 新しい版のアプリが作ったデータベース
     NewerSchema { version: i64, supported: i64 },
-    /// `store.rs` など、まだ型にしていないモジュールの失敗（文のまま）
+    /// 履歴（`store.rs`）の失敗（以前のファイルを取り込む途中）
+    Store(Box<crate::store::StoreError>),
+    /// まだ型にしていないモジュールの失敗（文のまま）
     Other(String),
 }
 
@@ -186,6 +188,7 @@ impl DbError {
                 format!("{what}: {cause}")
             }
             DbError::NewerSchema { version, supported } => crate::i18n::fill(t.newer_schema, &[("version", &version.to_string()), ("supported", &supported.to_string())]),
+            DbError::Store(e) => e.message(lang),
             DbError::Other(s) => s.clone(),
         }
     }
@@ -359,7 +362,7 @@ fn import_legacy(conn: &Connection, dir: &Path) -> Result<(), DbError> {
         let tx = conn.unchecked_transaction().map_err(e(Step::ImportBegin))?;
         if let Ok(text) = std::fs::read_to_string(&jsonl) {
             for rec in text.lines().filter_map(|l| serde_json::from_str::<ReviewRecord>(l).ok()) {
-                crate::store::insert(&tx, &rec, true)?;
+                crate::store::insert(&tx, &rec, true).map_err(|e| DbError::Store(Box::new(e)))?;
             }
         }
         if let Ok(text) = std::fs::read_to_string(&triage_json) {

@@ -323,7 +323,7 @@ fn resolve_target_repo(data_dir: &Path, raw_repo: &Path, lang: &str) -> Result<P
 
     // パス区切りを含まない単一の名前の場合のみ、履歴からフォルダ名として検索
     let name_str = raw_str.as_ref();
-    let matches = store::find_repos_by_name(data_dir, name_str).map_err(|e| (format!("エラー: 履歴の検索に失敗しました: {e}"), 2))?;
+    let matches = store::find_repos_by_name(data_dir, name_str).map_err(|e| (format!("エラー: 履歴の検索に失敗しました: {}", e.into_ja()), 2))?; // main.rs の枠を型にするときに外す;
 
     if matches.len() > 1 {
         let mut msg = format!("エラー: リポジトリ名 '{name_str}' に該当する履歴が複数見つかりました:\n");
@@ -403,7 +403,7 @@ fn run_review(args: ReviewArgs) -> i32 {
                     }
                 }
                 Err(e) => {
-                    eprintln!("エラー: 履歴の読み込みに失敗しました: {e}");
+                    eprintln!("エラー: 履歴の読み込みに失敗しました: {}", e.into_ja()); // main.rs の枠を型にするときに外す
                     return 2;
                 }
             }
@@ -738,7 +738,7 @@ fn run_review(args: ReviewArgs) -> i32 {
             };
 
             if let Err(e) = store::append(&data_dir, &rec) {
-                eprintln!("警告: SQLite への履歴保存に失敗しました: {e}");
+                eprintln!("警告: SQLite への履歴保存に失敗しました: {}", e.into_ja()); // main.rs の枠を型にするときに外す
             }
         }
 

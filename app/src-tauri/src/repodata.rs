@@ -139,7 +139,7 @@ fn count(conn: &Connection, key: &str) -> Result<RepoData, String> {
         findings: n("SELECT COALESCE(SUM(findings_count), 0) FROM reviews WHERE repo = ?1")?,
         triaged: n(&format!("SELECT COUNT(*) FROM triage WHERE review_id IN {IDS}"))?,
         memos: n(&format!("SELECT COUNT(*) FROM finding_note WHERE memo <> '' AND review_id IN {IDS}"))?,
-        open: store::open_count(conn, key)?,
+        open: store::open_count(conn, key).map_err(store::StoreError::into_ja)?, // repodata.rs を型にするときに外す
         last_at: n("SELECT COALESCE(MAX(created_at), 0) FROM reviews WHERE repo = ?1")? as u64,
     })
 }
@@ -184,7 +184,7 @@ fn counts_for(conn: &Connection, keys: &[String]) -> Result<HashMap<String, Repo
     }))?;
     // 「未」の数は、履歴のあるリポジトリだけ、まとめて数える（リポジトリごとに問い合わせない）
     let with_history: Vec<String> = by.iter().filter(|(_, v)| v.0 > 0).map(|(k, _)| k.clone()).collect();
-    let open_by = store::open_counts(conn, &with_history)?;
+    let open_by = store::open_counts(conn, &with_history).map_err(store::StoreError::into_ja)?; // repodata.rs を型にするときに外す
     for (k, (reviews, findings, triaged, memos)) in by {
         let open = open_by.get(&k).copied().unwrap_or(0);
         let last_at = last.get(&k).copied().unwrap_or(0);

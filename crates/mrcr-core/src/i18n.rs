@@ -266,6 +266,25 @@ pub fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
     out
 }
 
+/// 履歴（`store.rs`）のエラー文。`{cause}` などのプレースホルダは `fill` で埋める。
+pub struct StoreTexts {
+    pub write_history: &'static str,
+    pub write_history_range: &'static str,
+    pub write_history_no_date: &'static str,
+    pub seq_too_big: &'static str,
+    pub read_history: &'static str,
+    pub record_unreadable: &'static str,
+    pub review_unreadable: &'static str,
+    pub read_history_record: &'static str,
+    pub read_history_short: &'static str,
+    pub count_triage: &'static str,
+    pub delete_begin: &'static str,
+    pub delete_table: &'static str,
+    pub delete_handoff_mark: &'static str,
+    pub delete_review: &'static str,
+    pub delete_commit: &'static str,
+}
+
 /// データベース（`db.rs`）のエラー文。「何をしていたか」の言葉。原因（SQLite・OS の文）は、そのまま続ける。
 pub struct DbTexts {
     pub create_dir: &'static str,
@@ -512,6 +531,7 @@ pub struct Texts {
     pub repos: ReposTexts,
     pub snapshot: SnapshotTexts,
     pub db: DbTexts,
+    pub store: StoreTexts,
     pub cli: CliTexts,
 }
 
@@ -1191,6 +1211,23 @@ pub static TEXTS_JA: Texts = Texts {
         ("方法", 16.0),
         ("そのときの HEAD", 16.0),
     ],
+    store: StoreTexts {
+        write_history: "履歴に書けない: {cause}",
+        write_history_range: "履歴に書けない: 作成時刻が範囲外です（{created_at}）",
+        write_history_no_date: "履歴に書けない: 作成時刻（{created}）から日付を決められません",
+        seq_too_big: "連番が大きすぎます",
+        read_history: "履歴を読み取れません: {cause}",
+        record_unreadable: "レビューの記録を読めません（{id}）: {cause}",
+        review_unreadable: "レビューを読み取れません（{id}）: {cause}",
+        read_history_record: "履歴の記録を読めません: {cause}",
+        read_history_short: "履歴を読めません: {cause}",
+        count_triage: "仕分けを数えられません: {cause}",
+        delete_begin: "削除を始められません: {cause}",
+        delete_table: "{table} を消せません: {cause}",
+        delete_handoff_mark: "渡した記録を消せません: {cause}",
+        delete_review: "履歴を消せません: {cause}",
+        delete_commit: "削除を確定できません: {cause}",
+    },
     db: DbTexts {
         create_dir: "保存先を作れない",
         open: "データベースを開けない",
@@ -1507,6 +1544,23 @@ pub static TEXTS_EN: Texts = Texts {
         ("Method", 16.0),
         ("HEAD at time", 16.0),
     ],
+    store: StoreTexts {
+        write_history: "Cannot write to the history: {cause}",
+        write_history_range: "Cannot write to the history: the creation time is out of range ({created_at})",
+        write_history_no_date: "Cannot write to the history: the date cannot be worked out from the creation time ({created})",
+        seq_too_big: "The sequence number is too large",
+        read_history: "Cannot read the history: {cause}",
+        record_unreadable: "Cannot read the review record ({id}): {cause}",
+        review_unreadable: "Cannot read the review ({id}): {cause}",
+        read_history_record: "Cannot read a history record: {cause}",
+        read_history_short: "Cannot read the history: {cause}",
+        count_triage: "Cannot count the triage states: {cause}",
+        delete_begin: "Cannot start the deletion: {cause}",
+        delete_table: "Cannot delete from {table}: {cause}",
+        delete_handoff_mark: "Cannot delete the handoff record: {cause}",
+        delete_review: "Cannot delete the history: {cause}",
+        delete_commit: "Cannot commit the deletion: {cause}",
+    },
     db: DbTexts {
         create_dir: "Cannot create the data folder",
         open: "Cannot open the database",

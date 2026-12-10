@@ -131,7 +131,7 @@ struct ReviewCountsRow {
 
 #[tauri::command]
 fn review_counts(state: tauri::State<'_, AppState>, ids: Vec<String>) -> Result<Vec<ReviewCountsRow>, String> {
-    Ok(store::counts_for(&state.data_dir, &ids)?.into_iter().map(|(id, findings, counts)| ReviewCountsRow { id, findings, counts }).collect())
+    Ok(store::counts_for(&state.data_dir, &ids).map_err(applang::store_error)?.into_iter().map(|(id, findings, counts)| ReviewCountsRow { id, findings, counts }).collect())
 }
 
 /// 指摘 `count` 件ぶんの、エージェントの報告だけを読む（レビュー本体〈プロンプト・差分・応答〉を読まない軽い版）。
@@ -375,7 +375,7 @@ async fn usage_summary(state: tauri::State<'_, AppState>, since_ms: Option<u64>)
     // 期間で絞り、必要な列だけを読む。重い読み取りは、ほかのコマンドを待たせないよう、別のスレッドで行う
     tauri::async_runtime::spawn_blocking(move || {
         // 読み取りに失敗したら、ゼロに見せず、エラーを返す。読めなかった記録は、件数を添える
-        let (rows, unreadable) = store::usage_rows(&data_dir, since_ms).map_err(|e| format!("トークン使用量の元になる記録を読み取れませんでした（{e}）"))?;
+        let (rows, unreadable) = store::usage_rows(&data_dir, since_ms).map_err(|e| format!("トークン使用量の元になる記録を読み取れませんでした（{}）", e.into_ja()))?; // lib.rs の枠を型にするときに外す;
         let mut s = usage::summarize_slim(&rows, since_ms);
         s.unreadable = unreadable;
         Ok(s)
@@ -773,7 +773,7 @@ fn list_bases_checked(data_dir: &Path, repo: &str) -> Result<Vec<snapshot::BaseO
         Ok(top) => match store::last_review(data_dir, &top) {
             Ok(l) => l,
             Err(e) => {
-                eprintln!("前回のレビューを読めません（「前回のレビューの続き」は出しません）: {e}");
+                eprintln!("前回のレビューを読めません（「前回のレビューの続き」は出しません）: {}", e.into_ja());
                 None
             }
         },
@@ -1348,7 +1348,7 @@ fn run_review_with_specs(
         Err(e) => rec.error = Some(e),
     }
     // 失敗した実行も、送った内容ごと残す。
-    store::append_numbered(data_dir, &mut rec)?;
+    store::append_numbered(data_dir, &mut rec).map_err(applang::store_error)?;
     // 引き継いだ仕分け、および初期仕分けを、このレビューの初期値にする
     let states_with_source: Vec<(String, &str)> = inherited.iter().cloned().zip(triage_sources).collect();
     triage::put_with_sources(data_dir, &rec.id, &states_with_source)?;
@@ -1458,7 +1458,7 @@ fn set_triage(state: tauri::State<'_, AppState>, id: String, index: usize, statu
 #[tauri::command]
 async fn delete_reviews(state: tauri::State<'_, AppState>, ids: Vec<String>) -> Result<usize, String> {
     let data_dir = state.data_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || store::delete_reviews(&data_dir, &ids)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || store::delete_reviews(&data_dir, &ids).map_err(applang::store_error)).await.map_err(|e| e.to_string())?
 }
 
 /// 指摘 1 件の、対応メモを書く（空にすると、メモだけを消す）。
