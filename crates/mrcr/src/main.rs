@@ -95,12 +95,12 @@ pub fn normalize_recipe_id(id: &str) -> &str {
 fn main() {
     let cli = Cli::parse();
     if let Some(shell_str) = cli.completions {
-        print_completions(&shell_str);
+        print_completions(&shell_str, Lang::from_code(&cli.review.lang).unwrap_or_default());
         std::process::exit(0);
     }
     let code = match cli.command {
         Some(Commands::Completions { shell }) => {
-            print_completions(&shell);
+            print_completions(&shell, Lang::from_code(&cli.review.lang).unwrap_or_default());
             0
         }
         Some(Commands::Recipes(a)) => match a.action {
@@ -121,7 +121,7 @@ fn main() {
     std::process::exit(code);
 }
 
-fn print_completions(shell_str: &str) {
+fn print_completions(shell_str: &str, lang: Lang) {
     let shell = match shell_str.to_lowercase().as_str() {
         "bash" => Shell::Bash,
         "zsh" => Shell::Zsh,
@@ -129,7 +129,7 @@ fn print_completions(shell_str: &str) {
         "powershell" | "pwsh" => Shell::PowerShell,
         "elvish" => Shell::Elvish,
         other => {
-            eprintln!("未対応のシェルです: {other} (対応: bash, zsh, fish, powershell, elvish)");
+            eprintln!("{}", fill(lang.texts().misc.unsupported_shell, &[("other", other)]));
             std::process::exit(1);
         }
     };

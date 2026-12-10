@@ -483,6 +483,7 @@ pub struct MiscTexts {
     pub lock_unsupported: &'static str,
     pub already_title: &'static str,
     pub already_message: &'static str,
+    pub unsupported_shell: &'static str,
     pub xlsx_cut: &'static str,
     pub xlsx_fail: &'static str,
     pub report_entry: &'static str,
@@ -1887,6 +1888,7 @@ pub static TEXTS_JA: Texts = Texts {
         lock_unsupported: "同時起動を防げませんでした（{reason}）。MrCodeReview を、同時に開かないでください。",
         already_title: "すでに起動しています",
         already_message: "もう一つの MrCodeReview が、動いています。そちらを使うか、終了してから、開いてください。",
+        unsupported_shell: "未対応のシェルです: {other} (対応: bash, zsh, fish, powershell, elvish)",
         xlsx_cut: "…（長いので、ここで切りました）",
         xlsx_fail: "Excel のファイルを作れません: {e}",
         report_entry: "レビュー {id} の記録を読み取れません: {e}",
@@ -2608,6 +2610,7 @@ pub static TEXTS_EN: Texts = Texts {
         lock_unsupported: "Could not prevent simultaneous launches ({reason}). Do not open MrCodeReview more than once at the same time.",
         already_title: "Already running",
         already_message: "Another MrCodeReview is running. Use that one, or quit it before opening this one.",
+        unsupported_shell: "Unsupported shell: {other} (supported: bash, zsh, fish, powershell, elvish)",
         xlsx_cut: "… (cut here because it is too long)",
         xlsx_fail: "Cannot create the Excel file: {e}",
         report_entry: "Cannot read the record of review {id}: {e}",
@@ -3563,12 +3566,13 @@ mod builtin_recipe_tests {
             ("lock_unsupported", ja.lock_unsupported, en.lock_unsupported),
             ("already_title", ja.already_title, en.already_title),
             ("already_message", ja.already_message, en.already_message),
+            ("unsupported_shell", ja.unsupported_shell, en.unsupported_shell),
             ("xlsx_cut", ja.xlsx_cut, en.xlsx_cut),
             ("xlsx_fail", ja.xlsx_fail, en.xlsx_fail),
             ("report_entry", ja.report_entry, en.report_entry),
             ("report_halted", ja.report_halted, en.report_halted),
         ];
-        assert_eq!(all.len(), 11);
+        assert_eq!(all.len(), 12);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
