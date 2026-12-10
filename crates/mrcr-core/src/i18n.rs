@@ -370,6 +370,27 @@ pub struct ProviderTexts {
     pub mock_note: &'static str,
 }
 
+/// 基準の文書（`spec.rs`）の失敗と表示名。
+pub struct SpecTexts {
+    pub empty: &'static str,
+    pub too_long: &'static str,
+    pub not_relative: &'static str,
+    pub parent_dir: &'static str,
+    pub resolve_repo: &'static str,
+    pub file_not_found: &'static str,
+    pub symlink_outside: &'static str,
+    pub heading_not_found: &'static str,
+    pub bad_ext: &'static str,
+    pub read_failed: &'static str,
+    pub too_many: &'static str,
+    pub total_too_long: &'static str,
+    pub breakdown_item: &'static str,
+    pub breakdown_sep: &'static str,
+    pub stdin_once: &'static str,
+    pub stdin_read: &'static str,
+    pub stdin_name: &'static str,
+}
+
 /// Git フック（`mrcr hook`・`crates/mrcr/src/hook_cmd.rs`）の出力と、`hooks.log` に残す文。
 pub struct HookTexts {
     pub st_repo: &'static str,
@@ -843,6 +864,7 @@ pub struct Texts {
     pub app: AppTexts,
     pub run: RunTexts,
     pub hook: HookTexts,
+    pub spec: SpecTexts,
     pub provider: ProviderTexts,
     pub conv: ConventionsTexts,
     pub trust: TrustTexts,
@@ -1650,6 +1672,25 @@ pub static TEXTS_JA: Texts = Texts {
         mock_label: "モック（偽の応答・外へ送らない）",
         mock_note: "画面の試験用。差分の最初の追加行を引用した指摘 1 件と、差分に無い行を引用した指摘 1 件（根拠不一致の見本）を返す。設計書（基準の文書）を渡したときは、各文書の最初の行を引用した指摘を 1 件ずつと、どの文書にも無い引用の指摘 1 件も返す。トークンは文字数からの偽の値。",
     },
+    spec: SpecTexts {
+        empty: "基準の文書が空です",
+        too_long: "基準の文書の文字数（{n} 文字）が上限（{max} 文字）を超えています。対象の節（見出し）を絞り込むか、不要な記述を削ってください。",
+        not_relative: "リポジトリからの相対パスを指定してください",
+        parent_dir: "リポジトリの外を指すパス（..）は指定できません",
+        resolve_repo: "リポジトリのパスを解決できません: {cause}",
+        file_not_found: "指定されたファイルが見つかりません: {cause}",
+        symlink_outside: "リポジトリ外へのシンボリックリンクは指定できません",
+        heading_not_found: "指定された見出し「{title}」が見つかりません",
+        bad_ext: "基準の文書は .md または .txt のみ対応しています",
+        read_failed: "基準文書を読み込めません: {path}: {cause}",
+        too_many: "基準の文書が多すぎます（{n} 件）。上限は {max} 件です。必要なものに絞ってください。",
+        total_too_long: "基準の文書の合計の文字数（{total} 文字）が上限（{max} 文字）を超えています（{breakdown}）。対象の節（見出し）を絞り込むか、文書を減らしてください。",
+        breakdown_item: "{name}: {n} 文字",
+        breakdown_sep: "、",
+        stdin_once: "標準入力（--spec -）は 1 回までです",
+        stdin_read: "標準入力からの読み込みに失敗しました: {cause}",
+        stdin_name: "標準入力の要件（{count}文字）",
+    },
     hook: HookTexts {
         st_repo: "リポジトリ: {repo}",
         st_setting: "設定: {state}（観点: {recipes}）",
@@ -2259,6 +2300,25 @@ pub static TEXTS_EN: Texts = Texts {
         connect_failed: "Could not connect to the API (check the {secs} second timeout and the network): {t}",
         mock_label: "Mock (fake responses, nothing is sent out)",
         mock_note: "For testing the screen. Returns one finding that quotes the first added line of the diff and one that quotes a line that is not in the diff (a sample of an evidence mismatch). When reference documents (design documents) are given, it also returns one finding per document that quotes the document's first line, and one finding whose quote is in none of the documents. Tokens are fake values derived from the character count.",
+    },
+    spec: SpecTexts {
+        empty: "The reference document is empty",
+        too_long: "The reference document ({n} characters) exceeds the limit ({max} characters). Narrow it down to a section (heading) or remove unneeded text.",
+        not_relative: "Specify a path relative to the repository",
+        parent_dir: "A path that points outside the repository (..) cannot be specified",
+        resolve_repo: "Cannot resolve the repository path: {cause}",
+        file_not_found: "The specified file was not found: {cause}",
+        symlink_outside: "A symbolic link to outside the repository cannot be specified",
+        heading_not_found: "The specified heading \"{title}\" was not found",
+        bad_ext: "Reference documents support only .md or .txt",
+        read_failed: "Cannot read the reference document: {path}: {cause}",
+        too_many: "Too many reference documents ({n}). The limit is {max}. Narrow them down to what you need.",
+        total_too_long: "The total number of characters in the reference documents ({total}) exceeds the limit ({max}) ({breakdown}). Narrow them down to sections (headings) or use fewer documents.",
+        breakdown_item: "{name}: {n} characters",
+        breakdown_sep: ", ",
+        stdin_once: "Standard input (--spec -) can be used only once",
+        stdin_read: "Failed to read from standard input: {cause}",
+        stdin_name: "Requirements from standard input ({count} characters)",
     },
     hook: HookTexts {
         st_repo: "Repository: {repo}",
@@ -3003,6 +3063,38 @@ mod builtin_recipe_tests {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
             assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+        }
+    }
+
+    #[test]
+    fn spec_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().spec, &Lang::En.texts().spec);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("empty", ja.empty, en.empty),
+            ("too_long", ja.too_long, en.too_long),
+            ("not_relative", ja.not_relative, en.not_relative),
+            ("parent_dir", ja.parent_dir, en.parent_dir),
+            ("resolve_repo", ja.resolve_repo, en.resolve_repo),
+            ("file_not_found", ja.file_not_found, en.file_not_found),
+            ("symlink_outside", ja.symlink_outside, en.symlink_outside),
+            ("heading_not_found", ja.heading_not_found, en.heading_not_found),
+            ("bad_ext", ja.bad_ext, en.bad_ext),
+            ("read_failed", ja.read_failed, en.read_failed),
+            ("too_many", ja.too_many, en.too_many),
+            ("total_too_long", ja.total_too_long, en.total_too_long),
+            ("breakdown_item", ja.breakdown_item, en.breakdown_item),
+            ("breakdown_sep", ja.breakdown_sep, en.breakdown_sep),
+            ("stdin_once", ja.stdin_once, en.stdin_once),
+            ("stdin_read", ja.stdin_read, en.stdin_read),
+            ("stdin_name", ja.stdin_name, en.stdin_name),
+        ];
+        assert_eq!(all.len(), 17);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+            if name != "breakdown_sep" {
+                assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            }
         }
     }
 }

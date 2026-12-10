@@ -901,7 +901,7 @@ async fn list_spec_sections(
     tauri::async_runtime::spawn_blocking(move || {
         repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
         let top = snapshot::toplevel(&repo).map_err(applang::snapshot_error)?;
-        let safe_path = spec::safe_repo_relative_path(Path::new(&top), Path::new(&rel_path))?;
+        let safe_path = spec::safe_repo_relative_path(Path::new(&top), Path::new(&rel_path)).map_err(applang::spec_error)?;
         if !spec::is_supported_spec_extension(&safe_path) {
             return Err(tx().spec_ext.into());
         }
@@ -950,7 +950,7 @@ fn build_spec_context(repo_root: &Path, param: &SpecParam) -> Result<spec::SpecC
             if rel.is_empty() {
                 return Err(tx().spec_path_missing.into());
             }
-            let safe_path = spec::safe_repo_relative_path(repo_root, Path::new(rel))?;
+            let safe_path = spec::safe_repo_relative_path(repo_root, Path::new(rel)).map_err(applang::spec_error)?;
             if !spec::is_supported_spec_extension(&safe_path) {
                 return Err(tx().spec_ext.into());
             }
@@ -958,7 +958,7 @@ fn build_spec_context(repo_root: &Path, param: &SpecParam) -> Result<spec::SpecC
                 .map_err(|e| i18n::fill(tx().spec_read_failed, &[("path", &safe_path.display().to_string()), ("e", &e.to_string())]))?;
             let (content, display_name) = match param.section.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 Some(sec) => {
-                    let sec_text = spec::extract_section_content(&full_text, sec)?;
+                    let sec_text = spec::extract_section_content(&full_text, sec).map_err(applang::spec_error)?;
                     (sec_text, format!("{rel} # {sec}"))
                 }
                 None => (full_text, rel.to_string()),
@@ -971,6 +971,7 @@ fn build_spec_context(repo_root: &Path, param: &SpecParam) -> Result<spec::SpecC
                 display_name,
                 content,
             )
+            .map_err(applang::spec_error)
         }
         "paste" => {
             let text = param.paste_text.as_deref().unwrap_or("").trim().to_string();
@@ -984,6 +985,7 @@ fn build_spec_context(repo_root: &Path, param: &SpecParam) -> Result<spec::SpecC
                 display_name,
                 text,
             )
+            .map_err(applang::spec_error)
         }
         other => Err(i18n::fill(tx().spec_kind_unknown, &[("other", &other)])),
     }
@@ -1003,7 +1005,7 @@ fn build_spec_set(repo_root: &Path, params: &[SpecParam]) -> Result<Vec<spec::Sp
                 let rel = p.file_path.as_deref().unwrap_or("").trim();
                 if !rel.is_empty() {
                     let section = p.section.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-                    let key = (spec::safe_repo_relative_path(repo_root, Path::new(rel))?, section);
+                    let key = (spec::safe_repo_relative_path(repo_root, Path::new(rel)).map_err(applang::spec_error)?, section);
                     if seen.contains(&key) {
                         continue;
                     }
@@ -1020,7 +1022,7 @@ fn build_spec_set(repo_root: &Path, params: &[SpecParam]) -> Result<Vec<spec::Sp
         }
         out.push(build_spec_context(repo_root, p)?);
     }
-    spec::check_spec_set(&out)?;
+    spec::check_spec_set(&out).map_err(applang::spec_error)?;
     Ok(out)
 }
 
@@ -1236,9 +1238,9 @@ fn run_review_with_specs(
         if let Some(why) = gate.conventions_blocked(applang::get()) {
             return Err(i18n::fill(tx().recipe_cannot_run, &[("id", &recipe_id), ("why", &why)]));
         }
-        let mut all = mrcr_core::conventions::contexts(&gate.conv)?;
+        let mut all = mrcr_core::conventions::contexts(&gate.conv).map_err(applang::spec_error)?;
         all.extend(spec_ctxs);
-        mrcr_core::spec::check_spec_set(&all)?;
+        mrcr_core::spec::check_spec_set(&all).map_err(applang::spec_error)?;
         spec_ctxs = all;
     }
     if spec_ctxs.is_empty() && recipe.needs_spec {

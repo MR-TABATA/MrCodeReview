@@ -539,7 +539,7 @@ fn run_review(args: ReviewArgs) -> i32 {
                 match mrcr_core::conventions::contexts(&gate.conv) {
                     Ok(v) => v,
                     Err(e) => {
-                        eprintln!("{}", fill(t.err_recipe, &[("id", mrcr_core::conventions::RECIPE_ID), ("e", &e.to_string())]));
+                        eprintln!("{}", fill(t.err_recipe, &[("id", mrcr_core::conventions::RECIPE_ID), ("e", &e.message(Lang::from_code(&args.lang).unwrap_or_default()))]));
                         return 2;
                     }
                 }
@@ -597,10 +597,10 @@ fn run_review(args: ReviewArgs) -> i32 {
             let mut buf = String::new();
             std::io::stdin().read_to_string(&mut buf).map(|_| buf).map_err(|e| e.to_string())
         };
-        match mrcr_core::spec::load_spec_set(&repo_path, &args.spec, &mut read_stdin) {
+        match mrcr_core::spec::load_spec_set(&repo_path, &args.spec, &mut read_stdin, Lang::from_code(&args.lang).unwrap_or_default()) {
             Ok(v) => v,
             Err(e) => {
-                eprintln!("{}", fill(t.err_plain, &[("e", &e.to_string())]));
+                eprintln!("{}", fill(t.err_plain, &[("e", &e.message(Lang::from_code(&args.lang).unwrap_or_default()))]));
                 return 2;
             }
         }
@@ -613,7 +613,7 @@ fn run_review(args: ReviewArgs) -> i32 {
         ) {
             Ok(ctx) => vec![ctx],
             Err(e) => {
-                eprintln!("{}", fill(t.err_plain, &[("e", &e.to_string())]));
+                eprintln!("{}", fill(t.err_plain, &[("e", &e.message(Lang::from_code(&args.lang).unwrap_or_default()))]));
                 return 2;
             }
         }
@@ -649,7 +649,7 @@ fn run_review(args: ReviewArgs) -> i32 {
             let mut all = conv_ctxs.clone();
             all.extend(shared_spec_ctxs.iter().cloned());
             if let Err(e) = mrcr_core::spec::check_spec_set(&all) {
-                eprintln!("{}", fill(t.err_recipe, &[("id", &r.id), ("e", &e.to_string())]));
+                eprintln!("{}", fill(t.err_recipe, &[("id", &r.id), ("e", &e.message(Lang::from_code(&args.lang).unwrap_or_default()))]));
                 return 2;
             }
             all

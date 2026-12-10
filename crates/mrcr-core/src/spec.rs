@@ -6,6 +6,7 @@
 //! - 大きさの上限超過時はサイレント切り捨てを禁止し、明確なエラーで中断
 //! - spec_quote の原文完全一致照合によるハルシネーション排除
 
+use crate::i18n::{fill, Lang};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
@@ -34,6 +35,55 @@ pub enum SpecSource {
     },
 }
 
+/// 基準の文書の失敗。表示の言語は、画面に出す直前（`message`）で決める。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpecError {
+    Empty,
+    TooLong { n: usize, max: usize },
+    NotRelative,
+    ParentDir,
+    ResolveRepo { cause: String },
+    FileNotFound { cause: String },
+    SymlinkOutside,
+    HeadingNotFound { title: String },
+    BadExt,
+    ReadFailed { path: String, cause: String },
+    TooMany { n: usize, max: usize },
+    TotalTooLong { total: usize, max: usize, breakdown: Vec<(String, usize)> },
+    StdinOnce,
+    StdinRead { cause: String },
+}
+
+impl SpecError {
+    pub fn message(&self, lang: Lang) -> String {
+        let t = &lang.texts().spec;
+        match self {
+            SpecError::Empty => t.empty.to_string(),
+            SpecError::TooLong { n, max } => fill(t.too_long, &[("n", &n.to_string()), ("max", &max.to_string())]),
+            SpecError::NotRelative => t.not_relative.to_string(),
+            SpecError::ParentDir => t.parent_dir.to_string(),
+            SpecError::ResolveRepo { cause } => fill(t.resolve_repo, &[("cause", cause)]),
+            SpecError::FileNotFound { cause } => fill(t.file_not_found, &[("cause", cause)]),
+            SpecError::SymlinkOutside => t.symlink_outside.to_string(),
+            SpecError::HeadingNotFound { title } => fill(t.heading_not_found, &[("title", title)]),
+            SpecError::BadExt => t.bad_ext.to_string(),
+            SpecError::ReadFailed { path, cause } => fill(t.read_failed, &[("path", path), ("cause", cause)]),
+            SpecError::TooMany { n, max } => fill(t.too_many, &[("n", &n.to_string()), ("max", &max.to_string())]),
+            SpecError::TotalTooLong { total, max, breakdown } => {
+                let b = breakdown.iter().map(|(name, n)| fill(t.breakdown_item, &[("name", name), ("n", &n.to_string())])).collect::<Vec<_>>().join(t.breakdown_sep);
+                fill(t.total_too_long, &[("total", &total.to_string()), ("max", &max.to_string()), ("breakdown", &b)])
+            }
+            SpecError::StdinOnce => t.stdin_once.to_string(),
+            SpecError::StdinRead { cause } => fill(t.stdin_read, &[("cause", cause)]),
+        }
+    }
+
+    /// 日本語で文にする。呼び出し元をまだ型にしていない所だけで使う（`grep into_ja`）。
+    pub fn into_ja(self) -> String {
+        self.message(Lang::Ja)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SpecContext {
     pub source: SpecSource,
@@ -44,17 +94,14 @@ pub struct SpecContext {
 }
 
 impl SpecContext {
-    pub fn new(source: SpecSource, display_name: String, content: String) -> Result<Self, String> {
+    pub fn new(source: SpecSource, display_name: String, content: String) -> Result<Self, SpecError> {
         let trimmed = content.trim().to_string();
         if trimmed.is_empty() {
-            return Err("基準の文書が空です".into());
+            return Err(SpecError::Empty);
         }
         let char_count = trimmed.chars().count();
         if char_count > MAX_SPEC_CHARS {
-            return Err(format!(
-                "基準の文書の文字数（{} 文字）が上限（{} 文字）を超えています。対象の節（見出し）を絞り込むか、不要な記述を削ってください。",
-                char_count, MAX_SPEC_CHARS
-            ));
+            return Err(SpecError::TooLong { n: char_count, max: MAX_SPEC_CHARS });
         }
         let hash = fnv1a64(&trimmed);
         Ok(Self {
@@ -79,25 +126,25 @@ pub fn fnv1a64(text: &str) -> u64 {
 
 /// リポジトリ内の相対パスを安全に解決する。
 /// `..` や絶対パス、シンボリックリンク等によるリポジトリ境界外への脱出を拒絶する。
-pub fn safe_repo_relative_path(repo_root: &Path, rel_path: &Path) -> Result<PathBuf, String> {
+pub fn safe_repo_relative_path(repo_root: &Path, rel_path: &Path) -> Result<PathBuf, SpecError> {
     if rel_path.is_absolute() {
-        return Err("リポジトリからの相対パスを指定してください".into());
+        return Err(SpecError::NotRelative);
     }
     for c in rel_path.components() {
         if matches!(c, Component::ParentDir) {
-            return Err("リポジトリの外を指すパス（..）は指定できません".into());
+            return Err(SpecError::ParentDir);
         }
     }
     let canonical_root = repo_root
         .canonicalize()
-        .map_err(|e| format!("リポジトリのパスを解決できません: {e}"))?;
+        .map_err(|e| SpecError::ResolveRepo { cause: e.to_string() })?;
     let target = repo_root.join(rel_path);
     let canonical_target = target
         .canonicalize()
-        .map_err(|e| format!("指定されたファイルが見つかりません: {e}"))?;
+        .map_err(|e| SpecError::FileNotFound { cause: e.to_string() })?;
 
     if !canonical_target.starts_with(&canonical_root) {
-        return Err("リポジトリ外へのシンボリックリンクは指定できません".into());
+        return Err(SpecError::SymlinkOutside);
     }
     Ok(canonical_target)
 }
@@ -155,7 +202,7 @@ pub fn parse_markdown_sections(text: &str) -> Vec<SectionMeta> {
 
 /// Markdown の中から特定の見出し（節）の本文を抽出する。
 /// 次の同レベルまたは上位の見出しが現れるまでをその節の内容とする。
-pub fn extract_section_content(text: &str, heading_title: &str) -> Result<String, String> {
+pub fn extract_section_content(text: &str, heading_title: &str) -> Result<String, SpecError> {
     let lines: Vec<&str> = text.lines().collect();
     let sections = parse_markdown_sections(text);
 
@@ -167,7 +214,7 @@ pub fn extract_section_content(text: &str, heading_title: &str) -> Result<String
                 .iter()
                 .position(|s| s.title.starts_with(heading_title))
         })
-        .ok_or_else(|| format!("指定された見出し「{heading_title}」が見つかりません"))?;
+        .ok_or_else(|| SpecError::HeadingNotFound { title: heading_title.to_string() })?;
 
     let target = &sections[target_idx];
     let start_line = target.line_start - 1; // 0-indexed
@@ -197,14 +244,14 @@ pub fn split_spec_arg(arg: &str) -> (String, Option<String>) {
 }
 
 /// リポジトリ内のファイル 1 つ（任意で節）を、基準の文書として読む。
-pub fn load_spec_file(repo_root: &Path, arg: &str) -> Result<SpecContext, String> {
+pub fn load_spec_file(repo_root: &Path, arg: &str) -> Result<SpecContext, SpecError> {
     let (rel, section) = split_spec_arg(arg);
     let safe_path = safe_repo_relative_path(repo_root, Path::new(&rel))?;
     if !is_supported_spec_extension(&safe_path) {
-        return Err("基準の文書は .md または .txt のみ対応しています".into());
+        return Err(SpecError::BadExt);
     }
     let full_text = std::fs::read_to_string(&safe_path)
-        .map_err(|e| format!("基準文書を読み込めません: {}: {e}", safe_path.display()))?;
+        .map_err(|e| SpecError::ReadFailed { path: safe_path.display().to_string(), cause: e.to_string() })?;
     let (content, display_name) = match section.as_deref().filter(|s| !s.is_empty()) {
         Some(sec) => (extract_section_content(&full_text, sec)?, format!("{rel} # {sec}")),
         None => (full_text, rel.clone()),
@@ -213,20 +260,14 @@ pub fn load_spec_file(repo_root: &Path, arg: &str) -> Result<SpecContext, String
 }
 
 /// 複数の基準の文書の、件数と合計の文字数を確かめる。超えたら、切り捨てずにエラー（内訳つき）。
-pub fn check_spec_set(ctxs: &[SpecContext]) -> Result<(), String> {
+pub fn check_spec_set(ctxs: &[SpecContext]) -> Result<(), SpecError> {
     if ctxs.len() > MAX_SPEC_FILES {
-        return Err(format!(
-            "基準の文書が多すぎます（{} 件）。上限は {} 件です。必要なものに絞ってください。",
-            ctxs.len(),
-            MAX_SPEC_FILES
-        ));
+        return Err(SpecError::TooMany { n: ctxs.len(), max: MAX_SPEC_FILES });
     }
     let total: usize = ctxs.iter().map(|c| c.char_count).sum();
     if total > MAX_SPEC_TOTAL_CHARS {
-        let breakdown = ctxs.iter().map(|c| format!("{}: {} 文字", c.display_name, c.char_count)).collect::<Vec<_>>().join("、");
-        return Err(format!(
-            "基準の文書の合計の文字数（{total} 文字）が上限（{MAX_SPEC_TOTAL_CHARS} 文字）を超えています（{breakdown}）。対象の節（見出し）を絞り込むか、文書を減らしてください。"
-        ));
+        let breakdown = ctxs.iter().map(|c| (c.display_name.clone(), c.char_count)).collect();
+        return Err(SpecError::TotalTooLong { total, max: MAX_SPEC_TOTAL_CHARS, breakdown });
     }
     Ok(())
 }
@@ -241,7 +282,8 @@ pub fn load_spec_set(
     repo_root: &Path,
     args: &[String],
     read_stdin: &mut dyn FnMut() -> Result<String, String>,
-) -> Result<Vec<SpecContext>, String> {
+    lang: Lang,
+) -> Result<Vec<SpecContext>, SpecError> {
     let mut out: Vec<SpecContext> = Vec::new();
     let mut seen: Vec<(PathBuf, Option<String>)> = Vec::new();
     let mut stdin_used = false;
@@ -249,12 +291,12 @@ pub fn load_spec_set(
         let arg = arg.trim();
         if arg == "-" {
             if stdin_used {
-                return Err("標準入力（--spec -）は 1 回までです".into());
+                return Err(SpecError::StdinOnce);
             }
             stdin_used = true;
-            let text = read_stdin().map_err(|e| format!("標準入力からの読み込みに失敗しました: {e}"))?;
+            let text = read_stdin().map_err(|cause| SpecError::StdinRead { cause })?;
             let count = text.chars().count();
-            out.push(SpecContext::new(SpecSource::DirectPaste, format!("標準入力の要件（{count}文字）"), text)?);
+            out.push(SpecContext::new(SpecSource::DirectPaste, fill(lang.texts().spec.stdin_name, &[("count", &count.to_string())]), text)?);
             continue;
         }
         let (rel, section) = split_spec_arg(arg);
@@ -332,12 +374,12 @@ JWTを使用。
 
         // 1文字オーバーは Err
         let huge = "a".repeat(MAX_SPEC_CHARS + 1);
-        let err = SpecContext::new(SpecSource::DirectPaste, "巨大な仕様".into(), huge).unwrap_err();
+        let err = SpecContext::new(SpecSource::DirectPaste, "巨大な仕様".into(), huge).unwrap_err().into_ja();
         assert!(err.contains("上限"));
         assert!(err.contains("超えています"));
 
         // 空白のみは「空です」の Err
-        let empty_err = SpecContext::new(SpecSource::DirectPaste, "空の仕様".into(), "   \n\t  ".into()).unwrap_err();
+        let empty_err = SpecContext::new(SpecSource::DirectPaste, "空の仕様".into(), "   \n\t  ".into()).unwrap_err().into_ja();
         assert!(empty_err.contains("空です"));
     }
 
@@ -359,11 +401,11 @@ JWTを使用。
         assert_eq!(resolved, inside.canonicalize().unwrap());
 
         // 相対パスの「..」は Err
-        let err_parent = safe_repo_relative_path(&repo, Path::new("../outside.txt")).unwrap_err();
+        let err_parent = safe_repo_relative_path(&repo, Path::new("../outside.txt")).unwrap_err().into_ja();
         assert!(err_parent.contains(".."));
 
         // 絶対パスは Err
-        let err_abs = safe_repo_relative_path(&repo, Path::new("/etc/hosts")).unwrap_err();
+        let err_abs = safe_repo_relative_path(&repo, Path::new("/etc/hosts")).unwrap_err().into_ja();
         assert!(err_abs.contains("相対パス"));
 
         // 外部へのシンボリックリンクは Err、内部へのシンボリックリンクは Ok
@@ -371,7 +413,7 @@ JWTを使用。
         {
             let link_outside = repo.join("symlink_outside.txt");
             std::os::unix::fs::symlink(&outside, &link_outside).unwrap();
-            let err_link = safe_repo_relative_path(&repo, Path::new("symlink_outside.txt")).unwrap_err();
+            let err_link = safe_repo_relative_path(&repo, Path::new("symlink_outside.txt")).unwrap_err().into_ja();
             assert!(err_link.contains("シンボリックリンク") || err_link.contains("リポジトリ外"));
 
             let link_inside = repo.join("symlink_inside.txt");
@@ -406,7 +448,7 @@ JWTを使用。
         assert!(last_extracted.contains("決済情報です。"));
 
         // 存在しない見出しは Err になること
-        let not_found = extract_section_content(md, "存在しない節").unwrap_err();
+        let not_found = extract_section_content(md, "存在しない節").unwrap_err().into_ja();
         assert!(not_found.contains("見つかりません"));
     }
 
@@ -442,7 +484,7 @@ JWTを使用。
     #[test]
     fn loads_several_files_in_the_given_order_with_sections() {
         let (base, repo) = repo_with(&[("docs/a.md", "# A\n本文A"), ("docs/b.md", "# B\n## 認証\nb の認証\n## 決済\nb の決済"), ("c.txt", "テキスト C")]);
-        let set = load_spec_set(&repo, &args(&["docs/b.md:##認証", "docs/a.md", "c.txt"]), &mut no_stdin).unwrap();
+        let set = load_spec_set(&repo, &args(&["docs/b.md:##認証", "docs/a.md", "c.txt"]), &mut no_stdin, Lang::Ja).unwrap();
         let names: Vec<&str> = set.iter().map(|c| c.display_name.as_str()).collect();
         assert_eq!(names, ["docs/b.md # 認証", "docs/a.md", "c.txt"], "指定した順");
         assert!(set[0].content.contains("b の認証") && !set[0].content.contains("b の決済"));
@@ -453,7 +495,7 @@ JWTを使用。
     fn one_bad_file_fails_the_whole_set() {
         let (base, repo) = repo_with(&[("a.md", "A"), ("img.png", "x")]);
         for bad in ["missing.md", "img.png", "../outside.md", "/etc/hosts"] {
-            let e = load_spec_set(&repo, &args(&["a.md", bad]), &mut no_stdin).unwrap_err();
+            let e = load_spec_set(&repo, &args(&["a.md", bad]), &mut no_stdin, Lang::Ja).unwrap_err().into_ja();
             assert!(!e.is_empty(), "{bad}");
         }
         let _ = fs::remove_dir_all(base);
@@ -469,21 +511,21 @@ JWTを使用。
         std::os::unix::fs::symlink(&outside, repo.join("docs/link.md")).unwrap();
         // 複数指定の中に混ぜても、1 件でも外へ出るリンクがあれば、全体が失敗する（外の中身は読まない）
         for order in [["a.md", "docs/link.md"], ["docs/link.md", "a.md"]] {
-            let e = load_spec_set(&repo, &args(&order), &mut no_stdin).unwrap_err();
+            let e = load_spec_set(&repo, &args(&order), &mut no_stdin, Lang::Ja).unwrap_err().into_ja();
             assert!(e.contains("シンボリックリンク") || e.contains("リポジトリ外"), "{order:?}: {e}");
         }
         // 内側を指すリンクは、今までどおり通る
         std::os::unix::fs::symlink(repo.join("inside.md"), repo.join("docs/ok.md")).unwrap();
-        assert_eq!(load_spec_set(&repo, &args(&["a.md", "docs/ok.md"]), &mut no_stdin).unwrap().len(), 2);
+        assert_eq!(load_spec_set(&repo, &args(&["a.md", "docs/ok.md"]), &mut no_stdin, Lang::Ja).unwrap().len(), 2);
         let _ = fs::remove_dir_all(base);
     }
 
     #[test]
     fn duplicates_are_merged_but_other_sections_of_the_same_file_are_kept() {
         let (base, repo) = repo_with(&[("a.md", "# A\n## x\n1\n## y\n2")]);
-        let set = load_spec_set(&repo, &args(&["a.md", "./a.md", "a.md"]), &mut no_stdin).unwrap();
+        let set = load_spec_set(&repo, &args(&["a.md", "./a.md", "a.md"]), &mut no_stdin, Lang::Ja).unwrap();
         assert_eq!(set.len(), 1, "同じファイルは 1 件");
-        let set = load_spec_set(&repo, &args(&["a.md:##x", "a.md:x", "a.md:##y"]), &mut no_stdin).unwrap();
+        let set = load_spec_set(&repo, &args(&["a.md:##x", "a.md:x", "a.md:##y"]), &mut no_stdin, Lang::Ja).unwrap();
         assert_eq!(set.len(), 2, "同じ節は 1 件・別の節は別");
         let _ = fs::remove_dir_all(base);
     }
@@ -494,9 +536,9 @@ JWTを使用。
         let refs: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
         let (base, repo) = repo_with(&refs);
         let all: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
-        let e = load_spec_set(&repo, &all, &mut no_stdin).unwrap_err();
+        let e = load_spec_set(&repo, &all, &mut no_stdin, Lang::Ja).unwrap_err().into_ja();
         assert!(e.contains("多すぎます") && e.contains(&MAX_SPEC_FILES.to_string()), "{e}");
-        assert!(load_spec_set(&repo, &all[..MAX_SPEC_FILES], &mut no_stdin).is_ok(), "上限ちょうどは通る");
+        assert!(load_spec_set(&repo, &all[..MAX_SPEC_FILES], &mut no_stdin, Lang::Ja).is_ok(), "上限ちょうどは通る");
         let _ = fs::remove_dir_all(base);
     }
 
@@ -504,8 +546,8 @@ JWTを使用。
     fn total_size_limit_is_exact_and_the_error_shows_the_breakdown() {
         let half = "a".repeat(MAX_SPEC_TOTAL_CHARS / 2);
         let (base, repo) = repo_with(&[("a.md", &half), ("b.md", &half), ("c.md", "z")]);
-        assert!(load_spec_set(&repo, &args(&["a.md", "b.md"]), &mut no_stdin).is_ok(), "合計がちょうど上限なら通る");
-        let e = load_spec_set(&repo, &args(&["a.md", "b.md", "c.md"]), &mut no_stdin).unwrap_err();
+        assert!(load_spec_set(&repo, &args(&["a.md", "b.md"]), &mut no_stdin, Lang::Ja).is_ok(), "合計がちょうど上限なら通る");
+        let e = load_spec_set(&repo, &args(&["a.md", "b.md", "c.md"]), &mut no_stdin, Lang::Ja).unwrap_err().into_ja();
         assert!(e.contains("超えています") && e.contains("a.md: 15000 文字") && e.contains("c.md: 1 文字"), "{e}");
         let _ = fs::remove_dir_all(base);
     }
@@ -518,10 +560,10 @@ JWTを使用。
             calls += 1;
             Ok("標準入力の本文".to_string())
         };
-        let set = load_spec_set(&repo, &args(&["a.md", "-"]), &mut stdin).unwrap();
+        let set = load_spec_set(&repo, &args(&["a.md", "-"]), &mut stdin, Lang::Ja).unwrap();
         assert_eq!(set.len(), 2);
         assert!(set[1].display_name.starts_with("標準入力の要件"));
-        let e = load_spec_set(&repo, &args(&["-", "-"]), &mut stdin).unwrap_err();
+        let e = load_spec_set(&repo, &args(&["-", "-"]), &mut stdin, Lang::Ja).unwrap_err().into_ja();
         assert!(e.contains("1 回まで"), "{e}");
         assert_eq!(calls, 2, "2 回目の `-` では読まない");
         let _ = fs::remove_dir_all(base);

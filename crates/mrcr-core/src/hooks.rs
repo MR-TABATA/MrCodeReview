@@ -55,6 +55,8 @@ pub enum HookError {
     LogSerialize { cause: String },
     LogOpen { path: String, cause: String },
     LogWrite { cause: String },
+    /// 設計書のパスの検査（`spec.rs`）の失敗。
+    Spec(crate::spec::SpecError),
     /// ほかのモジュール（まだ型にしていないもの）から来た文。そのまま続ける。
     Other(String),
 }
@@ -100,6 +102,7 @@ impl HookError {
             HookError::LogSerialize { cause } => fill(t.log_serialize, &[("cause", &cause)]),
             HookError::LogOpen { path, cause } => fill(t.log_open, &[("path", &path), ("cause", &cause)]),
             HookError::LogWrite { cause } => fill(t.log_write, &[("cause", &cause)]),
+            HookError::Spec(e) => e.message(lang),
             HookError::Other(s) => s.clone(),
         }
     }
@@ -236,7 +239,7 @@ pub fn validate_specs_for_enable(root: &Path, recipes: &[String], specs: &[Strin
         if !crate::spec::is_supported_spec_extension(Path::new(s)) {
             return Err(HookError::SpecExt);
         }
-        let resolved = crate::spec::safe_repo_relative_path(root, Path::new(s)).map_err(HookError::Other)?;
+        let resolved = crate::spec::safe_repo_relative_path(root, Path::new(s)).map_err(HookError::Spec)?;
         if !resolved.is_file() {
             return Err(HookError::SpecNotFile { path: s.clone() });
         }

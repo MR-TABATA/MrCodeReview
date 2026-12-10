@@ -51,6 +51,11 @@ pub fn trust_error(e: mrcr_core::trust::TrustError) -> String {
     e.message(get())
 }
 
+/// 基準の文書の失敗を、アプリのいまの表示言語で文にする。
+pub fn spec_error(e: mrcr_core::spec::SpecError) -> String {
+    e.message(get())
+}
+
 pub fn snapshot_error(e: mrcr_core::snapshot::SnapshotError) -> String {
     e.message(get())
 }

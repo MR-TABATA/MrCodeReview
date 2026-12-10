@@ -133,3 +133,35 @@ fn trust_status_and_the_no_terminal_error_print_no_japanese_with_lang_en() {
     }
     let _ = std::fs::remove_dir_all(plain.parent().unwrap());
 }
+
+#[test]
+fn a_bad_spec_argument_is_reported_in_english_with_no_japanese_when_lang_is_en() {
+    let (plain, data) = scratch("spec");
+    let repo = plain.join("r");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let o = Command::new("git").arg("-C").arg(&repo).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "a"]);
+    std::fs::write(repo.join("a.txt"), "x\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "b"]);
+    let r = repo.to_str().unwrap();
+    let run = |lang: &str, spec: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_mrcr"))
+            .args(["--lang", lang, "-C", r, "-b", "HEAD~1", "--mock", "-r", "bugs", "--stdout", "--spec", spec])
+            .env("MRCR_DATA_DIR", &data)
+            .output()
+            .unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stderr).replace(r, "<repo>"))
+    };
+    for spec in ["nothere.md", "../x.md", "/abs.md"] {
+        let (code, en) = run("en", spec);
+        assert_eq!(code, Some(2), "{spec}: {en}");
+        assert!(!has_japanese(&en), "{spec}: 英語の出力に日本語が混ざっています: {en}");
+        assert!(run("ja", spec).1.contains("エラー"), "{spec}");
+    }
+    let _ = std::fs::remove_dir_all(plain.parent().unwrap());
+}

@@ -83,7 +83,7 @@ impl Found {
 }
 
 /// 規約ファイルを、基準の文書にする（`--spec` の分とは、呼び出し側で合わせて `spec::check_spec_set` に掛ける）。
-pub fn contexts(found: &Found) -> Result<Vec<SpecContext>, String> {
+pub fn contexts(found: &Found) -> Result<Vec<SpecContext>, crate::spec::SpecError> {
     found
         .files
         .iter()
