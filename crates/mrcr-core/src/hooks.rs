@@ -11,8 +11,104 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use crate::i18n::{fill, Lang};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// フックの設定・インストール・ログの失敗。表示の言語は、画面に出す直前（`message`）で決める。原因（OS・git の文）は、そのまま続ける。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HookError {
+    ReadConfig { path: String, cause: String },
+    BadConfig { path: String, cause: String },
+    MkdirData { path: String, cause: String },
+    SerializeConfig { cause: String },
+    WriteConfig { path: String, cause: String },
+    ReplaceConfig { path: String, cause: String },
+    NoRecipes,
+    BadRecipeName { name: String, max: usize },
+    BadSpecPath,
+    SpecColon,
+    TooManySpecs { n: usize, max: usize },
+    SpecExt,
+    SpecNotFile { path: String },
+    RecipeNotFound { id: String },
+    RecipeNeedsSpec { id: String },
+    GitSpawn { cause: String },
+    GitFailed { args: String, stderr: String },
+    CanonRepo { top: String, cause: String },
+    CanonGit { cause: String },
+    CanonHooks { cause: String },
+    OutsideGit { path: String },
+    CliNewline,
+    MkdirHooks { path: String, cause: String },
+    ReadHook { path: String, cause: String },
+    NotShell { file: String, first: String },
+    WriteHook { path: String, cause: String },
+    PermRead { cause: String },
+    PermSet { cause: String },
+    RemoveHook { path: String, cause: String },
+    CliNotFound,
+    BriefDir { cause: Box<HookError> },
+    BriefRead { cause: String },
+    Rollback { save: Box<HookError>, rollback: Box<HookError> },
+    LogMkdir { cause: String },
+    LogSerialize { cause: String },
+    LogOpen { path: String, cause: String },
+    LogWrite { cause: String },
+    /// ほかのモジュール（まだ型にしていないもの）から来た文。そのまま続ける。
+    Other(String),
+}
+
+impl HookError {
+    pub fn message(&self, lang: Lang) -> String {
+        let t = &lang.texts().hook_err;
+        match self {
+            HookError::ReadConfig { path, cause } => fill(t.read_config, &[("path", &path), ("cause", &cause)]),
+            HookError::BadConfig { path, cause } => fill(t.bad_config, &[("path", &path), ("cause", &cause)]),
+            HookError::MkdirData { path, cause } => fill(t.mkdir_data, &[("path", &path), ("cause", &cause)]),
+            HookError::SerializeConfig { cause } => fill(t.serialize_config, &[("cause", &cause)]),
+            HookError::WriteConfig { path, cause } => fill(t.write_config, &[("path", &path), ("cause", &cause)]),
+            HookError::ReplaceConfig { path, cause } => fill(t.replace_config, &[("path", &path), ("cause", &cause)]),
+            HookError::NoRecipes => t.no_recipes.to_string(),
+            HookError::BadRecipeName { name, max } => fill(t.bad_recipe_name, &[("name", &name), ("max", &max.to_string())]),
+            HookError::BadSpecPath => t.bad_spec_path.to_string(),
+            HookError::SpecColon => t.spec_colon.to_string(),
+            HookError::TooManySpecs { n, max } => fill(t.too_many_specs, &[("n", &n.to_string()), ("max", &max.to_string())]),
+            HookError::SpecExt => t.spec_ext.to_string(),
+            HookError::SpecNotFile { path } => fill(t.spec_not_file, &[("path", &path)]),
+            HookError::RecipeNotFound { id } => fill(t.recipe_not_found, &[("id", &id)]),
+            HookError::RecipeNeedsSpec { id } => fill(t.recipe_needs_spec, &[("id", &id)]),
+            HookError::GitSpawn { cause } => fill(t.git_spawn, &[("cause", &cause)]),
+            HookError::GitFailed { args, stderr } => fill(t.git_failed, &[("args", &args), ("stderr", &stderr)]),
+            HookError::CanonRepo { top, cause } => fill(t.canon_repo, &[("top", &top), ("cause", &cause)]),
+            HookError::CanonGit { cause } => fill(t.canon_git, &[("cause", &cause)]),
+            HookError::CanonHooks { cause } => fill(t.canon_hooks, &[("cause", &cause)]),
+            HookError::OutsideGit { path } => fill(t.outside_git, &[("path", &path)]),
+            HookError::CliNewline => t.cli_newline.to_string(),
+            HookError::MkdirHooks { path, cause } => fill(t.mkdir_hooks, &[("path", &path), ("cause", &cause)]),
+            HookError::ReadHook { path, cause } => fill(t.read_hook, &[("path", &path), ("cause", &cause)]),
+            HookError::NotShell { file, first } => fill(t.not_shell, &[("file", &file), ("first", &first)]),
+            HookError::WriteHook { path, cause } => fill(t.write_hook, &[("path", &path), ("cause", &cause)]),
+            HookError::PermRead { cause } => fill(t.perm_read, &[("cause", &cause)]),
+            HookError::PermSet { cause } => fill(t.perm_set, &[("cause", &cause)]),
+            HookError::RemoveHook { path, cause } => fill(t.remove_hook, &[("path", &path), ("cause", &cause)]),
+            HookError::CliNotFound => t.cli_not_found.to_string(),
+            HookError::BriefDir { cause } => fill(t.brief_dir, &[("cause", &cause.message(lang))]),
+            HookError::BriefRead { cause } => fill(t.brief_read, &[("cause", &cause)]),
+            HookError::Rollback { save, rollback } => fill(t.rollback, &[("save", &save.message(lang)), ("rollback", &rollback.message(lang))]),
+            HookError::LogMkdir { cause } => fill(t.log_mkdir, &[("cause", &cause)]),
+            HookError::LogSerialize { cause } => fill(t.log_serialize, &[("cause", &cause)]),
+            HookError::LogOpen { path, cause } => fill(t.log_open, &[("path", &path), ("cause", &cause)]),
+            HookError::LogWrite { cause } => fill(t.log_write, &[("cause", &cause)]),
+            HookError::Other(s) => s.clone(),
+        }
+    }
+
+    /// 日本語で文にする。呼び出し元をまだ型にしていない所だけで使う（`grep into_ja`）。
+    pub fn into_ja(self) -> String {
+        self.message(Lang::Ja)
+    }
+}
 
 pub const FILE: &str = "hooks.json";
 pub const LOG: &str = "hooks.log";
@@ -63,55 +159,55 @@ pub fn path(dir: &Path) -> PathBuf {
 }
 
 /// 無ければ空の設定。読めない・正しくないときは、黙って空にせず、理由つきのエラー。
-pub fn load(dir: &Path) -> Result<HooksConfig, String> {
+pub fn load(dir: &Path) -> Result<HooksConfig, HookError> {
     let p = path(dir);
     if !p.exists() {
         return Ok(HooksConfig::default());
     }
-    let text = std::fs::read_to_string(&p).map_err(|e| format!("フックの設定を読めません（{}）: {e}", p.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("フックの設定 {} が正しくありません: {e}", p.display()))
+    let text = std::fs::read_to_string(&p).map_err(|e| HookError::ReadConfig { path: p.display().to_string(), cause: e.to_string() })?;
+    serde_json::from_str(&text).map_err(|e| HookError::BadConfig { path: p.display().to_string(), cause: e.to_string() })
 }
 
 /// 一時ファイルに書いてから置き換える（途中で止まっても、元のファイルを壊さない）。
-pub fn save(dir: &Path, cfg: &HooksConfig) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("データの置き場を作れません（{}）: {e}", dir.display()))?;
+pub fn save(dir: &Path, cfg: &HooksConfig) -> Result<(), HookError> {
+    std::fs::create_dir_all(dir).map_err(|e| HookError::MkdirData { path: dir.display().to_string(), cause: e.to_string() })?;
     let p = path(dir);
     let tmp = dir.join(format!("{FILE}.tmp"));
-    let text = serde_json::to_string_pretty(cfg).map_err(|e| format!("フックの設定を書き出せません: {e}"))?;
-    std::fs::write(&tmp, text + "\n").map_err(|e| format!("フックの設定を書けません（{}）: {e}", tmp.display()))?;
+    let text = serde_json::to_string_pretty(cfg).map_err(|e| HookError::SerializeConfig { cause: e.to_string() })?;
+    std::fs::write(&tmp, text + "\n").map_err(|e| HookError::WriteConfig { path: tmp.display().to_string(), cause: e.to_string() })?;
     std::fs::rename(&tmp, &p).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        format!("フックの設定を置き換えられません（{}）: {e}", p.display())
+        HookError::ReplaceConfig { path: p.display().to_string(), cause: e.to_string() }
     })
 }
 
 /// 観点の id を確かめる。空・長すぎる・使えない文字は、理由つきのエラー（スクリプトやコマンドへ渡すので、厳しめ）。
-pub fn validate_recipes(recipes: &[String]) -> Result<(), String> {
+pub fn validate_recipes(recipes: &[String]) -> Result<(), HookError> {
     if recipes.is_empty() {
-        return Err("観点が 1 つも選ばれていません".into());
+        return Err(HookError::NoRecipes);
     }
     for r in recipes {
         if !crate::recipe::is_valid_recipe_id(r) {
             let max = crate::recipe::RECIPE_ID_MAX_LEN;
-            return Err(format!("観点の名前 `{}` は使えません（英数字・ハイフン・下線だけ。{max} 文字まで）", r.chars().take(max).collect::<String>()));
+            return Err(HookError::BadRecipeName { name: r.chars().take(max).collect::<String>(), max });
         }
     }
     Ok(())
 }
 
 /// 設計書のパスの形を確かめる（ファイルの有無は見ない）。OFF にするときも使う。
-pub fn validate_spec_shape(spec: &str) -> Result<(), String> {
+pub fn validate_spec_shape(spec: &str) -> Result<(), HookError> {
     if spec.is_empty() || spec.len() > 300 || spec.contains(['\n', '\r', '\0']) {
-        return Err("設計書のパスが正しくありません（空・長すぎる・改行を含む）".into());
+        return Err(HookError::BadSpecPath);
     }
     if spec.contains(':') {
-        return Err("設計書のパスに `:` は使えません（章の指定は、まだできません）".into());
+        return Err(HookError::SpecColon);
     }
     Ok(())
 }
 
 /// ON にするときの確認（設計書が 1 件以下の形）。
-pub fn validate_for_enable(root: &Path, recipes: &[String], spec: Option<&str>) -> Result<(), String> {
+pub fn validate_for_enable(root: &Path, recipes: &[String], spec: Option<&str>) -> Result<(), HookError> {
     let specs: Vec<String> = spec.map(|s| vec![s.to_string()]).unwrap_or_default();
     validate_specs_for_enable(root, recipes, &specs)
 }
@@ -131,27 +227,27 @@ pub fn dedup_specs(specs: &[String]) -> Vec<String> {
 
 /// ON にするときの確認: 設計書のパスは、リポジトリ内の、あるファイル（.md / .txt）で、最大 `MAX_SPEC_FILES` 件。
 /// 選んだ観点は、あるものだけ。設計書が要る観点を選んだら、設計書の指定が要る。
-pub fn validate_specs_for_enable(root: &Path, recipes: &[String], specs: &[String]) -> Result<(), String> {
+pub fn validate_specs_for_enable(root: &Path, recipes: &[String], specs: &[String]) -> Result<(), HookError> {
     if specs.len() > crate::spec::MAX_SPEC_FILES {
-        return Err(format!("設計書が多すぎます（{} 件）。上限は {} 件です", specs.len(), crate::spec::MAX_SPEC_FILES));
+        return Err(HookError::TooManySpecs { n: specs.len(), max: crate::spec::MAX_SPEC_FILES });
     }
     for s in specs {
         validate_spec_shape(s)?;
         if !crate::spec::is_supported_spec_extension(Path::new(s)) {
-            return Err("設計書は .md または .txt のファイルだけ指定できます".into());
+            return Err(HookError::SpecExt);
         }
-        let resolved = crate::spec::safe_repo_relative_path(root, Path::new(s))?;
+        let resolved = crate::spec::safe_repo_relative_path(root, Path::new(s)).map_err(HookError::Other)?;
         if !resolved.is_file() {
-            return Err(format!("設計書がファイルではありません: {s}"));
+            return Err(HookError::SpecNotFile { path: s.clone() });
         }
     }
     for id in recipes {
         let Some(r) = crate::recipe::find_with_lang(Some(root), id, "ja") else {
-            return Err(format!("観点 `{id}` が見つかりません"));
+            return Err(HookError::RecipeNotFound { id: id.clone() });
         };
         // `conventions` は、規約ファイル（根の CLAUDE.md・AGENTS.md）を自分で読むので、設計書の指定は要らない
         if r.needs_spec && specs.is_empty() && r.id != crate::conventions::RECIPE_ID {
-            return Err(format!("観点 `{id}` は設計書が要ります。リポジトリ内の設計書のパス（例: docs/spec.md）を指定してください"));
+            return Err(HookError::RecipeNeedsSpec { id: id.clone() });
         }
     }
     Ok(())
@@ -207,33 +303,30 @@ pub fn native_of(cli: &Path) -> PathBuf {
     [Some(nested), sibling].into_iter().flatten().find(|p| p.is_file()).unwrap_or_else(|| cli.to_path_buf())
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git").arg("-C").arg(root).args(args).output().map_err(|e| format!("git を起動できません: {e}"))?;
+fn git(root: &Path, args: &[&str]) -> Result<String, HookError> {
+    let out = Command::new("git").arg("-C").arg(root).args(args).output().map_err(|e| HookError::GitSpawn { cause: e.to_string() })?;
     if !out.status.success() {
-        return Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(HookError::GitFailed { args: args.join(" "), stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() });
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// リポジトリの正規化した絶対パス（設定のキー）。
-pub fn repo_key(repo: &str) -> Result<String, String> {
+pub fn repo_key(repo: &str) -> Result<String, HookError> {
     let top = git(Path::new(repo), &["rev-parse", "--show-toplevel"])?;
-    Ok(Path::new(&top).canonicalize().map_err(|e| format!("リポジトリのパスを正規化できません（{top}）: {e}"))?.to_string_lossy().into_owned())
+    Ok(Path::new(&top).canonicalize().map_err(|e| HookError::CanonRepo { top: top.clone(), cause: e.to_string() })?.to_string_lossy().into_owned())
 }
 
 /// フックを置くフォルダ。`core.hooksPath` などで `.git` の外（追跡されているフォルダ）を指しているときは、書かないのでエラー。
-pub fn hooks_dir(root: &Path) -> Result<PathBuf, String> {
+pub fn hooks_dir(root: &Path) -> Result<PathBuf, HookError> {
     let rel = git(root, &["rev-parse", "--git-path", "hooks"])?;
     let dir = if Path::new(&rel).is_absolute() { PathBuf::from(&rel) } else { root.join(&rel) };
     let common = git(root, &["rev-parse", "--git-common-dir"])?;
     let common = if Path::new(&common).is_absolute() { PathBuf::from(common) } else { root.join(common) };
-    let common = common.canonicalize().map_err(|e| format!(".git の場所を正規化できません: {e}"))?;
-    let canon_dir = if dir.exists() { dir.canonicalize().map_err(|e| format!("フックの置き場を正規化できません: {e}"))? } else { dir.clone() };
+    let common = common.canonicalize().map_err(|e| HookError::CanonGit { cause: e.to_string() })?;
+    let canon_dir = if dir.exists() { dir.canonicalize().map_err(|e| HookError::CanonHooks { cause: e.to_string() })? } else { dir.clone() };
     if !canon_dir.starts_with(&common) {
-        return Err(format!(
-            "フックの置き場が .git の外です（{}）。core.hooksPath を使う仕組み（husky など）の管理下では、自動では書きません",
-            dir.display()
-        ));
+        return Err(HookError::OutsideGit { path: dir.display().to_string() });
     }
     Ok(dir)
 }
@@ -290,58 +383,54 @@ fn is_shell_shebang(first: &str) -> bool {
 
 /// フックに、管理のブロックを入れる（すでにあれば、パスだけ更新）。既存の内容は、そのまま残す。
 /// ブロックは、1 行目（`#!`）の直後に入れる（既存の末尾に `exit` があっても、先に走るように。コミットは止めない）。
-pub fn install_block(hooks_dir: &Path, cli: &Path) -> Result<(), String> {
+pub fn install_block(hooks_dir: &Path, cli: &Path) -> Result<(), HookError> {
     if cli.to_string_lossy().contains(['\n', '\r']) {
-        return Err("mrcr のパスに改行が含まれています。フックには書けません".into());
+        return Err(HookError::CliNewline);
     }
-    std::fs::create_dir_all(hooks_dir).map_err(|e| format!("フックの置き場を作れません（{}）: {e}", hooks_dir.display()))?;
+    std::fs::create_dir_all(hooks_dir).map_err(|e| HookError::MkdirHooks { path: hooks_dir.display().to_string(), cause: e.to_string() })?;
     let file = hooks_dir.join(HOOK_NAME);
     let new_block = block(cli);
     let text = if file.exists() {
-        let existing = std::fs::read_to_string(&file).map_err(|e| format!("既存のフックを読めません（{}）: {e}", file.display()))?;
+        let existing = std::fs::read_to_string(&file).map_err(|e| HookError::ReadHook { path: file.display().to_string(), cause: e.to_string() })?;
         let base = strip_block(&existing);
         let (first, rest) = match base.split_once('\n') {
             Some((f, r)) => (f.to_string(), r.to_string()),
             None => (base.clone(), String::new()),
         };
         if !is_shell_shebang(&first) {
-            return Err(format!(
-                "既存の {} は、シェルスクリプトではないようです（1 行目: `{}`）。壊さないよう、書きません",
-                file.display(),
-                first.chars().take(60).collect::<String>()
-            ));
+            return Err(HookError::NotShell { file: file.display().to_string(), first: first.chars().take(60).collect::<String>() });
         }
         format!("{first}\n{new_block}{rest}")
     } else {
         format!("#!/bin/sh\n{new_block}")
     };
-    std::fs::write(&file, text).map_err(|e| format!("フックを書けません（{}）: {e}", file.display()))?;
+    std::fs::write(&file, text).map_err(|e| HookError::WriteHook { path: file.display().to_string(), cause: e.to_string() })?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut perm = std::fs::metadata(&file).map_err(|e| format!("フックの権限を読めません: {e}"))?.permissions();
+        let mut perm = std::fs::metadata(&file).map_err(|e| HookError::PermRead { cause: e.to_string() })?.permissions();
         perm.set_mode(perm.mode() | 0o755);
-        std::fs::set_permissions(&file, perm).map_err(|e| format!("フックを実行できる権限にできません: {e}"))?;
+        std::fs::set_permissions(&file, perm).map_err(|e| HookError::PermSet { cause: e.to_string() })?;
     }
     Ok(())
 }
 
 /// 管理のブロックだけを外す。外したあとに `#!` の行しか残らなければ、ファイルごと消す。無ければ何もしない（`false`）。
-pub fn uninstall_block(hooks_dir: &Path) -> Result<bool, String> {
+pub fn uninstall_block(hooks_dir: &Path) -> Result<bool, HookError> {
     let file = hooks_dir.join(HOOK_NAME);
     if !file.exists() {
         return Ok(false);
     }
-    let text = std::fs::read_to_string(&file).map_err(|e| format!("既存のフックを読めません（{}）: {e}", file.display()))?;
+    let text = std::fs::read_to_string(&file).map_err(|e| HookError::ReadHook { path: file.display().to_string(), cause: e.to_string() })?;
     if !has_block(&text) {
         return Ok(false);
     }
     let rest = strip_block(&text);
     let only_shebang = rest.lines().filter(|l| !l.trim().is_empty()).all(|l| l.starts_with("#!"));
     if only_shebang {
-        std::fs::remove_file(&file).map_err(|e| format!("フックを消せません（{}）: {e}", file.display()))?;
+        std::fs::remove_file(&file).map_err(|e| HookError::RemoveHook { path: file.display().to_string(), cause: e.to_string() })?;
     } else {
-        std::fs::write(&file, rest).map_err(|e| format!("フックを書けません（{}）: {e}", file.display()))?;
+        std::fs::write(&file, rest).map_err(|e| HookError::WriteHook { path: file.display().to_string(), cause: e.to_string() })?;
     }
     Ok(true)
 }
@@ -396,22 +485,22 @@ pub struct Brief {
 /// **「入っていない」と「確認できなかった」を、区別する**: フックのファイルが無ければ `installed: Some(false)`。
 /// フックの置き場を調べられない・ファイルを読めないときは、`installed: None` と、理由（`error`）。
 /// リポジトリを解決できない・設定ファイルを読めないときは、`Err`（呼ぶ側が、一覧の 1 行の失敗として、理由を残す）。
-pub fn brief(dir: &Path, repo: &str) -> Result<Brief, String> {
+pub fn brief(dir: &Path, repo: &str, lang: Lang) -> Result<Brief, HookError> {
     let key = repo_key(repo)?;
     let cfg = load(dir)?;
     let enabled = cfg.post_commit.get(&key).map(|e| e.enabled).unwrap_or(false);
     let (installed, error) = match hooks_dir(Path::new(&key)) {
-        Err(e) => (None, Some(format!("フックの置き場を調べられません: {e}"))),
+        Err(e) => (None, Some(HookError::BriefDir { cause: Box::new(e) }.message(lang))),
         Ok(h) => match std::fs::read_to_string(h.join(HOOK_NAME)) {
             Ok(text) => (Some(has_block(&text)), None),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Some(false), None),
-            Err(e) => (None, Some(format!("フックのファイルを読めません: {e}"))),
+            Err(e) => (None, Some(HookError::BriefRead { cause: e.to_string() }.message(lang))),
         },
     };
     Ok(Brief { enabled, installed, error })
 }
 
-pub fn status(dir: &Path, repo: &str) -> Result<Status, String> {
+pub fn status(dir: &Path, repo: &str, lang: Lang) -> Result<Status, HookError> {
     let key = repo_key(repo)?;
     let cfg = load(dir)?;
     let entry = cfg.post_commit.get(&key);
@@ -422,7 +511,7 @@ pub fn status(dir: &Path, repo: &str) -> Result<Status, String> {
             let text = std::fs::read_to_string(h.join(HOOK_NAME)).ok().filter(|t| has_block(t));
             (text.is_some(), None, text.as_deref().and_then(recorded_cli))
         }
-        Err(e) => (false, Some(e), None),
+        Err(e) => (false, Some(e.message(lang)), None),
     };
     let target_missing = installed && cli.is_none() && !recorded.as_ref().map(|p| p.is_file()).unwrap_or(false);
     Ok(Status {
@@ -443,13 +532,13 @@ pub fn status(dir: &Path, repo: &str) -> Result<Status, String> {
 }
 
 /// ON/OFF と観点を設定する。ON なら、フックを入れる（`mrcr` が見つからなければエラー）。OFF なら、外す（観点は残す）。
-pub fn set(dir: &Path, repo: &str, enabled: bool, recipes: &[String], spec: Option<&str>) -> Result<Status, String> {
+pub fn set(dir: &Path, repo: &str, enabled: bool, recipes: &[String], spec: Option<&str>, lang: Lang) -> Result<Status, HookError> {
     let specs: Vec<String> = spec.map(|s| vec![s.to_string()]).unwrap_or_default();
-    set_specs(dir, repo, enabled, recipes, &specs)
+    set_specs(dir, repo, enabled, recipes, &specs, lang)
 }
 
 /// `set` の、設計書を複数渡せる形。設計書が 1 件なら `spec`（古い版でも読める形）、2 件以上なら `specs` に書く。
-pub fn set_specs(dir: &Path, repo: &str, enabled: bool, recipes: &[String], specs: &[String]) -> Result<Status, String> {
+pub fn set_specs(dir: &Path, repo: &str, enabled: bool, recipes: &[String], specs: &[String], lang: Lang) -> Result<Status, HookError> {
     validate_recipes(recipes)?;
     let key = repo_key(repo)?;
     let specs = dedup_specs(specs);
@@ -458,7 +547,7 @@ pub fn set_specs(dir: &Path, repo: &str, enabled: bool, recipes: &[String], spec
         validate_specs_for_enable(Path::new(&key), recipes, &specs)?;
     } else {
         if specs.len() > crate::spec::MAX_SPEC_FILES {
-            return Err(format!("設計書が多すぎます（{} 件）。上限は {} 件です", specs.len(), crate::spec::MAX_SPEC_FILES));
+            return Err(HookError::TooManySpecs { n: specs.len(), max: crate::spec::MAX_SPEC_FILES });
         }
         for s in &specs {
             validate_spec_shape(s)?;
@@ -467,7 +556,7 @@ pub fn set_specs(dir: &Path, repo: &str, enabled: bool, recipes: &[String], spec
     let mut cfg = load(dir)?;
     let hooks = hooks_dir(Path::new(&key));
     if enabled {
-        let cli = find_cli().ok_or_else(|| "mrcr（CLI）が見つかりません。入れてから、もう一度 ON にしてください（例: brew install mr-tabata/tap/mrcr、または npm i -g @mr-tabata/mrcr）。npx で起動した mrcr は、実行ファイルが一時のキャッシュにあり、あとで消えるので、フックには使えません".to_string())?;
+        let cli = find_cli().ok_or(HookError::CliNotFound)?;
         install_block(&hooks?, &cli)?;
     } else if let Ok(h) = &hooks {
         uninstall_block(h)?;
@@ -486,18 +575,18 @@ pub fn set_specs(dir: &Path, repo: &str, enabled: bool, recipes: &[String], spec
         }
         return Err(e);
     }
-    status(dir, &key)
+    status(dir, &key, lang)
 }
 
 /// 設定の保存に失敗したときのエラーに、フックを外せたかどうかを添える。外せなかったときだけ、手で消す方法まで書く。
-fn with_rollback_result(save_error: String, rollback: Result<(), String>) -> String {
+fn with_rollback_result(save_error: HookError, rollback: Result<(), HookError>) -> HookError {
     match rollback {
         Ok(()) => save_error,
-        Err(re) => format!("{save_error}（入れたフックを外せませんでした: {re}。`.git/hooks/post-commit` の `mrcr hook` の範囲を、手で消してください）"),
+        Err(re) => HookError::Rollback { save: Box::new(save_error), rollback: Box::new(re) },
     }
 }
 
-fn hook_dir_quiet(key: &str) -> Result<PathBuf, String> {
+fn hook_dir_quiet(key: &str) -> Result<PathBuf, HookError> {
     hooks_dir(Path::new(key))
 }
 
@@ -540,13 +629,13 @@ struct LogLine {
     ok: Option<bool>,
 }
 
-fn write_line(dir: &Path, line: &LogLine) -> Result<(), String> {
+fn write_line(dir: &Path, line: &LogLine) -> Result<(), HookError> {
     use std::io::Write;
-    std::fs::create_dir_all(dir).map_err(|e| format!("データの置き場を作れません: {e}"))?;
+    std::fs::create_dir_all(dir).map_err(|e| HookError::LogMkdir { cause: e.to_string() })?;
     let p = dir.join(LOG);
-    let text = serde_json::to_string(line).map_err(|e| format!("ログを書き出せません: {e}"))?;
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p).map_err(|e| format!("ログを開けません（{}）: {e}", p.display()))?;
-    writeln!(f, "{text}").map_err(|e| format!("ログを書けません: {e}"))?;
+    let text = serde_json::to_string(line).map_err(|e| HookError::LogSerialize { cause: e.to_string() })?;
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p).map_err(|e| HookError::LogOpen { path: p.display().to_string(), cause: e.to_string() })?;
+    writeln!(f, "{text}").map_err(|e| HookError::LogWrite { cause: e.to_string() })?;
     if std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0) > LOG_MAX_BYTES {
         if let Ok(all) = std::fs::read_to_string(&p) {
             // 新しい側から、行数と大きさの**両方**の範囲で残す。大きさ（上限の半分）でも切るのは、1 行が長いと、行数だけでは、
@@ -572,7 +661,7 @@ fn cut(s: &str, n: usize) -> String {
 }
 
 /// 従来の形の「終了」の 1 行（リポジトリを特定できない・設定を読めない、など、実行を始める前の失敗）。
-pub fn append_log(dir: &Path, repo: &str, code: i32, message: &str) -> Result<(), String> {
+pub fn append_log(dir: &Path, repo: &str, code: i32, message: &str) -> Result<(), HookError> {
     write_line(dir, &LogLine { at_ms: now_ms(), repo: repo.into(), code: Some(code), message: Some(cut(message, 500)), ..Default::default() })
 }
 
@@ -582,7 +671,7 @@ pub fn new_run_id() -> String {
 }
 
 /// 実行の開始: どのコミットを、どの観点で見るか。
-pub fn log_start(dir: &Path, repo: &str, run: &str, commit: &str, subject: &str, recipes: &[String]) -> Result<(), String> {
+pub fn log_start(dir: &Path, repo: &str, run: &str, commit: &str, subject: &str, recipes: &[String]) -> Result<(), HookError> {
     write_line(
         dir,
         &LogLine {
@@ -599,7 +688,7 @@ pub fn log_start(dir: &Path, repo: &str, run: &str, commit: &str, subject: &str,
 }
 
 /// 実行に添える案内（リポジトリ内の観点・指示を、確認が済んでいないため使わなかった、など）。実行ごとに、何行でも書ける。
-pub fn log_note(dir: &Path, repo: &str, run: &str, message: &str) -> Result<(), String> {
+pub fn log_note(dir: &Path, repo: &str, run: &str, message: &str) -> Result<(), HookError> {
     write_line(
         dir,
         &LogLine { at_ms: now_ms(), repo: repo.into(), run: Some(run.into()), kind: Some("note".into()), message: Some(cut(message, 500)), ..Default::default() },
@@ -608,7 +697,7 @@ pub fn log_note(dir: &Path, repo: &str, run: &str, message: &str) -> Result<(), 
 
 /// 観点 1 つの完了（成功も失敗も）。
 #[allow(clippy::too_many_arguments)]
-pub fn log_step(dir: &Path, repo: &str, run: &str, recipe: &str, index: usize, total: usize, ok: bool, findings: usize, ms: u64, error: Option<&str>) -> Result<(), String> {
+pub fn log_step(dir: &Path, repo: &str, run: &str, recipe: &str, index: usize, total: usize, ok: bool, findings: usize, ms: u64, error: Option<&str>) -> Result<(), HookError> {
     write_line(
         dir,
         &LogLine {
@@ -629,7 +718,7 @@ pub fn log_step(dir: &Path, repo: &str, run: &str, recipe: &str, index: usize, t
 }
 
 /// 実行の終了。0=指摘なし・1=指摘あり・2=失敗（一部の観点の失敗を含む）。
-pub fn log_end(dir: &Path, repo: &str, run: &str, code: i32, message: &str, findings: usize, ms: u64) -> Result<(), String> {
+pub fn log_end(dir: &Path, repo: &str, run: &str, code: i32, message: &str, findings: usize, ms: u64) -> Result<(), HookError> {
     write_line(
         dir,
         &LogLine {
@@ -883,9 +972,9 @@ mod tests {
 
     #[test]
     fn the_invalid_recipe_message_is_unchanged_and_truncates_long_names() {
-        let e = validate_recipes(&["a b".into()]).unwrap_err();
+        let e = validate_recipes(&["a b".into()]).unwrap_err().into_ja();
         assert_eq!(e, "観点の名前 `a b` は使えません（英数字・ハイフン・下線だけ。40 文字まで）");
-        let long = validate_recipes(&["x".repeat(50)]).unwrap_err();
+        let long = validate_recipes(&["x".repeat(50)]).unwrap_err().into_ja();
         assert!(long.contains(&format!("`{}`", "x".repeat(40))) && !long.contains(&"x".repeat(41)), "{long}");
     }
 
@@ -899,7 +988,7 @@ mod tests {
         assert_eq!(load(&d).unwrap(), c);
         assert!(!d.join("hooks.json.tmp").exists());
         std::fs::write(path(&d), "{ nope").unwrap();
-        assert!(load(&d).unwrap_err().contains("正しくありません"));
+        assert!(load(&d).unwrap_err().into_ja().contains("正しくありません"));
         std::fs::write(path(&d), r#"{"post_commit":{},"unknown":1}"#).unwrap();
         assert!(load(&d).is_err(), "知らない項目は、黙って捨てない");
     }
@@ -940,7 +1029,7 @@ mod tests {
         let d = tmp("py");
         let original = "#!/usr/bin/env python3\nprint('hi')\n";
         std::fs::write(d.join("post-commit"), original).unwrap();
-        assert!(install_block(&d, Path::new("/a/mrcr")).unwrap_err().contains("シェルスクリプトではない"));
+        assert!(install_block(&d, Path::new("/a/mrcr")).unwrap_err().into_ja().contains("シェルスクリプトではない"));
         assert_eq!(std::fs::read_to_string(d.join("post-commit")).unwrap(), original);
     }
 
@@ -955,7 +1044,7 @@ mod tests {
         let h = hooks_dir(&r).unwrap();
         assert!(h.ends_with(".git/hooks"), "{}", h.display());
         assert!(Command::new("git").arg("-C").arg(&r).args(["config", "core.hooksPath", ".husky"]).output().unwrap().status.success());
-        assert!(hooks_dir(&r).unwrap_err().contains("core.hooksPath"));
+        assert!(hooks_dir(&r).unwrap_err().into_ja().contains("core.hooksPath"));
     }
 
     #[test]
@@ -967,17 +1056,17 @@ mod tests {
         std::fs::write(&fake_cli, "#!/bin/sh\n").unwrap();
         std::env::set_var("MRCR_CLI", &fake_cli);
 
-        let on = set(&data, r.to_str().unwrap(), true, &["bugs".into(), "errors".into()], None).unwrap();
+        let on = set(&data, r.to_str().unwrap(), true, &["bugs".into(), "errors".into()], None, Lang::Ja).unwrap();
         assert!(on.enabled && on.installed && on.blocked.is_none(), "{on:?}");
         assert_eq!(on.recipes, vec!["bugs", "errors"]);
         assert!(r.join(".git/hooks/post-commit").exists());
 
-        let off = set(&data, r.to_str().unwrap(), false, &["bugs".into(), "errors".into()], None).unwrap();
+        let off = set(&data, r.to_str().unwrap(), false, &["bugs".into(), "errors".into()], None, Lang::Ja).unwrap();
         assert!(!off.enabled && !off.installed);
         assert!(!r.join(".git/hooks/post-commit").exists());
         assert_eq!(off.recipes, vec!["bugs", "errors"], "OFF にしても観点は残る");
 
-        assert!(set(&data, r.to_str().unwrap(), true, &["a b".into()], None).is_err(), "不正な観点は、何も変えずにエラー");
+        assert!(set(&data, r.to_str().unwrap(), true, &["a b".into()], None, Lang::Ja).is_err(), "不正な観点は、何も変えずにエラー");
         std::env::remove_var("MRCR_CLI");
     }
 
@@ -993,16 +1082,16 @@ mod tests {
         let hook = r.join(".git/hooks/post-commit");
 
         // 何も設定していない
-        assert_eq!(brief(&data, repo).unwrap(), Brief { enabled: false, installed: Some(false), error: None });
+        assert_eq!(brief(&data, repo, Lang::Ja).unwrap(), Brief { enabled: false, installed: Some(false), error: None });
         // 有効にして、フックを入れた
-        set(&data, repo, true, &["bugs".into()], None).unwrap();
-        assert_eq!(brief(&data, repo).unwrap(), Brief { enabled: true, installed: Some(true), error: None });
+        set(&data, repo, true, &["bugs".into()], None, Lang::Ja).unwrap();
+        assert_eq!(brief(&data, repo, Lang::Ja).unwrap(), Brief { enabled: true, installed: Some(true), error: None });
         // スクリプトを消した: 設定は ON のまま、入っていない（「要確認」になる）
         std::fs::remove_file(&hook).unwrap();
-        assert_eq!(brief(&data, repo).unwrap(), Brief { enabled: true, installed: Some(false), error: None });
+        assert_eq!(brief(&data, repo, Lang::Ja).unwrap(), Brief { enabled: true, installed: Some(false), error: None });
         // 外した: OFF
-        set(&data, repo, false, &["bugs".into()], None).unwrap();
-        assert_eq!(brief(&data, repo).unwrap(), Brief { enabled: false, installed: Some(false), error: None });
+        set(&data, repo, false, &["bugs".into()], None, Lang::Ja).unwrap();
+        assert_eq!(brief(&data, repo, Lang::Ja).unwrap(), Brief { enabled: false, installed: Some(false), error: None });
         std::env::remove_var("MRCR_CLI");
     }
 
@@ -1015,14 +1104,14 @@ mod tests {
         std::fs::write(&fake_cli, "#!/bin/sh\n").unwrap();
         std::env::set_var("MRCR_CLI", &fake_cli);
         let repo = r.to_str().unwrap();
-        set(&data, repo, true, &["bugs".into()], None).unwrap();
+        set(&data, repo, true, &["bugs".into()], None, Lang::Ja).unwrap();
 
         // フックのファイルを読めない（権限）: 「入っていない」ではなく、確認できない
         let hook = r.join(".git/hooks/post-commit");
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o000)).unwrap();
         if std::fs::read_to_string(&hook).is_err() {
-            let b = brief(&data, repo).unwrap();
+            let b = brief(&data, repo, Lang::Ja).unwrap();
             assert!(b.enabled && b.installed.is_none(), "{b:?}");
             assert!(b.error.as_deref().is_some_and(|e| e.contains("読めません")), "{b:?}");
         }
@@ -1031,12 +1120,12 @@ mod tests {
         // フックの置き場が .git の外（core.hooksPath）: 調べられない
         let outside = tmp("briefdata-outside");
         assert!(Command::new("git").arg("-C").arg(&*r).args(["config", "core.hooksPath"]).arg(&*outside).output().unwrap().status.success());
-        let b = brief(&data, repo).unwrap();
+        let b = brief(&data, repo, Lang::Ja).unwrap();
         assert!(b.installed.is_none() && b.error.as_deref().is_some_and(|e| e.contains("置き場")), "{b:?}");
 
         // 設定ファイルが壊れている: Err（呼ぶ側が、理由を残す）
         std::fs::write(data.join(FILE), "{broken").unwrap();
-        assert!(brief(&data, repo).is_err());
+        assert!(brief(&data, repo, Lang::Ja).is_err());
         std::env::remove_var("MRCR_CLI");
     }
 
@@ -1146,10 +1235,10 @@ mod tests {
         let cli = data.join("mrcr");
         std::fs::write(&cli, "#!/bin/sh\n").unwrap();
         std::env::set_var("MRCR_CLI", &cli);
-        let on = set(&data, r.to_str().unwrap(), true, &["bugs".into()], None).unwrap();
+        let on = set(&data, r.to_str().unwrap(), true, &["bugs".into()], None, Lang::Ja).unwrap();
         assert!(on.installed && !on.target_missing);
         std::fs::remove_file(&cli).unwrap();
-        let s = status(&data, r.to_str().unwrap()).unwrap();
+        let s = status(&data, r.to_str().unwrap(), Lang::Ja).unwrap();
         assert!(s.installed && s.cli.is_none() && s.target_missing, "{s:?}");
         std::env::remove_var("MRCR_CLI");
     }
@@ -1175,10 +1264,10 @@ mod tests {
         let (_g, r) = repo_with_spec("specv");
         let bugs = vec!["bugs".to_string()];
         assert!(validate_for_enable(&r, &bugs, Some("docs/spec.md")).is_ok());
-        assert!(validate_for_enable(&r, &bugs, Some("../outside.md")).unwrap_err().contains(".."));
-        assert!(validate_for_enable(&r, &bugs, Some("/etc/passwd.md")).unwrap_err().contains("相対パス"));
-        assert!(validate_for_enable(&r, &bugs, Some("docs/none.md")).unwrap_err().contains("見つかりません"));
-        assert!(validate_for_enable(&r, &bugs, Some("docs/code.rs")).unwrap_err().contains(".md または .txt"));
+        assert!(validate_for_enable(&r, &bugs, Some("../outside.md")).unwrap_err().into_ja().contains(".."));
+        assert!(validate_for_enable(&r, &bugs, Some("/etc/passwd.md")).unwrap_err().into_ja().contains("相対パス"));
+        assert!(validate_for_enable(&r, &bugs, Some("docs/none.md")).unwrap_err().into_ja().contains("見つかりません"));
+        assert!(validate_for_enable(&r, &bugs, Some("docs/code.rs")).unwrap_err().into_ja().contains(".md または .txt"));
         assert!(validate_for_enable(&r, &bugs, Some("docs")).is_err(), "フォルダは、設計書にならない");
     }
 
@@ -1196,9 +1285,9 @@ mod tests {
     fn a_recipe_that_needs_a_spec_needs_one_and_unknown_recipes_are_refused() {
         let (_g, r) = repo_with_spec("specneed");
         let spec_recipe = vec!["spec".to_string()];
-        assert!(validate_for_enable(&r, &spec_recipe, None).unwrap_err().contains("設計書が要ります"));
+        assert!(validate_for_enable(&r, &spec_recipe, None).unwrap_err().into_ja().contains("設計書が要ります"));
         assert!(validate_for_enable(&r, &spec_recipe, Some("docs/spec.md")).is_ok());
-        assert!(validate_for_enable(&r, &["nope".to_string()], None).unwrap_err().contains("見つかりません"));
+        assert!(validate_for_enable(&r, &["nope".to_string()], None).unwrap_err().into_ja().contains("見つかりません"));
     }
 
     #[test]
@@ -1217,13 +1306,13 @@ mod tests {
         std::env::set_var("MRCR_CLI", &cli);
         let recipes = vec!["bugs".to_string(), "spec".to_string()];
 
-        let on = set(&data, r.to_str().unwrap(), true, &recipes, Some("docs/spec.md")).unwrap();
+        let on = set(&data, r.to_str().unwrap(), true, &recipes, Some("docs/spec.md"), Lang::Ja).unwrap();
         assert_eq!(on.spec.as_deref(), Some("docs/spec.md"));
-        assert!(set(&data, r.to_str().unwrap(), true, &recipes, None).is_err(), "設計書なしでは、設計書の要る観点を ON にできない");
-        assert_eq!(status(&data, r.to_str().unwrap()).unwrap().spec.as_deref(), Some("docs/spec.md"), "断られたとき、設定は変わらない");
+        assert!(set(&data, r.to_str().unwrap(), true, &recipes, None, Lang::Ja).is_err(), "設計書なしでは、設計書の要る観点を ON にできない");
+        assert_eq!(status(&data, r.to_str().unwrap(), Lang::Ja).unwrap().spec.as_deref(), Some("docs/spec.md"), "断られたとき、設定は変わらない");
 
         std::fs::remove_file(r.join("docs/spec.md")).unwrap();
-        let off = set(&data, r.to_str().unwrap(), false, &recipes, Some("docs/spec.md")).unwrap();
+        let off = set(&data, r.to_str().unwrap(), false, &recipes, Some("docs/spec.md"), Lang::Ja).unwrap();
         assert!(!off.enabled && !off.installed, "ファイルが無くても、外せる");
         assert_eq!(off.spec.as_deref(), Some("docs/spec.md"), "OFF でも設計書の設定は残る");
         std::env::remove_var("MRCR_CLI");
@@ -1313,7 +1402,7 @@ mod tests {
         // 設定の一時ファイルの場所を、フォルダでふさぐ → 保存だけが失敗する
         std::fs::create_dir_all(data.join("hooks.json.tmp")).unwrap();
 
-        let err = set(&data, r.to_str().unwrap(), true, &["bugs".into()], None).unwrap_err();
+        let err = set(&data, r.to_str().unwrap(), true, &["bugs".into()], None, Lang::Ja).unwrap_err().into_ja();
         assert!(err.contains("設定を書けません") || err.contains("hooks.json"), "{err}");
         assert!(!err.contains("外せませんでした"), "巻き戻せたときは、その旨を足さない: {err}");
         assert!(!r.join(".git/hooks/post-commit").exists(), "保存に失敗したら、入れたフックは、残さない");
@@ -1323,8 +1412,9 @@ mod tests {
 
     #[test]
     fn the_save_error_says_when_the_rollback_failed_and_how_to_remove_the_hook_by_hand() {
-        assert_eq!(with_rollback_result("保存できません".into(), Ok(())), "保存できません");
-        let m = with_rollback_result("保存できません".into(), Err("権限がありません".into()));
+        let save = || HookError::Other("保存できません".into());
+        assert_eq!(with_rollback_result(save(), Ok(())).into_ja(), "保存できません");
+        let m = with_rollback_result(save(), Err(HookError::Other("権限がありません".into()))).into_ja();
         assert!(m.starts_with("保存できません"), "{m}");
         assert!(m.contains("外せませんでした: 権限がありません"), "{m}");
         assert!(m.contains(".git/hooks/post-commit"), "手で消す場所を、教える: {m}");
@@ -1363,7 +1453,7 @@ mod tests {
         let key = repo_key(r.to_str().unwrap()).unwrap();
         log_start(&data, &key, "run1", "abc", "件名", &["bugs".to_string()]).unwrap();
         log_end(&data, &key, "run1", 1, "レビュー完了（指摘あり 2 件）", 2, 5).unwrap();
-        let s = status(&data, r.to_str().unwrap()).unwrap();
+        let s = status(&data, r.to_str().unwrap(), Lang::Ja).unwrap();
         assert_eq!(s.last_run.as_ref().map(|l| l.code), Some(1));
         assert_eq!(s.recent.len(), 1);
         assert_eq!(s.recent[0].commit.as_deref(), Some("abc"));
@@ -1380,22 +1470,22 @@ mod tests {
         std::fs::write(&second, "#!/bin/sh\n").unwrap();
 
         std::env::set_var("MRCR_CLI", &first);
-        let before = status(&data, r.to_str().unwrap()).unwrap();
+        let before = status(&data, r.to_str().unwrap(), Lang::Ja).unwrap();
         assert_eq!(before.hook_cli, None, "フックが入っていないときは、書かれたパスは無い");
         assert_eq!(before.cli.as_deref(), Some(first.to_str().unwrap()));
 
-        let on = set(&data, r.to_str().unwrap(), true, &["bugs".into()], None).unwrap();
+        let on = set(&data, r.to_str().unwrap(), true, &["bugs".into()], None, Lang::Ja).unwrap();
         assert_eq!(on.hook_cli.as_deref(), Some(first.to_str().unwrap()), "フックに書いたパス");
 
         // あとから、見つかる mrcr が変わっても、フックに書かれているパスは、そのまま
         std::env::set_var("MRCR_CLI", &second);
-        let after = status(&data, r.to_str().unwrap()).unwrap();
+        let after = status(&data, r.to_str().unwrap(), Lang::Ja).unwrap();
         assert_eq!(after.hook_cli.as_deref(), Some(first.to_str().unwrap()));
         assert_eq!(after.cli.as_deref(), Some(second.to_str().unwrap()));
 
         // 入れ直す（OFF → ON）と、新しいほうに切り替わる
-        set(&data, r.to_str().unwrap(), false, &["bugs".into()], None).unwrap();
-        let again = set(&data, r.to_str().unwrap(), true, &["bugs".into()], None).unwrap();
+        set(&data, r.to_str().unwrap(), false, &["bugs".into()], None, Lang::Ja).unwrap();
+        let again = set(&data, r.to_str().unwrap(), true, &["bugs".into()], None, Lang::Ja).unwrap();
         assert_eq!(again.hook_cli.as_deref(), Some(second.to_str().unwrap()));
         std::env::remove_var("MRCR_CLI");
     }
@@ -1474,14 +1564,14 @@ mod tests {
         let key = repo_key(r.to_str().unwrap()).unwrap();
         log_start(&data, &key, "run1", "abc", "s", &["bugs".to_string()]).unwrap();
         log_end(&data, &key, "run1", 0, "完了", 0, 1).unwrap();
-        assert_eq!(status(&data, r.to_str().unwrap()).unwrap().log_unreadable, 0);
+        assert_eq!(status(&data, r.to_str().unwrap(), Lang::Ja).unwrap().log_unreadable, 0);
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().append(true).open(data.join(LOG)).unwrap();
         writeln!(f, "壊れた行 1").unwrap();
         writeln!(f, "{{\"at_ms\": \"数字ではない\", \"repo\": 1}}").unwrap();
         writeln!(f).unwrap();
         drop(f);
-        let s = status(&data, r.to_str().unwrap()).unwrap();
+        let s = status(&data, r.to_str().unwrap(), Lang::Ja).unwrap();
         assert_eq!(s.log_unreadable, 2, "空行は数えず、壊れた行と、形の違う行を数える");
         assert_eq!(s.recent.len(), 1, "読める行は、これまでどおり使える");
         assert_eq!(log_unreadable(&data), 2);

@@ -267,12 +267,12 @@ async fn hook_set(state: tauri::State<'_, AppState>, repo: String, enabled: bool
 /// 入口の確認（登録済みか）つき。コマンドは、この 2 つだけを呼ぶ。
 fn hook_status_checked(data_dir: &Path, repo: &str) -> Result<hooks::Status, String> {
     repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
-    hooks::status(data_dir, repo)
+    hooks::status(data_dir, repo, applang::get()).map_err(applang::hook_error)
 }
 
 fn hook_set_checked(data_dir: &Path, repo: &str, enabled: bool, recipes: &[String], specs: &[String]) -> Result<hooks::Status, String> {
     repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
-    hooks::set_specs(data_dir, repo, enabled, recipes, specs)
+    hooks::set_specs(data_dir, repo, enabled, recipes, specs, applang::get()).map_err(applang::hook_error)
 }
 
 #[tauri::command]
@@ -638,7 +638,8 @@ fn repo_hooks_checked(data_dir: &Path, paths: &[String]) -> std::collections::Ha
         if repos::require_registered(data_dir, p).is_err() {
             return None;
         }
-        Some(hooks::brief(data_dir, p).unwrap_or_else(|e| {
+        Some(hooks::brief(data_dir, p, applang::get()).unwrap_or_else(|e| {
+            let e = applang::hook_error(e);
             eprintln!("Git フックの状態を読めません（{p}）: {e}");
             hooks::Brief { enabled: false, installed: None, error: Some(e) }
         }))
@@ -2314,7 +2315,7 @@ mod tests {
         assert_eq!(hook_set_checked(&data, repo_s, false, &bugs, &s(&["docs/a.md", "./docs/a.md", " docs/a.md "])).unwrap().specs, s(&["docs/a.md"]));
         let six = s(&["docs/a.md", "docs/b.md", "docs/c.md", "docs/d.md", "docs/e.md", "docs/f.md"]);
         assert!(hook_set_checked(&data, repo_s, false, &bugs, &six).unwrap_err().contains("多すぎます"));
-        assert_eq!(hooks::status(&data, repo_s).unwrap().specs, s(&["docs/a.md"]), "断られたとき、設定は変わらない");
+        assert_eq!(hooks::status(&data, repo_s, i18n::Lang::Ja).unwrap().specs, s(&["docs/a.md"]), "断られたとき、設定は変わらない");
 
         // ON にする経路でも、複数が通る（試験用の mrcr を見せる）
         static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());

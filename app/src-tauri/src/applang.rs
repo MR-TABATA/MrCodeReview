@@ -41,6 +41,11 @@ pub fn store_error(e: mrcr_core::store::StoreError) -> String {
     e.message(get())
 }
 
+/// フックの設定・インストールの失敗を、アプリのいまの表示言語で文にする。
+pub fn hook_error(e: mrcr_core::hooks::HookError) -> String {
+    e.message(get())
+}
+
 pub fn snapshot_error(e: mrcr_core::snapshot::SnapshotError) -> String {
     e.message(get())
 }

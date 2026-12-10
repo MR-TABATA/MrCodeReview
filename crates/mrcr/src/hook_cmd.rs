@@ -22,26 +22,26 @@ pub fn run(action: HookAction, lang: &str) -> i32 {
     match action {
         HookAction::Enable { repo, recipe, spec } => {
             let recipes: Vec<String> = recipe.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-            let r = hooks::set_specs(&dir, &repo.to_string_lossy(), true, &recipes, &spec);
+            let r = hooks::set_specs(&dir, &repo.to_string_lossy(), true, &recipes, &spec, human);
             if r.is_ok() {
                 let wants_conv = recipes.iter().any(|r| r == mrcr_core::conventions::RECIPE_ID);
                 crate::trust_cmd::offer_after_hook_enable(&dir, &repo, wants_conv);
             }
-            report(t, r)
+            report(human, r)
         }
         HookAction::Disable { repo } => {
             // 観点と設計書は残す（いまの設定を読んで、そのまま渡す）
-            let (recipes, spec) = match hooks::status(&dir, &repo.to_string_lossy()) {
+            let (recipes, spec) = match hooks::status(&dir, &repo.to_string_lossy(), human) {
                 Ok(s) => (s.recipes, s.specs),
                 Err(e) => {
-                    eprintln!("{}", fill(t.run.err_plain, &[("e", &e)]));
+                    eprintln!("{}", fill(t.run.err_plain, &[("e", &e.message(human))]));
                     return 2;
                 }
             };
-            report(t, hooks::set_specs(&dir, &repo.to_string_lossy(), false, &recipes, &spec))
+            report(human, hooks::set_specs(&dir, &repo.to_string_lossy(), false, &recipes, &spec, human))
         }
-        HookAction::Log { repo, count, json } => log_cmd(t, &dir, &repo.to_string_lossy(), count, json),
-        HookAction::Status { repo, json } => match hooks::status(&dir, &repo.to_string_lossy()) {
+        HookAction::Log { repo, count, json } => log_cmd(human, &dir, &repo.to_string_lossy(), count, json),
+        HookAction::Status { repo, json } => match hooks::status(&dir, &repo.to_string_lossy(), human) {
             Ok(s) if json => {
                 println!("{}", serde_json::to_string_pretty(&s).unwrap_or_default());
                 0
@@ -51,7 +51,7 @@ pub fn run(action: HookAction, lang: &str) -> i32 {
                 0
             }
             Err(e) => {
-                eprintln!("{}", fill(t.run.err_plain, &[("e", &e)]));
+                eprintln!("{}", fill(t.run.err_plain, &[("e", &e.message(human))]));
                 2
             }
         },
@@ -59,14 +59,15 @@ pub fn run(action: HookAction, lang: &str) -> i32 {
     }
 }
 
-fn report(t: &i18n::Texts, r: Result<hooks::Status, String>) -> i32 {
+fn report(lang: Lang, r: Result<hooks::Status, hooks::HookError>) -> i32 {
+    let t = lang.texts();
     match r {
         Ok(s) => {
             print_status(&t.hook, &t.run, &s);
             0
         }
         Err(e) => {
-            eprintln!("{}", fill(t.run.err_plain, &[("e", &e)]));
+            eprintln!("{}", fill(t.run.err_plain, &[("e", &e.message(lang))]));
             2
         }
     }
@@ -128,12 +129,13 @@ fn state_label(h: &HookTexts, state: &str) -> &'static str {
     }
 }
 
-fn log_cmd(t: &i18n::Texts, dir: &Path, repo: &str, count: usize, json: bool) -> i32 {
+fn log_cmd(lang: Lang, dir: &Path, repo: &str, count: usize, json: bool) -> i32 {
+    let t = lang.texts();
     let h = &t.hook;
     let key = match hooks::repo_key(repo) {
         Ok(k) => k,
         Err(e) => {
-            eprintln!("{}", fill(t.run.err_plain, &[("e", &e)]));
+            eprintln!("{}", fill(t.run.err_plain, &[("e", &e.message(lang))]));
             return 2;
         }
     };
@@ -247,9 +249,9 @@ fn summarize(h: &HookTexts, total: usize, findings: usize, failed: &[String]) ->
 /// 実行ログを書けなかったときは、握りつぶさず、標準エラーに出す
 /// （フックの中では見えないが、手で走らせたとき・`--verbose` のときに分かる。画面に何も出ない原因は、たいていこれ）。
 /// 書けなかったときは true（呼び出し側が、実行の結果にも反映したいときに使う）。
-fn warn_log(h: &HookTexts, r: Result<(), String>) -> bool {
+fn warn_log(lang: Lang, r: Result<(), hooks::HookError>) -> bool {
     if let Err(e) = r {
-        eprintln!("{}", fill(h.warn_log, &[("e", &e)]));
+        eprintln!("{}", fill(lang.texts().hook.warn_log, &[("e", &e.message(lang))]));
         return true;
     }
     false
@@ -271,15 +273,16 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool, lang: Lang) -> i3
     let key = match hooks::repo_key(&cwd) {
         Ok(k) => k,
         Err(e) => {
-            warn_log(h, hooks::append_log(dir, &cwd, 2, &fill(h.no_repo, &[("e", &e.to_string())])));
-            say(fill(h.no_repo, &[("e", &e.to_string())]));
+            warn_log(lang, hooks::append_log(dir, &cwd, 2, &fill(h.no_repo, &[("e", &e.message(lang))])));
+            say(fill(h.no_repo, &[("e", &e.message(lang))]));
             return 0;
         }
     };
     let cfg = match hooks::load(dir) {
         Ok(c) => c,
         Err(e) => {
-            warn_log(h, hooks::append_log(dir, &key, 2, &e));
+            let e = e.message(lang);
+            warn_log(lang, hooks::append_log(dir, &key, 2, &e));
             say(e);
             return 0;
         }
@@ -291,7 +294,7 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool, lang: Lang) -> i3
     let exe = match std::env::current_exe() {
         Ok(e) => e,
         Err(e) => {
-            warn_log(h, hooks::append_log(dir, &key, 2, &fill(h.no_exe, &[("e", &e.to_string())])));
+            warn_log(lang, hooks::append_log(dir, &key, 2, &fill(h.no_exe, &[("e", &e.to_string())])));
             return 0;
         }
     };
@@ -301,13 +304,13 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool, lang: Lang) -> i3
     let short = git_out(&key, &["rev-parse", "--short", "HEAD"]);
     let subject = git_out(&key, &["log", "-1", "--format=%s"]);
     if full.is_empty() {
-        warn_log(h, hooks::append_log(dir, &key, 2, h.no_head));
+        warn_log(lang, hooks::append_log(dir, &key, 2, h.no_head));
         return 0;
     }
     let run = hooks::new_run_id();
     let started = Instant::now();
     let total = entry.recipes.len();
-    warn_log(h, hooks::log_start(dir, &key, &run, &short, &subject, &entry.recipes));
+    warn_log(lang, hooks::log_start(dir, &key, &run, &short, &subject, &entry.recipes));
     say(fill(h.start, &[("short", &short), ("subject", &subject), ("total", &total.to_string())]));
 
     // リポジトリ内の観点・指示を、確認が済んでいないため使わないときは、そのことを、この実行に添えて残す（黙って捨てない）。
@@ -323,7 +326,7 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool, lang: Lang) -> i3
     // 案内を hooks.log に書けなかった件数。フックだけを使う人は、ログでしか理由を追えないので、実行の結果にも添える
     let mut lost_notes = 0usize;
     for n in notes {
-        if warn_log(h, hooks::log_note(dir, &key, &run, &n)) {
+        if warn_log(lang, hooks::log_note(dir, &key, &run, &n)) {
             lost_notes += 1;
         }
         say(fill(lang.texts().run.notice, &[("n", &n)]));
@@ -348,7 +351,7 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool, lang: Lang) -> i3
             Ok(o) => classify(h, o.status.code(), &o.stdout, &String::from_utf8_lossy(&o.stderr)),
             Err(e) => (false, 0, Some(fill(h.spawn_failed, &[("e", &e.to_string())]))),
         };
-        warn_log(h, hooks::log_step(dir, &key, &run, recipe, i + 1, total, ok, count, ms, error.as_deref()));
+        warn_log(lang, hooks::log_step(dir, &key, &run, recipe, i + 1, total, ok, count, ms, error.as_deref()));
         if ok {
             findings_total += count;
             say(fill(h.step_ok_say, &[("i", &(i + 1).to_string()), ("t", &total.to_string()), ("recipe", recipe), ("count", &count.to_string()), ("secs", &secs(h, ms))]));
@@ -364,7 +367,7 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool, lang: Lang) -> i3
     if lost_notes > 0 {
         message.push_str(&fill(h.lost_notes, &[("n", &lost_notes.to_string())]));
     }
-    warn_log(h, hooks::log_end(dir, &key, &run, code, &message, findings_total, ms));
+    warn_log(lang, hooks::log_end(dir, &key, &run, code, &message, findings_total, ms));
     say(fill(h.end_say, &[("message", &message), ("secs", &secs(h, ms))]));
     0
 }
