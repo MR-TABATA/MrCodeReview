@@ -291,9 +291,9 @@ pub fn base_label_for(label: &str, lang: crate::i18n::Lang) -> &str {
 // ── 集める ────────────────────────────────────────────────────────────────────
 
 /// 1 件のレビューの、レポート用の中身。**読み取りに失敗したら、エラーを返す**（空や「記録なし」に見せない）。
-fn entry_of(conn: &rusqlite::Connection, rec: &ReviewRecord, n: usize, later: &HashMap<(String, usize), Later>, o: &Options) -> Result<ReviewEntry, String> {
+fn entry_of(conn: &rusqlite::Connection, rec: &ReviewRecord, n: usize, later: &HashMap<(String, usize), Later>, o: &Options, lang: crate::i18n::Lang) -> Result<ReviewEntry, String> {
     let count = rec.findings.len();
-    let ctx = |e: String| format!("レビュー {} の記録を読み取れません: {e}", rec.id);
+    let ctx = |e: String| crate::i18n::fill(lang.texts().misc.report_entry, &[("id", &rec.id), ("e", &e)]);
     let log_rows = triage::try_log_with_conn(conn, &rec.id).map_err(ctx)?;
     let states = triage::try_get_with_conn(conn, &rec.id, count).map_err(ctx)?;
     let notes = notes::try_get_all_with_logs(conn, &rec.id, count, &log_rows).map_err(ctx)?;
@@ -368,7 +368,16 @@ fn entry_of(conn: &rusqlite::Connection, rec: &ReviewRecord, n: usize, later: &H
 /// **読み取りに失敗したら、エラーを返し、出力を止める**（空のレポートや、「記録なし」だらけのレポートに見せない）。
 /// 壊れていて読めなかった記録は、飛ばして、その件数を、出力の「注意」に書く（黙って抜かない）。
 pub fn build(data_dir: &Path, o: &Options, app_name: &str, app_version: &str) -> Result<Report, String> {
-    let (pool, unreadable) = store::try_load_all(data_dir).map_err(|e| format!("レポートの元になる記録を読み取れませんでした。出力を止めました（{}）", e.into_ja()))?; // report.rs を型にするときに外す
+    let lang_code = match o.lang.as_deref().and_then(crate::i18n::Lang::from_code) {
+        Some(l) => l.code().to_string(),
+        None => {
+            let s_lang = crate::settings::load(data_dir).ok().map(|s| s.language).unwrap_or_else(|| "auto".to_string());
+            crate::i18n::Lang::resolve_arg(Some(&s_lang), crate::system_lang()).unwrap_or_default().code().to_string()
+        }
+    };
+    let lang = crate::i18n::Lang::from_code(&lang_code).unwrap_or_default();
+    let halted = |cause: String| crate::i18n::fill(lang.texts().misc.report_halted, &[("cause", &cause)]);
+    let (pool, unreadable) = store::try_load_all(data_dir).map_err(|e| halted(e.message(lang)))?;
     // 「その後」は、選ばなかったレビューも含めて作る（選んだレビューの指摘が、あとのレビューで、どうなったか）。キーは、レビューの識別子なので、リポジトリで絞らなくてよい
     let all = &pool;
     let mut later: HashMap<(String, usize), Later> = HashMap::new();
@@ -396,23 +405,16 @@ pub fn build(data_dir: &Path, o: &Options, app_name: &str, app_version: &str) ->
             .collect(),
     };
     picked.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
-    let conn = db::open(data_dir).map_err(|e| format!("レポートの元になる記録を読み取れませんでした。出力を止めました（{}）", e.into_ja()))?; // report.rs を型にするときに外す;
-    let resolved_lang = match o.lang.as_deref().and_then(crate::i18n::Lang::from_code) {
-        Some(l) => l.code().to_string(),
-        None => {
-            let s_lang = crate::settings::load(data_dir).ok().map(|s| s.language).unwrap_or_else(|| "auto".to_string());
-            crate::i18n::Lang::resolve_arg(Some(&s_lang), crate::system_lang()).unwrap_or_default().code().to_string()
-        }
-    };
+    let conn = db::open(data_dir).map_err(|e| halted(e.message(lang)))?;
     let mut effective_o = o.clone();
-    effective_o.lang = Some(resolved_lang.clone());
+    effective_o.lang = Some(lang_code.clone());
 
     let reviews: Vec<ReviewEntry> = picked
         .iter()
         .enumerate()
-        .map(|(i, r)| entry_of(&conn, r, i + 1, &later, &effective_o))
+        .map(|(i, r)| entry_of(&conn, r, i + 1, &later, &effective_o, lang))
         .collect::<Result<_, _>>()
-        .map_err(|e| format!("レポートの元になる記録を読み取れませんでした。出力を止めました（{e}）"))?;
+        .map_err(halted)?;
 
     let mut s = Summary { reviews: reviews.len(), ..Summary::default() };
     for r in &reviews {
@@ -439,7 +441,7 @@ pub fn build(data_dir: &Path, o: &Options, app_name: &str, app_version: &str) ->
         generated_at: db::now_ms(),
         app_name: app_name.to_string(),
         app_version: app_version.to_string(),
-        lang: resolved_lang,
+        lang: lang_code,
         options_repo: o.repo.clone(),
         since_ms: o.since_ms,
         until_ms: o.until_ms,
