@@ -116,7 +116,7 @@ fn main() {
         },
         Some(Commands::Handoff { action }) => handoff_cmd::run(action),
         Some(Commands::Mcp { action }) => mcp_cmd::run(action),
-        Some(Commands::Hook { action }) => hook_cmd::run(action),
+        Some(Commands::Hook { action }) => hook_cmd::run(action, &cli.review.lang),
         Some(Commands::Trust { repo, revoke, yes, status, json }) => trust_cmd::run(&resolve_data_dir(), &repo, revoke, yes, status, json),
         Some(Commands::Review(args)) => run_review(args),
         None => run_review(cli.review),

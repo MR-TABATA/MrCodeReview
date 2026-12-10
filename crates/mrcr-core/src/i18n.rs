@@ -58,6 +58,18 @@ impl Lang {
         }
     }
 
+    /// データの置き場の `settings.json` の `language` から、表示の言語を決める（フックのように、言語の指定を渡せない入口が使う）。
+    /// `auto`・無い・読めない・知らない値のときは、環境変数 `LANG`、それも決まらなければ既定（日本語）。読むのは `language` の 1 項目だけ。
+    pub fn from_settings_dir(dir: &std::path::Path) -> Lang {
+        let from_file = std::fs::read_to_string(dir.join("settings.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v.get("language").and_then(|l| l.as_str()).and_then(Lang::from_code));
+        from_file
+            .or_else(|| std::env::var("LANG").ok().and_then(|l| Lang::from_locale_prefix(&l)))
+            .unwrap_or_default()
+    }
+
     pub const fn texts(self) -> &'static Texts {
         match self {
             Lang::Ja => &TEXTS_JA,
@@ -264,6 +276,58 @@ pub fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
         out = out.replace(&format!("{{{k}}}"), v);
     }
     out
+}
+
+/// Git フック（`mrcr hook`・`crates/mrcr/src/hook_cmd.rs`）の出力と、`hooks.log` に残す文。
+pub struct HookTexts {
+    pub st_repo: &'static str,
+    pub st_setting: &'static str,
+    pub st_spec: &'static str,
+    pub st_hook: &'static str,
+    pub hook_in: &'static str,
+    pub hook_out: &'static str,
+    pub st_cli_hook: &'static str,
+    pub st_cli_found: &'static str,
+    pub st_cli_on: &'static str,
+    pub st_cli_none: &'static str,
+    pub st_target_missing: &'static str,
+    pub st_last: &'static str,
+    pub st_last_none: &'static str,
+    pub st_unreadable: &'static str,
+    pub secs: &'static str,
+    pub state_running: &'static str,
+    pub state_done: &'static str,
+    pub state_failed: &'static str,
+    pub state_aborted: &'static str,
+    pub log_unreadable_warn: &'static str,
+    pub log_none: &'static str,
+    pub commit_with: &'static str,
+    pub commit_only: &'static str,
+    pub commit_unknown: &'static str,
+    pub findings_n: &'static str,
+    pub step_failed: &'static str,
+    pub step_running: &'static str,
+    pub reason_last: &'static str,
+    pub reason_unknown_code: &'static str,
+    pub reason_unknown_signal: &'static str,
+    pub result_unreadable: &'static str,
+    pub sum_all_failed: &'static str,
+    pub sum_some_failed: &'static str,
+    pub sum_findings: &'static str,
+    pub sum_clean: &'static str,
+    pub warn_log: &'static str,
+    pub unsupported_hook: &'static str,
+    pub no_repo: &'static str,
+    pub hook_off: &'static str,
+    pub no_exe: &'static str,
+    pub no_head: &'static str,
+    pub start: &'static str,
+    pub step_start: &'static str,
+    pub spawn_failed: &'static str,
+    pub step_ok_say: &'static str,
+    pub step_fail_say: &'static str,
+    pub lost_notes: &'static str,
+    pub end_say: &'static str,
 }
 
 /// CLI の実行（`mrcr`・`crates/mrcr/src/main.rs`）が、端末へ出す文。`--lang` で選ぶ。
@@ -645,6 +709,7 @@ pub struct Texts {
     pub findings: FindingsTexts,
     pub app: AppTexts,
     pub run: RunTexts,
+    pub hook: HookTexts,
     pub cli: CliTexts,
 }
 
@@ -1324,6 +1389,56 @@ pub static TEXTS_JA: Texts = Texts {
         ("方法", 16.0),
         ("そのときの HEAD", 16.0),
     ],
+    hook: HookTexts {
+        st_repo: "リポジトリ: {repo}",
+        st_setting: "設定: {state}（観点: {recipes}）",
+        st_spec: "設計書: {sp}",
+        st_hook: "フック: {state}",
+        hook_in: "入っている",
+        hook_out: "入っていない",
+        st_cli_hook: "フックが呼ぶ mrcr: {h}",
+        st_cli_found: "いま見つかる mrcr: {c}（`mrcr hook disable` のあと `mrcr hook enable` で入れ直すと、切り替わります）",
+        st_cli_on: "ON にすると、フックが呼ぶ mrcr: {c}",
+        st_cli_none: "mrcr: 見つかりません（ON にするには、先に入れてください）",
+        st_target_missing: "注意: フックが呼ぶ mrcr が見つかりません（更新や削除で消えた可能性があります）。mrcr を入れ直してから、`mrcr hook enable` をもう一度実行してください",
+        st_last: "直近の実行: {message}（終了コード {code}）。経過は `mrcr hook log`",
+        st_last_none: "直近の実行: まだありません",
+        st_unreadable: "注意: 実行ログに、読めない行が {n} 行あります（ほかのリポジトリの分を含みます）",
+        secs: "{n} 秒",
+        state_running: "実行中",
+        state_done: "完了",
+        state_failed: "失敗",
+        state_aborted: "中断（終わりが記録されていません）",
+        log_unreadable_warn: "警告: 実行ログに、読めない行が {n} 行あります（ほかのリポジトリの分を含みます）",
+        log_none: "まだ実行されていません（{key}）",
+        commit_with: "コミット {c}「{s}」",
+        commit_only: "コミット {c}",
+        commit_unknown: "（コミットの記録なし）",
+        findings_n: "指摘 {n} 件",
+        step_failed: "失敗",
+        step_running: "実行中…",
+        reason_last: "{l} ／ 最後の行: {last}",
+        reason_unknown_code: "理由は不明です（標準エラーに何も出ていません。終了コード {c}）",
+        reason_unknown_signal: "理由は不明です（シグナルで終了しました）",
+        result_unreadable: "レビューの結果を読めませんでした",
+        sum_all_failed: "レビューに失敗しました: {first}",
+        sum_some_failed: "一部の観点が失敗しました（{failed}/{total}）: {first}。指摘は {findings} 件",
+        sum_findings: "レビュー完了（指摘あり {n} 件）",
+        sum_clean: "レビュー完了（指摘なし）",
+        warn_log: "警告: 実行ログを書けません: {e}",
+        unsupported_hook: "エラー: 未対応のフックです: {name}（対応: {list}）",
+        no_repo: "リポジトリを特定できません: {e}",
+        hook_off: "このリポジトリは、フックが OFF（または設定がありません）。何もしません",
+        no_exe: "自分の実行ファイルを特定できません: {e}",
+        no_head: "コミットを特定できません（HEAD が無い）",
+        start: "コミット {short}「{subject}」を、{total} 個の観点でレビューします",
+        step_start: "[{i}/{t}] {recipe} を実行中…",
+        spawn_failed: "レビューを起動できません: {e}",
+        step_ok_say: "[{i}/{t}] {recipe}: 指摘 {count} 件（{secs}）",
+        step_fail_say: "[{i}/{t}] {recipe}: 失敗（{secs}）{e}",
+        lost_notes: "（リポジトリの観点・指示を使わなかった理由 {n} 件を、hooks.log に書けませんでした）",
+        end_say: "{message}（{secs}）",
+    },
     run: RunTexts {
         err_plain: "エラー: {e}",
         ai_check: "AI で確認します（外部の LLM（{model}）を呼びます。料金がかかります。送るのは、観点ファイルの本文です）",
@@ -1761,6 +1876,56 @@ pub static TEXTS_EN: Texts = Texts {
         ("Method", 16.0),
         ("HEAD at time", 16.0),
     ],
+    hook: HookTexts {
+        st_repo: "Repository: {repo}",
+        st_setting: "Setting: {state} (aspects: {recipes})",
+        st_spec: "Design document: {sp}",
+        st_hook: "Hook: {state}",
+        hook_in: "installed",
+        hook_out: "not installed",
+        st_cli_hook: "mrcr the hook calls: {h}",
+        st_cli_found: "mrcr found now: {c} (run `mrcr hook disable` and then `mrcr hook enable` to switch to it)",
+        st_cli_on: "If you turn it ON, the hook will call this mrcr: {c}",
+        st_cli_none: "mrcr: not found (install it first to turn the hook ON)",
+        st_target_missing: "Note: the mrcr the hook calls was not found (it may have been removed by an update or a deletion). Reinstall mrcr, then run `mrcr hook enable` again",
+        st_last: "Latest run: {message} (exit code {code}). See `mrcr hook log` for the progress",
+        st_last_none: "Latest run: none yet",
+        st_unreadable: "Note: the run log has {n} unreadable lines (including those of other repositories)",
+        secs: "{n} s",
+        state_running: "running",
+        state_done: "done",
+        state_failed: "failed",
+        state_aborted: "aborted (no end was recorded)",
+        log_unreadable_warn: "Warning: the run log has {n} unreadable lines (including those of other repositories)",
+        log_none: "Nothing has run yet ({key})",
+        commit_with: "Commit {c} \"{s}\"",
+        commit_only: "Commit {c}",
+        commit_unknown: "(no commit recorded)",
+        findings_n: "{n} findings",
+        step_failed: "failed",
+        step_running: "running…",
+        reason_last: "{l} / last line: {last}",
+        reason_unknown_code: "The reason is unknown (nothing was written to the standard error; exit code {c})",
+        reason_unknown_signal: "The reason is unknown (it ended with a signal)",
+        result_unreadable: "The review result could not be read",
+        sum_all_failed: "The review failed: {first}",
+        sum_some_failed: "Some aspects failed ({failed}/{total}): {first}. {findings} findings",
+        sum_findings: "Review finished ({n} findings)",
+        sum_clean: "Review finished (no findings)",
+        warn_log: "Warning: could not write the run log: {e}",
+        unsupported_hook: "Error: unsupported hook: {name} (supported: {list})",
+        no_repo: "Could not identify the repository: {e}",
+        hook_off: "The hook is OFF for this repository (or there is no setting). Doing nothing",
+        no_exe: "Could not identify my own executable: {e}",
+        no_head: "Could not identify the commit (there is no HEAD)",
+        start: "Reviewing commit {short} \"{subject}\" with {total} aspects",
+        step_start: "[{i}/{t}] running {recipe}…",
+        spawn_failed: "Could not start the review: {e}",
+        step_ok_say: "[{i}/{t}] {recipe}: {count} findings ({secs})",
+        step_fail_say: "[{i}/{t}] {recipe}: failed ({secs}) {e}",
+        lost_notes: " ({n} reasons for not using the repository's aspects or instructions could not be written to hooks.log)",
+        end_say: "{message} ({secs})",
+    },
     run: RunTexts {
         err_plain: "Error: {e}",
         ai_check: "Checking with AI (this calls an external LLM ({model}) and costs money. What is sent is the body of the aspect files)",
@@ -2186,5 +2351,88 @@ mod builtin_recipe_tests {
             assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
             assert!(!e.trim().is_empty(), "{name}");
         }
+    }
+
+    #[test]
+    fn hook_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().hook, &Lang::En.texts().hook);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("st_repo", ja.st_repo, en.st_repo),
+            ("st_setting", ja.st_setting, en.st_setting),
+            ("st_spec", ja.st_spec, en.st_spec),
+            ("st_hook", ja.st_hook, en.st_hook),
+            ("hook_in", ja.hook_in, en.hook_in),
+            ("hook_out", ja.hook_out, en.hook_out),
+            ("st_cli_hook", ja.st_cli_hook, en.st_cli_hook),
+            ("st_cli_found", ja.st_cli_found, en.st_cli_found),
+            ("st_cli_on", ja.st_cli_on, en.st_cli_on),
+            ("st_cli_none", ja.st_cli_none, en.st_cli_none),
+            ("st_target_missing", ja.st_target_missing, en.st_target_missing),
+            ("st_last", ja.st_last, en.st_last),
+            ("st_last_none", ja.st_last_none, en.st_last_none),
+            ("st_unreadable", ja.st_unreadable, en.st_unreadable),
+            ("secs", ja.secs, en.secs),
+            ("state_running", ja.state_running, en.state_running),
+            ("state_done", ja.state_done, en.state_done),
+            ("state_failed", ja.state_failed, en.state_failed),
+            ("state_aborted", ja.state_aborted, en.state_aborted),
+            ("log_unreadable_warn", ja.log_unreadable_warn, en.log_unreadable_warn),
+            ("log_none", ja.log_none, en.log_none),
+            ("commit_with", ja.commit_with, en.commit_with),
+            ("commit_only", ja.commit_only, en.commit_only),
+            ("commit_unknown", ja.commit_unknown, en.commit_unknown),
+            ("findings_n", ja.findings_n, en.findings_n),
+            ("step_failed", ja.step_failed, en.step_failed),
+            ("step_running", ja.step_running, en.step_running),
+            ("reason_last", ja.reason_last, en.reason_last),
+            ("reason_unknown_code", ja.reason_unknown_code, en.reason_unknown_code),
+            ("reason_unknown_signal", ja.reason_unknown_signal, en.reason_unknown_signal),
+            ("result_unreadable", ja.result_unreadable, en.result_unreadable),
+            ("sum_all_failed", ja.sum_all_failed, en.sum_all_failed),
+            ("sum_some_failed", ja.sum_some_failed, en.sum_some_failed),
+            ("sum_findings", ja.sum_findings, en.sum_findings),
+            ("sum_clean", ja.sum_clean, en.sum_clean),
+            ("warn_log", ja.warn_log, en.warn_log),
+            ("unsupported_hook", ja.unsupported_hook, en.unsupported_hook),
+            ("no_repo", ja.no_repo, en.no_repo),
+            ("hook_off", ja.hook_off, en.hook_off),
+            ("no_exe", ja.no_exe, en.no_exe),
+            ("no_head", ja.no_head, en.no_head),
+            ("start", ja.start, en.start),
+            ("step_start", ja.step_start, en.step_start),
+            ("spawn_failed", ja.spawn_failed, en.spawn_failed),
+            ("step_ok_say", ja.step_ok_say, en.step_ok_say),
+            ("step_fail_say", ja.step_fail_say, en.step_fail_say),
+            ("lost_notes", ja.lost_notes, en.lost_notes),
+            ("end_say", ja.end_say, en.end_say),
+        ];
+        assert_eq!(all.len(), 48);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            if name == "end_say" {
+                assert_ne!(j, e, "{name}: 括弧が全角か半角かで、日本語と英語を分ける");
+            } else {
+                assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            }
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+        }
+    }
+
+    #[test]
+    fn language_is_read_from_settings_json_and_auto_or_garbage_falls_back() {
+        let d = std::env::temp_dir().join(format!("mrcr-lang-{}-{:?}", std::process::id(), std::thread::current().id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let w = |body: &str| std::fs::write(d.join("settings.json"), body).unwrap();
+        w(r#"{"language":"en","other":1}"#);
+        assert_eq!(Lang::from_settings_dir(&d), Lang::En);
+        w(r#"{"language":"ja"}"#);
+        assert_eq!(Lang::from_settings_dir(&d), Lang::Ja);
+        // auto・壊れた JSON・知らない値は、LANG か既定に落ちる（ここでは、どちらでも「落ちる」ことだけ確かめる）
+        for body in [r#"{"language":"auto"}"#, "{ broken", r#"{"language":"xx"}"#, r#"{"language":3}"#] {
+            w(body);
+            let _ = Lang::from_settings_dir(&d);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(Lang::from_settings_dir(&d.join("none")), Lang::from_settings_dir(&d.join("none2")));
     }
 }

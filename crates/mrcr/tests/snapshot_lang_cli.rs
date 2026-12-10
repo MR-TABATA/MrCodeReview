@@ -74,3 +74,36 @@ fn a_missing_path_is_reported_in_english_with_no_japanese_when_lang_is_en_and_un
     assert!(err.contains("エラー: 指定されたパス (") && err.contains(") が見つかりません。"), "{err}");
     let _ = std::fs::remove_dir_all(plain.parent().unwrap());
 }
+
+#[test]
+fn hook_status_and_log_print_no_japanese_with_lang_en_and_the_hook_run_follows_settings_json() {
+    let (plain, data) = scratch("hook");
+    let repo = plain.join("r");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let o = Command::new("git").arg("-C").arg(&repo).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    let mrcr = |args: &[&str], cwd: &std::path::Path| {
+        let o = Command::new(env!("CARGO_BIN_EXE_mrcr")).args(args).current_dir(cwd).env("MRCR_DATA_DIR", &data).output().unwrap();
+        format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    };
+    let r = repo.to_str().unwrap();
+    for sub in [["hook", "status"], ["hook", "log"]] {
+        let en = mrcr(&["--lang", "en", sub[0], sub[1], "-C", r], &plain);
+        assert!(!has_japanese(&en), "{sub:?} の出力に日本語が混ざっています: {en}");
+        let ja = mrcr(&["--lang", "ja", sub[0], sub[1], "-C", r], &plain);
+        assert!(has_japanese(&ja), "{sub:?}: {ja}");
+    }
+    // Git のフック（引数で言語を渡せない入口）は、データの置き場の settings.json の language に従う
+    let _ = mrcr(&["--lang", "ja", "hook", "enable", "-C", r, "-r", "bugs"], &plain);
+    std::fs::write(data.join("settings.json"), r#"{"language":"en"}"#).unwrap();
+    let out = mrcr(&["hook", "run", "post-commit", "--verbose", "--mock"], &repo);
+    assert!(out.contains("Review finished") || out.contains("running"), "{out}");
+    assert!(!has_japanese(&out), "フックの出力に日本語が混ざっています: {out}");
+    let log = std::fs::read_to_string(data.join("hooks.log")).unwrap_or_default();
+    assert!(!has_japanese(&log), "hooks.log に日本語が混ざっています: {log}");
+    let _ = std::fs::remove_dir_all(plain.parent().unwrap());
+}
