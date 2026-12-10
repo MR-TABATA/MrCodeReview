@@ -1579,6 +1579,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       '実行': 'Execution',
       '仕分けの引き継ぎ': 'Triage Carry-over',
       '画面': 'Display',
+      '連携': 'Integrations',
     },
     settingMeta: {
       max_file_bytes: {
@@ -1682,6 +1683,34 @@ export const MESSAGES: Record<Lang, Messages> = {
         description: 'Display language and built-in review angle prompt language (auto: follow OS).',
         why: '"Auto" matches your operating system language naturally.',
         when: 'Change to English or Japanese to fix the language.',
+      },
+      initial_triage_high: {
+        label: 'Initial triage for High (critical)',
+        description: 'The triage automatically assigned to High-severity findings when a review finishes.',
+        why: 'Critical bugs are expected to be fixed, so starting them as "Fix" saves a manual triage step.',
+        when: 'Set it to "Unsorted" if you would rather check first and decide yourself.',
+        unit: '',
+      },
+      initial_triage_medium: {
+        label: 'Initial triage for Medium (warning)',
+        description: 'The triage automatically assigned to Medium-severity findings when a review finishes.',
+        why: 'Warning-level findings are usually worth fixing too, so starting them as "Fix" saves a manual triage step.',
+        when: 'Set it to "Unsorted" if you want to check manually before deciding.',
+        unit: '',
+      },
+      initial_triage_low: {
+        label: 'Initial triage for Low (minor)',
+        description: 'The triage automatically assigned to Low-severity findings when a review finishes.',
+        why: 'Minor findings often involve style or taste, so they stay "Unsorted" for a person to check instead of being marked "Fix" automatically.',
+        when: 'Set it to "Fix" to act on every minor finding, or "Dismiss" to ignore them all.',
+        unit: '',
+      },
+      agents: {
+        label: 'Linked agents',
+        description: 'The command names of coding agents you can launch with one click (such as claude, agy).',
+        why: 'claude and agy are registered by default, so you can launch them straight from the terminal without copy and paste.',
+        when: 'Set it when you want to add or customize your own agents (one per line).',
+        unit: '',
       },
     },
     settingsTabs: [
