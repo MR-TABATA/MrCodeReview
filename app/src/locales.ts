@@ -231,6 +231,7 @@ export interface Messages {
     emptyTitle: string;
     emptyHint: string;
     appIconTitle: (title: string) => string;
+    groupCollapseTitle: (name: string) => string;
     renameTitle: string;
     setNameTitle: string;
     unlinkTitle: string;
@@ -494,6 +495,7 @@ export interface Messages {
     repoSwitchFailed: (err: string) => string;
     repoBranchesFailed: (err: string) => string;
     historyLoadFailed: (err: string) => string;
+    agentsLoadFailed: (err: string) => string;
     repoHooksFailed: (err: string) => string;
     branchTitle: string;
     historySearchPlaceholder: string;
@@ -981,6 +983,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       emptyTitle: '登録されたリポジトリがありません。',
       emptyHint: '「+ 追加」からリポジトリを登録してください。',
       appIconTitle: (title) => `${title} のアプリアイコン`,
+      groupCollapseTitle: (name) => `${name}（クリックで折りたたみ）`,
       renameTitle: '表示名を変更',
       setNameTitle: '表示名をつける',
       unlinkTitle: '登録を解除',
@@ -1241,6 +1244,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       hookRunsHeading: 'フックの実行',
       repoSwitchFailed: (err) => `リポジトリを切り替えられませんでした（ページは、そのままです）: ${err}`,
       historyLoadFailed: (err) => `履歴を読めませんでした（「履歴が無い」のではありません）: ${err}`,
+      agentsLoadFailed: (err) => `エージェント設定の読み込みに失敗しました: ${err}`,
       repoBranchesFailed: (err) => `ブランチ名を読めませんでした（前の表示のままです）: ${err}`,
       repoHooksFailed: (err) => `Git フックの状態を読めませんでした（前の表示のままです）: ${err}`,
       branchTitle: 'いま、チェックアウトしているブランチ',
@@ -1842,6 +1846,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       emptyTitle: 'No registered repositories.',
       emptyHint: 'Register a repository using "+ Add".',
       appIconTitle: (title) => `${title} app icon`,
+      groupCollapseTitle: (name) => `${name} (click to collapse)`,
       renameTitle: 'Rename',
       setNameTitle: 'Set display name',
       unlinkTitle: 'Unlink registration',
@@ -2180,6 +2185,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       hookRunsHeading: 'Hook runs',
       repoSwitchFailed: (err) => `Could not switch the repository (the page stays as it is): ${err}`,
       historyLoadFailed: (err) => `Could not read the history (this is not "no history"): ${err}`,
+      agentsLoadFailed: (err) => `Could not load the agent settings: ${err}`,
       repoBranchesFailed: (err) => `Could not read the branch names (showing the previous values): ${err}`,
       repoHooksFailed: (err) => `Could not read the Git hook status (showing the previous values): ${err}`,
       branchTitle: 'The branch checked out now',

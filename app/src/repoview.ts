@@ -323,7 +323,7 @@ export function repoListPanel(
             'div',
             {
               class: 'repo-doc-group-header',
-              title: `${entry.info.name}（クリックで折りたたみ）`,
+              title: m.groupCollapseTitle(entry.info.name),
               style: `color: color-mix(in srgb, ${color} 80%, var(--text));`,
               onclick: () => {
                 if (groupEl.classList.contains('collapsed')) {

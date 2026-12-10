@@ -4018,7 +4018,7 @@ async function boot(): Promise<void> {
   } catch (e) {
     console.error('list_agents 失敗:', e);
     state.agents = [];
-    if (!state.runError) state.runError = `エージェント設定の読み込みに失敗しました: ${String(e)}`;
+    if (!state.runError) state.runError = msg(getAppLang()).mainUi.agentsLoadFailed(String(e));
   }
 
   // 登録は Rust（SQLite）が持つ。以前の版が画面に持っていた登録は、初回だけ取り込む（取り込み済みなら、読むだけ。元の値は消さない）
