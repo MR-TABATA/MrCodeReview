@@ -291,13 +291,13 @@ pub fn base_label_for(label: &str, lang: crate::i18n::Lang) -> &str {
 // ── 集める ────────────────────────────────────────────────────────────────────
 
 /// 1 件のレビューの、レポート用の中身。**読み取りに失敗したら、エラーを返す**（空や「記録なし」に見せない）。
-fn entry_of(conn: &rusqlite::Connection, rec: &ReviewRecord, n: usize, later: &HashMap<(String, usize), Later>, o: &Options) -> Result<ReviewEntry, String> {
+fn entry_of(conn: &rusqlite::Connection, rec: &ReviewRecord, n: usize, later: &HashMap<(String, usize), Later>, o: &Options, lang: crate::i18n::Lang) -> Result<ReviewEntry, String> {
     let count = rec.findings.len();
-    let ctx = |e: String| format!("レビュー {} の記録を読み取れません: {e}", rec.id);
+    let ctx = |e: String| crate::i18n::fill(lang.texts().misc.report_entry, &[("id", &rec.id), ("e", &e)]);
     let log_rows = triage::try_log_with_conn(conn, &rec.id).map_err(ctx)?;
     let states = triage::try_get_with_conn(conn, &rec.id, count).map_err(ctx)?;
     let notes = notes::try_get_all_with_logs(conn, &rec.id, count, &log_rows).map_err(ctx)?;
-    let agents = agent_report::try_get_all_with_conn(conn, &rec.id, count).map_err(ctx)?;
+    let agents = agent_report::try_get_all_with_conn(conn, &rec.id, count).map_err(|e| ctx(e.message(lang)))?;
     let mut logs: HashMap<usize, Vec<LogRow>> = HashMap::new();
     for row in log_rows {
         logs.entry(row.idx).or_default().push(row);
@@ -368,7 +368,16 @@ fn entry_of(conn: &rusqlite::Connection, rec: &ReviewRecord, n: usize, later: &H
 /// **読み取りに失敗したら、エラーを返し、出力を止める**（空のレポートや、「記録なし」だらけのレポートに見せない）。
 /// 壊れていて読めなかった記録は、飛ばして、その件数を、出力の「注意」に書く（黙って抜かない）。
 pub fn build(data_dir: &Path, o: &Options, app_name: &str, app_version: &str) -> Result<Report, String> {
-    let (pool, unreadable) = store::try_load_all(data_dir).map_err(|e| format!("レポートの元になる記録を読み取れませんでした。出力を止めました（{e}）"))?;
+    let lang_code = match o.lang.as_deref().and_then(crate::i18n::Lang::from_code) {
+        Some(l) => l.code().to_string(),
+        None => {
+            let s_lang = crate::settings::load(data_dir).ok().map(|s| s.language).unwrap_or_else(|| "auto".to_string());
+            crate::i18n::Lang::resolve_arg(Some(&s_lang), crate::system_lang()).unwrap_or_default().code().to_string()
+        }
+    };
+    let lang = crate::i18n::Lang::from_code(&lang_code).unwrap_or_default();
+    let halted = |cause: String| crate::i18n::fill(lang.texts().misc.report_halted, &[("cause", &cause)]);
+    let (pool, unreadable) = store::try_load_all(data_dir).map_err(|e| halted(e.message(lang)))?;
     // 「その後」は、選ばなかったレビューも含めて作る（選んだレビューの指摘が、あとのレビューで、どうなったか）。キーは、レビューの識別子なので、リポジトリで絞らなくてよい
     let all = &pool;
     let mut later: HashMap<(String, usize), Later> = HashMap::new();
@@ -396,23 +405,16 @@ pub fn build(data_dir: &Path, o: &Options, app_name: &str, app_version: &str) ->
             .collect(),
     };
     picked.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
-    let conn = db::open(data_dir).map_err(|e| format!("レポートの元になる記録を読み取れませんでした。出力を止めました（{e}）"))?;
-    let resolved_lang = match o.lang.as_deref().and_then(crate::i18n::Lang::from_code) {
-        Some(l) => l.code().to_string(),
-        None => {
-            let s_lang = crate::settings::load(data_dir).ok().map(|s| s.language).unwrap_or_else(|| "auto".to_string());
-            crate::i18n::Lang::resolve_arg(Some(&s_lang), crate::system_lang()).unwrap_or_default().code().to_string()
-        }
-    };
+    let conn = db::open(data_dir).map_err(|e| halted(e.message(lang)))?;
     let mut effective_o = o.clone();
-    effective_o.lang = Some(resolved_lang.clone());
+    effective_o.lang = Some(lang_code.clone());
 
     let reviews: Vec<ReviewEntry> = picked
         .iter()
         .enumerate()
-        .map(|(i, r)| entry_of(&conn, r, i + 1, &later, &effective_o))
+        .map(|(i, r)| entry_of(&conn, r, i + 1, &later, &effective_o, lang))
         .collect::<Result<_, _>>()
-        .map_err(|e| format!("レポートの元になる記録を読み取れませんでした。出力を止めました（{e}）"))?;
+        .map_err(halted)?;
 
     let mut s = Summary { reviews: reviews.len(), ..Summary::default() };
     for r in &reviews {
@@ -439,7 +441,7 @@ pub fn build(data_dir: &Path, o: &Options, app_name: &str, app_version: &str) ->
         generated_at: db::now_ms(),
         app_name: app_name.to_string(),
         app_version: app_version.to_string(),
-        lang: resolved_lang,
+        lang: lang_code,
         options_repo: o.repo.clone(),
         since_ms: o.since_ms,
         until_ms: o.until_ms,
@@ -1141,6 +1143,37 @@ mod tests {
         let e = build(&d, &opts(), "MrCodeReview", "0.0.1").unwrap_err();
         assert!(e.contains("レポートの元になる記録を読み取れませんでした。出力を止めました"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn has_japanese(s: &str) -> bool {
+        s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn an_unreadable_database_stops_the_report_in_the_run_language_english_without_japanese() {
+        let d = scratch("unreadable-file-lang");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("mrcodereview.sqlite3"), b"this is not a sqlite database, just some bytes").unwrap();
+        let en = build(&d, &Options { lang: Some("en".into()), ..opts() }, "MrCodeReview", "0.0.1").unwrap_err();
+        assert!(en.starts_with("Could not read the records the report is built from. The output was stopped ("), "{en}");
+        assert!(!has_japanese(&en), "英語の失敗に日本語が混ざっている（原因の文も、型になっている経路）: {en}");
+        let ja = build(&d, &Options { lang: Some("ja".into()), ..opts() }, "MrCodeReview", "0.0.1").unwrap_err();
+        assert!(ja.starts_with("レポートの元になる記録を読み取れませんでした。出力を止めました（"), "{ja}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 仕分け・メモ・報告の表が壊れたとき、外側の文は、実行の言語になる。**原因の文は、エージェント向け（`handoff`）の読み取りと
+    /// 共有していて日本語のまま**（既知の残り。ここで、残りの形を固定する）。
+    #[test]
+    fn a_broken_table_in_english_has_an_english_outer_message_and_a_japanese_cause_which_is_a_known_leftover() {
+        for table in ["finding_note", "triage"] {
+            let d = scratch(&format!("broken-{table}-en"));
+            seed(&d);
+            break_table(&d, table);
+            let e = build(&d, &Options { lang: Some("en".into()), ..opts() }, "MrCodeReview", "0.0.1").unwrap_err();
+            assert!(e.starts_with("Could not read the records the report is built from. The output was stopped (Cannot read the record of review "), "{table}: {e}");
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     #[test]

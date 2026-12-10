@@ -13,6 +13,7 @@
 //! - **ハッシュを取った読み込みと、プロンプトに入れる内容は、同じ読み込み（`RepoFiles`）から取る**。
 //!   ハッシュを取ったあとに、別に読み直さない（確認のあとに、ファイルが書き換えられる穴を避ける）。
 
+use crate::i18n::{fill, Lang};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -49,31 +50,56 @@ pub fn key_for(repo: &Path) -> String {
     }
 }
 
+/// 信頼の記録の読み書きの失敗。表示の言語は、画面に出す直前（`message`）で決める。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrustError {
+    ReadStore { path: String, cause: String },
+    BadStore { path: String, cause: String },
+    Mkdir { path: String, cause: String },
+    Serialize { cause: String },
+    Write { path: String, cause: String },
+    Replace { path: String, cause: String },
+}
+
+impl TrustError {
+    pub fn message(&self, lang: Lang) -> String {
+        let t = &lang.texts().trust;
+        match self {
+            TrustError::ReadStore { path, cause } => fill(t.read_store, &[("path", path), ("cause", cause)]),
+            TrustError::BadStore { path, cause } => fill(t.bad_store, &[("path", path), ("cause", cause)]),
+            TrustError::Mkdir { path, cause } => fill(t.mkdir, &[("path", path), ("cause", cause)]),
+            TrustError::Serialize { cause } => fill(t.serialize, &[("cause", cause)]),
+            TrustError::Write { path, cause } => fill(t.write, &[("path", path), ("cause", cause)]),
+            TrustError::Replace { path, cause } => fill(t.replace, &[("path", path), ("cause", cause)]),
+        }
+    }
+
+    /// 日本語で文にする。呼び出し元をまだ型にしていない所だけで使う（`grep into_ja`）。
+    pub fn into_ja(self) -> String {
+        self.message(Lang::Ja)
+    }
+}
+
 /// 無ければ空。読めない・正しくないときは、黙って空にせず、理由つきのエラー。
-pub fn load(dir: &Path) -> Result<TrustStore, String> {
+pub fn load(dir: &Path) -> Result<TrustStore, TrustError> {
     let p = path(dir);
     if !p.exists() {
         return Ok(TrustStore::default());
     }
-    let text = std::fs::read_to_string(&p).map_err(|e| format!("信頼の記録を読めません（{}）: {e}。このファイルの権限を確かめてください", p.display()))?;
-    serde_json::from_str(&text).map_err(|e| {
-        format!(
-            "信頼の記録 {} が正しくありません: {e}。直せないときは、このファイルを消すか、名前を変えてください（作り直されます。ただし、すべてのリポジトリで、確認がやり直しになります）",
-            p.display()
-        )
-    })
+    let text = std::fs::read_to_string(&p).map_err(|e| TrustError::ReadStore { path: p.display().to_string(), cause: e.to_string() })?;
+    serde_json::from_str(&text).map_err(|e| TrustError::BadStore { path: p.display().to_string(), cause: e.to_string() })
 }
 
 /// 一時ファイルに書いてから置き換える（途中で止まっても、元のファイルを壊さない）。
-pub fn save(dir: &Path, store: &TrustStore) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("データの置き場を作れません（{}）: {e}", dir.display()))?;
+pub fn save(dir: &Path, store: &TrustStore) -> Result<(), TrustError> {
+    std::fs::create_dir_all(dir).map_err(|e| TrustError::Mkdir { path: dir.display().to_string(), cause: e.to_string() })?;
     let p = path(dir);
     let tmp = dir.join(format!("{FILE}.tmp"));
-    let text = serde_json::to_string_pretty(store).map_err(|e| format!("信頼の記録を書き出せません: {e}"))?;
-    std::fs::write(&tmp, text + "\n").map_err(|e| format!("信頼の記録を書けません（{}）: {e}", tmp.display()))?;
+    let text = serde_json::to_string_pretty(store).map_err(|e| TrustError::Serialize { cause: e.to_string() })?;
+    std::fs::write(&tmp, text + "\n").map_err(|e| TrustError::Write { path: tmp.display().to_string(), cause: e.to_string() })?;
     std::fs::rename(&tmp, &p).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        format!("信頼の記録を置き換えられません（{}）: {e}", p.display())
+        TrustError::Replace { path: p.display().to_string(), cause: e.to_string() }
     })
 }
 
@@ -153,7 +179,7 @@ pub enum State {
     /// 確認したが、そのあと、内容・名前・数が変わった（確認は取り消された）。
     Changed,
     /// 信頼の記録を読めない。信頼していない扱いにする（理由つき）。
-    Unreadable(String),
+    Unreadable(TrustError),
 }
 
 /// リポジトリ 1 つの、確認の状態。`files` は、判定にも、プロンプトに入れる内容にも、これを使う。
@@ -206,7 +232,7 @@ impl Gate {
     }
 
     /// 使ってよいと確認する。**この `Gate` が読んだ内容に対して**記録する（そのあとに書き換えられた内容は、記録されない）。
-    pub fn confirm(&mut self, dir: &Path) -> Result<(), String> {
+    pub fn confirm(&mut self, dir: &Path) -> Result<(), TrustError> {
         // 壊れた記録は、黙って作り直さない（別のリポジトリの確認まで消えるため）
         let mut store = load(dir)?;
         store.repos.insert(self.key.clone(), self.hash.clone());
@@ -216,7 +242,7 @@ impl Gate {
     }
 
     /// 規約ファイルを使ってよいと確認する（この `Gate` が読んだ内容に対して。観点・指示の確認とは別）。
-    pub fn confirm_conventions(&mut self, dir: &Path) -> Result<(), String> {
+    pub fn confirm_conventions(&mut self, dir: &Path) -> Result<(), TrustError> {
         let mut store = load(dir)?;
         store.conventions.insert(self.key.clone(), self.conv_hash.clone());
         save(dir, &store)?;
@@ -236,20 +262,21 @@ impl Gate {
 
     /// 観点 `conventions` を走らせられない理由（走らせられるときは None）。
     /// 規約ファイルが無い／読めない、または、確認が済んでいない。
-    pub fn conventions_blocked(&self) -> Option<String> {
-        let how = "使ってよいか確認するには、`mrcr trust` を実行するか、Mac アプリで確認してください";
-        let names = self.conv.describe().join("・");
+    pub fn conventions_blocked(&self, lang: Lang) -> Option<String> {
+        let t = &lang.texts().trust;
+        let how = t.how;
+        let names = self.conv.describe(lang).join(lang.texts().conv.names_sep);
         match &self.conv_state {
-            State::NoFiles => Some(crate::conventions::unavailable_reason(&self.conv)),
+            State::NoFiles => Some(crate::conventions::unavailable_reason(&self.conv, lang)),
             State::Trusted => None,
-            State::NeverConfirmed => Some(format!("規約ファイル（{names}）は、まだ確認していないため、送りません。{how}")),
-            State::Changed => Some(format!("規約ファイル（{names}）は、確認したあとに内容が変わったため、確認が取り消されました。送りません。{how}")),
-            State::Unreadable(e) => Some(format!("規約ファイル（{names}）は、信頼の記録を読めないため、送りません: {e}")),
+            State::NeverConfirmed => Some(fill(t.conv_never, &[("names", &names), ("how", how)])),
+            State::Changed => Some(fill(t.conv_changed, &[("names", &names), ("how", how)])),
+            State::Unreadable(e) => Some(fill(t.conv_unreadable, &[("names", &names), ("cause", &e.message(lang))])),
         }
     }
 
     /// 規約ファイルの確認だけを取り消す（観点・指示の確認は、そのまま）。記録が無ければ、何もしない。
-    pub fn revoke_conventions(dir: &Path, key: &str) -> Result<bool, String> {
+    pub fn revoke_conventions(dir: &Path, key: &str) -> Result<bool, TrustError> {
         let mut store = load(dir)?;
         let had = store.conventions.remove(key).is_some();
         if had {
@@ -259,7 +286,7 @@ impl Gate {
     }
 
     /// 確認を取り消す（観点・指示の確認と、規約ファイルの確認の、両方）。記録が無ければ、何もしない。
-    pub fn revoke(dir: &Path, key: &str) -> Result<bool, String> {
+    pub fn revoke(dir: &Path, key: &str) -> Result<bool, TrustError> {
         let mut store = load(dir)?;
         let had_recipes = store.repos.remove(key).is_some();
         let had_conv = store.conventions.remove(key).is_some();
@@ -271,24 +298,21 @@ impl Gate {
     }
 
     /// 使えない状態のとき、使わなかったことと、確認の方法を伝える文（ログ・画面に出す）。使えるときは空。
-    pub fn notes(&self) -> Vec<String> {
+    pub fn notes(&self, lang: Lang) -> Vec<String> {
+        let t = &lang.texts().trust;
         let n_recipes = self.files.recipes.len();
         let n_instr = self.files.instructions.len();
         let what = match (n_recipes, n_instr) {
-            (r, 0) => format!("このリポジトリの観点（{RECIPES_DIR}/ の {r} 件）"),
-            (0, i) => format!("このリポジトリのパスごとの指示（{INSTRUCTIONS_DIR}/ の {i} 件）"),
-            (r, i) => format!("このリポジトリの観点（{r} 件）とパスごとの指示（{i} 件）"),
+            (r, 0) => fill(t.what_recipes, &[("dir", RECIPES_DIR), ("n", &r.to_string())]),
+            (0, i) => fill(t.what_instructions, &[("dir", INSTRUCTIONS_DIR), ("n", &i.to_string())]),
+            (r, i) => fill(t.what_both, &[("r", &r.to_string()), ("i", &i.to_string())]),
         };
-        let how = "使ってよいか確認するには、`mrcr trust` を実行するか、Mac アプリで確認してください";
+        let how = t.how;
         match &self.state {
             State::NoFiles | State::Trusted => Vec::new(),
-            State::NeverConfirmed => vec![format!(
-                "{what}は、まだ確認していないため使いませんでした（組み込みと同じ id の観点は、組み込みを使います。リポジトリにしかない観点は、飛ばします）。{how}"
-            )],
-            State::Changed => vec![format!(
-                "{what}は、確認したあとに内容が変わったため、確認が取り消されました。使いませんでした。{how}"
-            )],
-            State::Unreadable(e) => vec![format!("{what}は、信頼の記録を読めないため使いませんでした: {e}")],
+            State::NeverConfirmed => vec![fill(t.never, &[("what", &what), ("how", how)])],
+            State::Changed => vec![fill(t.changed, &[("what", &what), ("how", how)])],
+            State::Unreadable(e) => vec![fill(t.unreadable, &[("what", &what), ("cause", &e.message(lang))])],
         }
     }
 }
@@ -367,16 +391,16 @@ mod tests {
         let mut g = Gate::open(&data.0, key, &repo.0);
         assert_eq!(g.state, State::NeverConfirmed);
         assert!(!g.allowed());
-        assert!(g.notes()[0].contains("まだ確認していない"));
+        assert!(g.notes(Lang::Ja)[0].contains("まだ確認していない"));
         g.confirm(&data.0).unwrap();
         assert!(g.allowed());
-        assert!(g.notes().is_empty());
+        assert!(g.notes(Lang::Ja).is_empty());
         assert_eq!(Gate::open(&data.0, key, &repo.0).state, State::Trusted, "別のプロセスが開いても、確認済み");
         // 内容を書き換える → 取り消される
         std::fs::write(repo.0.join(".mrcodereview/instructions/sql.md"), "<!-- paths: **/*.sql -->\n書き換え\n").unwrap();
         let g2 = Gate::open(&data.0, key, &repo.0);
         assert_eq!(g2.state, State::Changed);
-        assert!(!g2.allowed() && g2.notes()[0].contains("取り消されました"));
+        assert!(!g2.allowed() && g2.notes(Lang::Ja)[0].contains("取り消されました"));
         // 別のリポジトリ（キー）は、確認していない
         assert_eq!(Gate::open(&data.0, "/other", &repo.0).state, State::NeverConfirmed);
     }
@@ -413,7 +437,7 @@ mod tests {
         let repo = repo_with(&[("README.md", "x")]);
         let g = Gate::open(&data.0, "/r", &repo.0);
         assert_eq!(g.state, State::NoFiles);
-        assert!(g.allowed() && g.notes().is_empty());
+        assert!(g.allowed() && g.notes(Lang::Ja).is_empty());
     }
 
     #[test]
@@ -423,8 +447,8 @@ mod tests {
         std::fs::write(path(&data.0), "{ broken").unwrap();
         let mut g = Gate::open(&data.0, "/r", &repo.0);
         assert!(matches!(g.state, State::Unreadable(_)));
-        assert!(!g.allowed() && g.notes()[0].contains("信頼の記録を読めない"));
-        let n = &g.notes()[0];
+        assert!(!g.allowed() && g.notes(Lang::Ja)[0].contains("信頼の記録を読めない"));
+        let n = &g.notes(Lang::Ja)[0];
         assert!(n.contains(&*path(&data.0).to_string_lossy()) && n.contains("消すか"), "壊れたファイルの場所と、直し方を伝える: {n}");
         assert!(g.confirm(&data.0).is_err());
         assert_eq!(std::fs::read_to_string(path(&data.0)).unwrap(), "{ broken", "壊れた記録は、書き換えない");
@@ -498,18 +522,18 @@ mod tests {
         let repo = repo_with(&[(".mrcodereview/recipes/bugs.md", "# b\n"), ("CLAUDE.md", "# 規約\n")]);
         let mut g = Gate::open(&data.0, "/r", &repo.0);
         assert_eq!((g.state.clone(), g.conv_state.clone()), (State::NeverConfirmed, State::NeverConfirmed));
-        assert!(g.conventions_blocked().unwrap().contains("まだ確認していない") && g.conventions_blocked().unwrap().contains("CLAUDE.md（"));
+        assert!(g.conventions_blocked(Lang::Ja).unwrap().contains("まだ確認していない") && g.conventions_blocked(Lang::Ja).unwrap().contains("CLAUDE.md（"));
         g.confirm(&data.0).unwrap();
         let g2 = Gate::open(&data.0, "/r", &repo.0);
         assert_eq!((g2.state.clone(), g2.conv_state.clone()), (State::Trusted, State::NeverConfirmed), "観点の確認だけでは、規約ファイルは確認されない");
         let mut g3 = g2;
         g3.confirm_conventions(&data.0).unwrap();
-        assert!(Gate::open(&data.0, "/r", &repo.0).conventions_blocked().is_none());
+        assert!(Gate::open(&data.0, "/r", &repo.0).conventions_blocked(Lang::Ja).is_none());
         // 規約ファイルの書き換え → 規約の確認だけが取り消される
         std::fs::write(repo.0.join("CLAUDE.md"), "# 変えた\n").unwrap();
         let g4 = Gate::open(&data.0, "/r", &repo.0);
         assert_eq!((g4.state.clone(), g4.conv_state.clone()), (State::Trusted, State::Changed));
-        assert!(g4.conventions_blocked().unwrap().contains("変わった"));
+        assert!(g4.conventions_blocked(Lang::Ja).unwrap().contains("変わった"));
         // 取り消しは両方
         assert!(Gate::revoke(&data.0, "/r").unwrap());
         let g5 = Gate::open(&data.0, "/r", &repo.0);
@@ -524,7 +548,7 @@ mod tests {
         assert_eq!((g.state.clone(), g.conv_state.clone()), (State::NoFiles, State::NeverConfirmed));
         assert!(g.allowed(), "観点・指示は、確認するものが無いので、使える");
         let none = Gate::open(&data.0, "/r", &repo_with(&[]).0);
-        assert!(none.conventions_blocked().unwrap().contains("ありません"));
+        assert!(none.conventions_blocked(Lang::Ja).unwrap().contains("ありません"));
     }
 
     #[test]
@@ -539,7 +563,7 @@ mod tests {
         assert!(Gate::revoke_conventions(&data.0, "/r").unwrap());
         let after = Gate::open(&data.0, "/r", &repo.0);
         assert_eq!((after.state.clone(), after.conv_state.clone()), (State::Trusted, State::NeverConfirmed), "観点・指示の確認は、残る");
-        assert!(after.conventions_blocked().is_some(), "取り消したら、規約ファイルは送れない");
+        assert!(after.conventions_blocked(Lang::Ja).is_some(), "取り消したら、規約ファイルは送れない");
         assert!(!Gate::revoke_conventions(&data.0, "/r").unwrap(), "記録が無ければ false");
         // ほかのリポジトリの規約の確認には、及ばない
         Gate::open(&data.0, "/other", &repo.0).confirm_conventions(&data.0).unwrap();

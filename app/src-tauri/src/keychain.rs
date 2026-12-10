@@ -5,27 +5,77 @@
 //!   `security -i`（対話モード）の標準入力に渡す（同じユーザーの `ps` から見えないように）。読み出しは、標準出力で受け取る。
 //! - エラーの文に、キーは入れない。
 
+use mrcr_core::i18n::{fill, Lang};
 #[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
+
+/// キーチェーンの失敗。表示の言語は、画面に出す直前（`message`）で決める。キー自身は、含めない。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeychainError {
+    Empty,
+    BadLength,
+    BadChars,
+    BadQuote,
+    NoSecurity { cause: String },
+    BadItem,
+    BadKeyChars,
+    SaveFailed { stderr: String },
+    ReadbackFailed,
+    NoStdin,
+    StdinWrite { cause: String },
+    SaveIo { cause: String },
+    ReadFailed { stderr: String },
+    DeleteFailed { stderr: String },
+    Unsupported,
+}
+
+impl KeychainError {
+    pub fn message(&self, lang: Lang) -> String {
+        let t = &lang.texts().keychain;
+        match self {
+            KeychainError::Empty => t.empty.to_string(),
+            KeychainError::BadLength => t.bad_length.to_string(),
+            KeychainError::BadChars => t.bad_chars.to_string(),
+            KeychainError::BadQuote => t.bad_quote.to_string(),
+            KeychainError::NoSecurity { cause } => fill(t.no_security, &[("cause", cause)]),
+            KeychainError::BadItem => t.bad_item.to_string(),
+            KeychainError::BadKeyChars => t.bad_key_chars.to_string(),
+            KeychainError::SaveFailed { stderr } => fill(t.save_failed, &[("stderr", stderr)]),
+            KeychainError::ReadbackFailed => t.readback_failed.to_string(),
+            KeychainError::NoStdin => t.no_stdin.to_string(),
+            KeychainError::StdinWrite { cause } => fill(t.stdin_write, &[("cause", cause)]),
+            KeychainError::SaveIo { cause } => fill(t.save_io, &[("cause", cause)]),
+            KeychainError::ReadFailed { stderr } => fill(t.read_failed, &[("stderr", stderr)]),
+            KeychainError::DeleteFailed { stderr } => fill(t.delete_failed, &[("stderr", stderr)]),
+            KeychainError::Unsupported => t.unsupported.to_string(),
+        }
+    }
+
+    /// テストで日本語の文を確かめるための近道。
+    #[cfg(test)]
+    pub fn into_ja(self) -> String {
+        self.message(Lang::Ja)
+    }
+}
 
 /// キーチェーンの項目の「サービス名」（アプリの識別子と同じ）。
 pub const SERVICE: &str = "com.hitoshi.mrcodereview";
 pub const ACCOUNT_ANTHROPIC: &str = "anthropic-api-key";
 
 /// 入力されたキーの形を確かめる。前後の空白は除く。使えない文字は、理由だけを返す（キー自身は、文に入れない）。
-pub fn validate_key(input: &str) -> Result<String, String> {
+pub fn validate_key(input: &str) -> Result<String, KeychainError> {
     let key = input.trim();
     if key.is_empty() {
-        return Err("キーが空です".into());
+        return Err(KeychainError::Empty);
     }
     if key.len() < 20 || key.len() > 400 {
-        return Err("キーの長さが合いません（20〜400 文字）。貼り付けの途中で切れていないか確かめてください".into());
+        return Err(KeychainError::BadLength);
     }
     if !key.chars().all(|c| c.is_ascii_graphic()) {
-        return Err("キーに使えない文字（空白・改行・日本語など）が入っています".into());
+        return Err(KeychainError::BadChars);
     }
     if key.chars().any(|c| matches!(c, '"' | '\'' | '\\')) {
-        return Err("キーに使えない文字（引用符・バックスラッシュ）が入っています".into());
+        return Err(KeychainError::BadQuote);
     }
     Ok(key.to_string())
 }
@@ -37,25 +87,25 @@ pub fn last4(key: &str) -> String {
 }
 
 #[cfg(target_os = "macos")]
-fn security(args: &[&str]) -> Result<std::process::Output, String> {
+fn security(args: &[&str]) -> Result<std::process::Output, KeychainError> {
     Command::new("/usr/bin/security")
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .map_err(|e| format!("キーチェーンを使えません（security を起動できない: {e}）"))
+        .map_err(|e| KeychainError::NoSecurity { cause: e.to_string() })
 }
 
 /// `security -i` に渡す 1 行を作る。値は二重引用符で囲む。引用符・バックスラッシュ・制御文字・空白を含む値は、
 /// 構文を壊す（別の命令に化ける）ので、作らずに断る。**キーそのものは、エラーの文に入れない。**
-fn add_command_line(account: &str, service: &str, key: &str) -> Result<String, String> {
+fn add_command_line(account: &str, service: &str, key: &str) -> Result<String, KeychainError> {
     let plain = |v: &str| !v.is_empty() && v.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '\\'));
     if !plain(account) || !plain(service) {
-        return Err("キーチェーンの項目名に、使えない文字が入っています".into());
+        return Err(KeychainError::BadItem);
     }
     if !plain(key) {
-        return Err("キーに使えない文字（空白・引用符・バックスラッシュ・改行など）が入っています".into());
+        return Err(KeychainError::BadKeyChars);
     }
     Ok(format!("add-generic-password -a \"{account}\" -s \"{service}\" -w \"{key}\" -U\n"))
 }
@@ -74,23 +124,23 @@ fn set_via(
     service: &str,
     account: &str,
     key: &str,
-    run: impl FnOnce(&str) -> Result<Ran, String>,
-    readback: impl FnOnce() -> Result<Option<String>, String>,
-) -> Result<(), String> {
+    run: impl FnOnce(&str) -> Result<Ran, KeychainError>,
+    readback: impl FnOnce() -> Result<Option<String>, KeychainError>,
+) -> Result<(), KeychainError> {
     let line = add_command_line(account, service, key)?;
     let ran = run(&line)?;
     if !ran.success || !ran.stderr.trim().is_empty() {
-        return Err(format!("キーチェーンに保存できませんでした: {}", ran.stderr.trim()));
+        return Err(KeychainError::SaveFailed { stderr: ran.stderr.trim().to_string() });
     }
     match readback()? {
         Some(saved) if saved == key => Ok(()),
-        _ => Err("キーチェーンに保存できませんでした（保存したはずのキーを、読み戻せませんでした）".into()),
+        _ => Err(KeychainError::ReadbackFailed),
     }
 }
 
 /// 保存する（同じ項目があれば、置き換える）。キーは、標準入力で渡す（コマンドの引数に出さない）。
 #[cfg(target_os = "macos")]
-pub fn set(service: &str, account: &str, key: &str) -> Result<(), String> {
+pub fn set(service: &str, account: &str, key: &str) -> Result<(), KeychainError> {
     use std::io::Write;
     set_via(
         service,
@@ -103,12 +153,12 @@ pub fn set(service: &str, account: &str, key: &str) -> Result<(), String> {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .map_err(|e| format!("キーチェーンを使えません（security を起動できない: {e}）"))?;
+                .map_err(|e| KeychainError::NoSecurity { cause: e.to_string() })?;
             {
-                let mut stdin = child.stdin.take().ok_or("キーチェーンを使えません（標準入力を開けない）")?;
-                stdin.write_all(line.as_bytes()).map_err(|e| format!("キーチェーンに保存できませんでした（標準入力に書けない: {e}）"))?;
+                let mut stdin = child.stdin.take().ok_or(KeychainError::NoStdin)?;
+                stdin.write_all(line.as_bytes()).map_err(|e| KeychainError::StdinWrite { cause: e.to_string() })?;
             } // ここで標準入力を閉じる（対話モードが、終わる）
-            let out = child.wait_with_output().map_err(|e| format!("キーチェーンに保存できませんでした: {e}"))?;
+            let out = child.wait_with_output().map_err(|e| KeychainError::SaveIo { cause: e.to_string() })?;
             Ok(Ran { success: out.status.success(), stderr: String::from_utf8_lossy(&out.stderr).into_owned() })
         },
         || get(service, account),
@@ -117,7 +167,7 @@ pub fn set(service: &str, account: &str, key: &str) -> Result<(), String> {
 
 /// 読む。項目が無ければ `None`。
 #[cfg(target_os = "macos")]
-pub fn get(service: &str, account: &str) -> Result<Option<String>, String> {
+pub fn get(service: &str, account: &str) -> Result<Option<String>, KeychainError> {
     let out = security(&["find-generic-password", "-a", account, "-s", service, "-w"])?;
     if out.status.success() {
         let s = String::from_utf8_lossy(&out.stdout).trim_end_matches(['\n', '\r']).to_string();
@@ -127,33 +177,31 @@ pub fn get(service: &str, account: &str) -> Result<Option<String>, String> {
     if out.status.code() == Some(44) {
         return Ok(None);
     }
-    Err(format!("キーチェーンから読めませんでした: {}", String::from_utf8_lossy(&out.stderr).trim()))
+    Err(KeychainError::ReadFailed { stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() })
 }
 
 /// 消す。項目が無くても、成功。
 #[cfg(target_os = "macos")]
-pub fn delete(service: &str, account: &str) -> Result<(), String> {
+pub fn delete(service: &str, account: &str) -> Result<(), KeychainError> {
     let out = security(&["delete-generic-password", "-a", account, "-s", service])?;
     if out.status.success() || out.status.code() == Some(44) {
         Ok(())
     } else {
-        Err(format!("キーチェーンから消せませんでした: {}", String::from_utf8_lossy(&out.stderr).trim()))
+        Err(KeychainError::DeleteFailed { stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() })
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-const UNSUPPORTED: &str = "API キーの保管は、いまは macOS のキーチェーンだけに対応しています";
-#[cfg(not(target_os = "macos"))]
-pub fn set(_: &str, _: &str, _: &str) -> Result<(), String> {
-    Err(UNSUPPORTED.into())
+pub fn set(_: &str, _: &str, _: &str) -> Result<(), KeychainError> {
+    Err(KeychainError::Unsupported)
 }
 #[cfg(not(target_os = "macos"))]
-pub fn get(_: &str, _: &str) -> Result<Option<String>, String> {
-    Err(UNSUPPORTED.into())
+pub fn get(_: &str, _: &str) -> Result<Option<String>, KeychainError> {
+    Err(KeychainError::Unsupported)
 }
 #[cfg(not(target_os = "macos"))]
-pub fn delete(_: &str, _: &str) -> Result<(), String> {
-    Err(UNSUPPORTED.into())
+pub fn delete(_: &str, _: &str) -> Result<(), KeychainError> {
+    Err(KeychainError::Unsupported)
 }
 
 /// このマシンで、キーを保管できるか。
@@ -184,7 +232,7 @@ mod tests {
         // エラーの文は、固定の 2 種類だけ（値を文に入れない）。値の全体・各行・各断片のどれも、文に含まれない
         let known = ["キーに使えない文字（空白・引用符・バックスラッシュ・改行など）が入っています", "キーチェーンの項目名に、使えない文字が入っています"];
         for bad in ["abc\"def", "abc'def", "abc\\def", "abc def", "abc\ndef", "abc\"; delete-generic-password -a x -s y\n", "line1-secret\nline2-secret", ""] {
-            let e = add_command_line("a", "s", bad).unwrap_err();
+            let e = add_command_line("a", "s", bad).unwrap_err().into_ja();
             assert!(known.contains(&e.as_str()), "固定の文だけ: {e}");
             assert!(bad.is_empty() || !e.contains(bad), "全体を含まない: {e}");
             for frag in bad.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | ';')).filter(|f| f.len() >= 4) {
@@ -196,7 +244,7 @@ mod tests {
 
     const KEY: &str = "sk-ant-api03-abcdefghijklmnop";
 
-    fn ran(success: bool, stderr: &str) -> Result<Ran, String> {
+    fn ran(success: bool, stderr: &str) -> Result<Ran, KeychainError> {
         Ok(Ran { success, stderr: stderr.into() })
     }
 
@@ -211,21 +259,21 @@ mod tests {
     #[test]
     fn output_on_stderr_is_a_failure_even_when_the_exit_code_is_zero() {
         // 対話モードは、命令が失敗しても、終了コードが 0 のことがある
-        let e = set_via("svc", "acct", KEY, |_| ran(true, "security: SecKeychainItemCreateFromContent: User interaction is not allowed.\n"), || panic!("失敗したら、読み戻さない")).unwrap_err();
+        let e = set_via("svc", "acct", KEY, |_| ran(true, "security: SecKeychainItemCreateFromContent: User interaction is not allowed.\n"), || panic!("失敗したら、読み戻さない")).unwrap_err().into_ja();
         assert!(e.contains("保存できませんでした") && e.contains("User interaction is not allowed"), "{e}");
         assert!(!e.contains(KEY), "エラーにキーを入れない");
     }
 
     #[test]
     fn a_failing_exit_code_is_a_failure() {
-        let e = set_via("svc", "acct", KEY, |_| ran(false, ""), || panic!("読み戻さない")).unwrap_err();
+        let e = set_via("svc", "acct", KEY, |_| ran(false, ""), || panic!("読み戻さない")).unwrap_err().into_ja();
         assert!(e.contains("保存できませんでした"), "{e}");
     }
 
     #[test]
     fn a_value_that_reads_back_differently_or_not_at_all_is_a_failure() {
         for read in [Ok(None), Ok(Some("another-value-0123456789".to_string()))] {
-            let e = set_via("svc", "acct", KEY, |_| ran(true, ""), || read).unwrap_err();
+            let e = set_via("svc", "acct", KEY, |_| ran(true, ""), || read).unwrap_err().into_ja();
             assert!(e.contains("読み戻せませんでした"), "{e}");
             assert!(!e.contains(KEY) && !e.contains("another-value"), "どちらの値も、エラーに入れない: {e}");
         }
@@ -233,15 +281,15 @@ mod tests {
 
     #[test]
     fn a_failure_to_run_or_to_read_back_is_passed_on_as_it_is() {
-        let e = set_via("svc", "acct", KEY, |_| Err("security を起動できない: boom".into()), || panic!("読み戻さない")).unwrap_err();
+        let e = set_via("svc", "acct", KEY, |_| Err(KeychainError::NoSecurity { cause: "boom".into() }), || panic!("読み戻さない")).unwrap_err().into_ja();
         assert!(e.contains("boom"), "{e}");
-        let e = set_via("svc", "acct", KEY, |_| ran(true, ""), || Err("キーチェーンから読めませんでした: denied".into())).unwrap_err();
+        let e = set_via("svc", "acct", KEY, |_| ran(true, ""), || Err(KeychainError::ReadFailed { stderr: "denied".into() })).unwrap_err().into_ja();
         assert!(e.contains("denied"), "{e}");
     }
 
     #[test]
     fn a_value_that_cannot_be_quoted_is_refused_before_anything_runs() {
-        let e = set_via("svc", "acct", "bad key with spaces 0123456789", |_| panic!("実行しない"), || panic!("読み戻さない")).unwrap_err();
+        let e = set_via("svc", "acct", "bad key with spaces 0123456789", |_| panic!("実行しない"), || panic!("読み戻さない")).unwrap_err().into_ja();
         assert!(e.contains("使えない文字"), "{e}");
     }
 
@@ -283,7 +331,7 @@ mod tests {
     fn error_messages_never_contain_the_key() {
         let key = "sk-ant-api03-SECRETSECRETSECRET";
         for bad in [format!("{key} x"), format!("{key}\nあ")] {
-            let e = validate_key(&bad).unwrap_err();
+            let e = validate_key(&bad).unwrap_err().into_ja();
             assert!(!e.contains("SECRET"), "{e}");
         }
     }
@@ -292,5 +340,129 @@ mod tests {
     fn last4_is_the_tail_only() {
         assert_eq!(last4("sk-ant-api03-abcdefgh1234"), "1234");
         assert_eq!(last4("ab"), "ab");
+    }
+}
+
+#[cfg(test)]
+mod message_tests {
+    use super::*;
+    use mrcr_core::i18n::Lang;
+
+    /// 全種類の見本。新しい種類を足すと、下の `every_variant_has_a_sample` がコンパイルできなくなり、ここへの追加を忘れない。
+    fn samples() -> Vec<KeychainError> {
+        vec![
+            KeychainError::Empty,
+            KeychainError::BadLength,
+            KeychainError::BadChars,
+            KeychainError::BadQuote,
+            KeychainError::NoSecurity { cause: "<cause>".to_string() },
+            KeychainError::BadItem,
+            KeychainError::BadKeyChars,
+            KeychainError::SaveFailed { stderr: "<stderr>".to_string() },
+            KeychainError::ReadbackFailed,
+            KeychainError::NoStdin,
+            KeychainError::StdinWrite { cause: "<cause>".to_string() },
+            KeychainError::SaveIo { cause: "<cause>".to_string() },
+            KeychainError::ReadFailed { stderr: "<stderr>".to_string() },
+            KeychainError::DeleteFailed { stderr: "<stderr>".to_string() },
+            KeychainError::Unsupported,
+        ]
+    }
+
+    #[allow(dead_code)]
+    fn every_variant_has_a_sample(e: &KeychainError) {
+        match e {
+            KeychainError::Empty => (),
+            KeychainError::BadLength => (),
+            KeychainError::BadChars => (),
+            KeychainError::BadQuote => (),
+            KeychainError::NoSecurity { .. } => (),
+            KeychainError::BadItem => (),
+            KeychainError::BadKeyChars => (),
+            KeychainError::SaveFailed { .. } => (),
+            KeychainError::ReadbackFailed => (),
+            KeychainError::NoStdin => (),
+            KeychainError::StdinWrite { .. } => (),
+            KeychainError::SaveIo { .. } => (),
+            KeychainError::ReadFailed { .. } => (),
+            KeychainError::DeleteFailed { .. } => (),
+            KeychainError::Unsupported => (),
+        }
+    }
+
+    fn has_japanese(s: &str) -> bool {
+        s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn samples_cover_every_variant_once() {
+        assert_eq!(samples().len(), 15);
+        let kinds: std::collections::HashSet<_> = samples().iter().map(std::mem::discriminant).collect();
+        assert_eq!(kinds.len(), 15, "見本が、全種類を 1 つずつ含む");
+    }
+
+    #[test]
+    fn every_error_in_english_has_no_japanese_or_leftover_braces_and_shows_its_values() {
+        for e in samples() {
+            let m = e.message(Lang::En);
+            assert!(!has_japanese(&m), "{e:?}: 英語に日本語が混ざっています: {m}");
+            assert!(!m.contains('{') && !m.contains('}'), "{e:?}: 埋め忘れ: {m}");
+            assert!(!m.trim().is_empty(), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn every_error_in_japanese_matches_the_pinned_text() {
+        let expected: &[&str] = &[
+        "キーが空です",
+        "キーの長さが合いません（20〜400 文字）。貼り付けの途中で切れていないか確かめてください",
+        "キーに使えない文字（空白・改行・日本語など）が入っています",
+        "キーに使えない文字（引用符・バックスラッシュ）が入っています",
+        "キーチェーンを使えません（security を起動できない: <cause>）",
+        "キーチェーンの項目名に、使えない文字が入っています",
+        "キーに使えない文字（空白・引用符・バックスラッシュ・改行など）が入っています",
+        "キーチェーンに保存できませんでした: <stderr>",
+        "キーチェーンに保存できませんでした（保存したはずのキーを、読み戻せませんでした）",
+        "キーチェーンを使えません（標準入力を開けない）",
+        "キーチェーンに保存できませんでした（標準入力に書けない: <cause>）",
+        "キーチェーンに保存できませんでした: <cause>",
+        "キーチェーンから読めませんでした: <stderr>",
+        "キーチェーンから消せませんでした: <stderr>",
+        "API キーの保管は、いまは macOS のキーチェーンだけに対応しています",
+        ];
+        let got: Vec<String> = samples().iter().map(|e| e.message(Lang::Ja)).collect();
+        assert_eq!(got.len(), expected.len());
+        for (g, x) in got.iter().zip(expected) {
+            assert_eq!(g, x);
+            assert!(!g.contains('{') && !g.contains('}'), "埋め忘れ: {g}");
+        }
+    }
+
+    #[test]
+    fn values_given_to_an_error_appear_in_its_message_in_both_languages() {
+        for e in samples() {
+            for lang in [Lang::Ja, Lang::En] {
+                let m = e.message(lang);
+                for tag in m_tags(&format!("{e:?}")) {
+                    assert!(m.contains(&tag), "{e:?} ({lang:?}): {tag} が文に無い: {m}");
+                }
+            }
+        }
+    }
+
+    /// デバッグ表示から、見本が入れた値（`<name>` と数）を拾う。
+    fn m_tags(dbg: &str) -> Vec<String> {
+        let mut v = Vec::new();
+        let mut rest = dbg;
+        while let Some(i) = rest.find("\"<") {
+            let after = &rest[i + 1..];
+            if let Some(j) = after.find(">\"") {
+                v.push(after[..=j].to_string());
+                rest = &after[j + 2..];
+            } else {
+                break;
+            }
+        }
+        v
     }
 }

@@ -4,6 +4,7 @@
 //! - 失敗した実行は、トークンを足さず、件数だけ出す。
 //! - linter は LLM を呼ばないので、測っての 0 として足る（報告なしではない）。
 
+use crate::i18n::Lang;
 use crate::provider::Usage;
 #[cfg(test)]
 use crate::store::ReviewRecord;
@@ -121,11 +122,12 @@ pub fn durations(samples: &[u64]) -> Durations {
     Durations { n, min_ms: v[0], median_ms: median, max_ms: v[n - 1] }
 }
 
-fn model_key(r: &Slim) -> String {
+fn model_key(r: &Slim, lang: Lang) -> String {
+    let t = &lang.texts().misc;
     if r.provider_id == "tool" {
-        "リンター（LLM を使わない）".to_string()
+        t.linter.to_string()
     } else if r.model.is_empty() {
-        format!("{} / モデル不明", r.provider_label)
+        format!("{} / {}", r.provider_label, t.unknown_model)
     } else {
         format!("{} / {}", r.provider_label, r.model)
     }
@@ -138,21 +140,21 @@ fn rows(map: BTreeMap<String, Row>) -> Vec<Row> {
 }
 
 #[cfg(test)]
-pub fn summarize(records: &[ReviewRecord], since: Option<u64>) -> Summary {
+pub fn summarize(records: &[ReviewRecord], since: Option<u64>, lang: Lang) -> Summary {
     let slim: Vec<Slim> = records.iter().map(Slim::from).collect();
-    summarize_slim(&slim, since)
+    summarize_slim(&slim, since, lang)
 }
 
 /// 画面の集計は、こちら（`store::usage_rows` が、期間で絞って、必要な列だけを読む）。
-pub fn summarize_slim(records: &[Slim], since: Option<u64>) -> Summary {
-    let mut total = Row::new("合計");
+pub fn summarize_slim(records: &[Slim], since: Option<u64>, lang: Lang) -> Summary {
+    let mut total = Row::new(lang.texts().misc.total);
     let (mut by_recipe, mut by_repo, mut by_model) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     let (mut cost, mut cost_reviews) = (0.0_f64, 0_u64);
     for r in records.iter().filter(|r| since.is_none_or(|s| r.created_at >= s)) {
         total.add(r);
         by_recipe.entry(r.recipe_title.clone()).or_insert_with(|| Row::new(&r.recipe_title)).add(r);
         by_repo.entry(r.repo.clone()).or_insert_with(|| Row::new(&r.repo)).add(r);
-        let mk = model_key(r);
+        let mk = model_key(r, lang);
         by_model.entry(mk.clone()).or_insert_with(|| Row::new(&mk)).add(r);
         if !r.failed {
             if let Some(c) = r.cost_usd {
@@ -225,7 +227,7 @@ mod tests {
         let c = rec(300, "/r/b", "リンター", "tool", "Ruff", u(Some(0), Some(0))); // 測っての 0
         let mut d = rec(400, "/r/b", "bugs", "claude-cli", "m1", u(Some(9999), Some(9999)));
         d.error = Some("失敗".into()); // 失敗は、トークンを足さない
-        let s = summarize(&[a, b, c, d], None);
+        let s = summarize(&[a, b, c, d], None, Lang::Ja);
         assert_eq!((s.total.reviews, s.total.failed, s.total.unreported), (4, 1, 1));
         assert_eq!((s.total.input, s.total.output, s.total.cache_read), (1500, 200, 50), "報告の無い出力を、0 として足さず、失敗の値も足さない");
         assert_eq!((s.cost_usd, s.cost_reviews), (Some(0.25), 1), "金額は、報告したレビューだけ");
@@ -250,10 +252,10 @@ mod tests {
     #[test]
     fn since_filters_by_time_and_empty_is_all_zero_without_a_cost() {
         let recs = [rec(100, "/r", "a", "p", "m", u(Some(10), Some(1))), rec(200, "/r", "a", "p", "m", u(Some(20), Some(2)))];
-        let s = summarize(&recs, Some(150));
+        let s = summarize(&recs, Some(150), Lang::Ja);
         assert_eq!((s.total.reviews, s.total.input, s.since), (1, 20, Some(150)));
-        let e = summarize(&[], None);
+        let e = summarize(&[], None, Lang::Ja);
         assert_eq!((e.total.reviews, e.total.total(), e.cost_usd, e.by_recipe.len()), (0, 0, None, 0));
-        assert_eq!(summarize(&recs, Some(999)).total.reviews, 0);
+        assert_eq!(summarize(&recs, Some(999), Lang::Ja).total.reviews, 0);
     }
 }

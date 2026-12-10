@@ -6,6 +6,48 @@
 //! データは、レビューの ID に結びつく 5 つの表にある。`reviews.repo` には、リポジトリの**根のパス**が入っている。
 
 use crate::{db, snapshot, store};
+use mrcr_core::i18n::{fill, Lang};
+
+/// 登録リポジトリの履歴の集計・削除の失敗。表示の言語は、画面に出す直前（`message`）で決める。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoDataError {
+    ReadHistory { cause: String },
+    Count { cause: String },
+    BeginDelete { cause: String },
+    CommitDelete { cause: String },
+    DeleteTable { table: String, cause: String },
+    DeleteHistory { cause: String },
+    Db(db::DbError),
+    Store(store::StoreError),
+}
+
+impl RepoDataError {
+    pub fn message(&self, lang: Lang) -> String {
+        let t = &lang.texts().repodata;
+        match self {
+            RepoDataError::ReadHistory { cause } => fill(t.read_history, &[("cause", cause)]),
+            RepoDataError::Count { cause } => fill(t.count, &[("cause", cause)]),
+            RepoDataError::BeginDelete { cause } => fill(t.begin_delete, &[("cause", cause)]),
+            RepoDataError::CommitDelete { cause } => fill(t.commit_delete, &[("cause", cause)]),
+            RepoDataError::DeleteTable { table, cause } => fill(t.delete_table, &[("table", table), ("cause", cause)]),
+            RepoDataError::DeleteHistory { cause } => fill(t.delete_history, &[("cause", cause)]),
+            RepoDataError::Db(e) => e.message(lang),
+            RepoDataError::Store(e) => e.message(lang),
+        }
+    }
+}
+
+impl From<db::DbError> for RepoDataError {
+    fn from(e: db::DbError) -> Self {
+        RepoDataError::Db(e)
+    }
+}
+
+impl From<store::StoreError> for RepoDataError {
+    fn from(e: store::StoreError) -> Self {
+        RepoDataError::Store(e)
+    }
+}
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -77,10 +119,10 @@ fn canonicalize_lenient(path: &str) -> Option<String> {
 }
 
 /// 履歴に残っている根のパスの集まり（`reviews.repo` の索引で引く）。
-fn known_repos(conn: &Connection) -> Result<HashSet<String>, String> {
-    let mut stmt = conn.prepare("SELECT DISTINCT repo FROM reviews").map_err(|e| format!("履歴を読めません: {e}"))?;
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| format!("履歴を読めません: {e}"))?;
-    rows.collect::<Result<HashSet<_>, _>>().map_err(|e| format!("履歴を読めません: {e}"))
+fn known_repos(conn: &Connection) -> Result<HashSet<String>, RepoDataError> {
+    let mut stmt = conn.prepare("SELECT DISTINCT repo FROM reviews").map_err(|e| RepoDataError::ReadHistory { cause: e.to_string() })?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| RepoDataError::ReadHistory { cause: e.to_string() })?;
+    rows.collect::<Result<HashSet<_>, _>>().map_err(|e| RepoDataError::ReadHistory { cause: e.to_string() })
 }
 
 /// 根のパス `key` を、履歴にある根に合わせる。そのままあればそれ。無ければ、大文字小文字だけが違うものを探す
@@ -130,9 +172,9 @@ fn resolve_keys(known: &HashSet<String>, paths: &[String]) -> Vec<String> {
 
 const IDS: &str = "(SELECT id FROM reviews WHERE repo = ?1)";
 
-fn count(conn: &Connection, key: &str) -> Result<RepoData, String> {
-    let n = |sql: &str| -> Result<usize, String> {
-        conn.query_row(sql, params![key], |r| r.get::<_, i64>(0)).map(|v| v.max(0) as usize).map_err(|e| format!("件数を数えられません: {e}"))
+fn count(conn: &Connection, key: &str) -> Result<RepoData, RepoDataError> {
+    let n = |sql: &str| -> Result<usize, RepoDataError> {
+        conn.query_row(sql, params![key], |r| r.get::<_, i64>(0)).map(|v| v.max(0) as usize).map_err(|e| RepoDataError::Count { cause: e.to_string() })
     };
     Ok(RepoData {
         reviews: n("SELECT COUNT(*) FROM reviews WHERE repo = ?1")?,
@@ -145,19 +187,19 @@ fn count(conn: &Connection, key: &str) -> Result<RepoData, String> {
 }
 
 /// 根のパスの集まりの、データの量。表ごとに GROUP BY で、まとめて集計する（リポジトリごとに何度も引かない）。
-fn counts_for(conn: &Connection, keys: &[String]) -> Result<HashMap<String, RepoData>, String> {
+fn counts_for(conn: &Connection, keys: &[String]) -> Result<HashMap<String, RepoData>, RepoDataError> {
     let mut out: HashMap<String, RepoData> = HashMap::new();
     if keys.is_empty() {
         return Ok(out);
     }
     let marks = vec!["?"; keys.len()].join(",");
-    let grouped = |sql: String, mut each: Box<dyn FnMut(&str, usize, usize) + '_>| -> Result<(), String> {
-        let mut stmt = conn.prepare(&sql).map_err(|e| format!("件数を数えられません: {e}"))?;
+    let grouped = |sql: String, mut each: Box<dyn FnMut(&str, usize, usize) + '_>| -> Result<(), RepoDataError> {
+        let mut stmt = conn.prepare(&sql).map_err(|e| RepoDataError::Count { cause: e.to_string() })?;
         let rows = stmt
             .query_map(rusqlite::params_from_iter(keys.iter()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as usize, r.get::<_, i64>(2)?.max(0) as usize)))
-            .map_err(|e| format!("件数を数えられません: {e}"))?;
+            .map_err(|e| RepoDataError::Count { cause: e.to_string() })?;
         for row in rows {
-            let (k, a, b) = row.map_err(|e| format!("件数を数えられません: {e}"))?;
+            let (k, a, b) = row.map_err(|e| RepoDataError::Count { cause: e.to_string() })?;
             each(&k, a, b);
         }
         Ok(())
@@ -194,7 +236,7 @@ fn counts_for(conn: &Connection, keys: &[String]) -> Result<HashMap<String, Repo
 }
 
 /// 各パスの、データの量（読み取りだけ）。
-pub fn summaries(dir: &Path, paths: &[String]) -> Result<Vec<RepoDataRow>, String> {
+pub fn summaries(dir: &Path, paths: &[String]) -> Result<Vec<RepoDataRow>, RepoDataError> {
     let conn = db::open(dir)?;
     let known = known_repos(&conn)?;
     let keys = resolve_keys(&known, paths);
@@ -207,27 +249,27 @@ pub fn summaries(dir: &Path, paths: &[String]) -> Result<Vec<RepoDataRow>, Strin
 
 /// このリポジトリのデータを、すべて消す（登録は残す）。消した量を返す。**元に戻せない。** 本体の「データを削除」は `repos::delete_data`（登録も同じトランザクションで消す）。
 #[cfg(test)]
-pub fn delete_all(dir: &Path, path: &str) -> Result<RepoData, String> {
+pub fn delete_all(dir: &Path, path: &str) -> Result<RepoData, RepoDataError> {
     let key = repo_key(path);
     let conn = db::open(dir)?;
-    let tx = conn.unchecked_transaction().map_err(|e| format!("削除を始められません: {e}"))?;
+    let tx = conn.unchecked_transaction().map_err(|e| RepoDataError::BeginDelete { cause: e.to_string() })?;
     let removed = delete_in(&tx, &key)?;
-    tx.commit().map_err(|e| format!("削除を確定できません: {e}"))?;
+    tx.commit().map_err(|e| RepoDataError::CommitDelete { cause: e.to_string() })?;
     Ok(removed)
 }
 
 /// 呼び出し側のトランザクションの中で、このリポジトリ（根のパス）のデータを消す。確定は呼び出し側。
-pub fn delete_in(tx: &Connection, key: &str) -> Result<RepoData, String> {
+pub fn delete_in(tx: &Connection, key: &str) -> Result<RepoData, RepoDataError> {
     let removed = count(tx, key)?;
     for table in ["triage", "triage_log", "agent_report", "finding_note"] {
-        tx.execute(&format!("DELETE FROM {table} WHERE review_id IN {IDS}"), params![key]).map_err(|e| format!("{table} を消せません: {e}"))?;
+        tx.execute(&format!("DELETE FROM {table} WHERE review_id IN {IDS}"), params![key]).map_err(|e| RepoDataError::DeleteTable { table: table.to_string(), cause: e.to_string() })?;
     }
-    tx.execute("DELETE FROM reviews WHERE repo = ?1", params![key]).map_err(|e| format!("履歴を消せません: {e}"))?;
+    tx.execute("DELETE FROM reviews WHERE repo = ?1", params![key]).map_err(|e| RepoDataError::DeleteHistory { cause: e.to_string() })?;
     Ok(removed)
 }
 
 /// 履歴の数（根のパスで数える）。
-pub fn review_count(conn: &Connection, key: &str) -> Result<usize, String> {
+pub fn review_count(conn: &Connection, key: &str) -> Result<usize, RepoDataError> {
     Ok(count(conn, key)?.reviews)
 }
 

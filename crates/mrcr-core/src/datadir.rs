@@ -12,6 +12,7 @@
 //! 移しは、ロック（`applock`）を取ってから行う。ロックを取れない（GUI が動いている、など）プロセスは、`Mode::ReadOnly` で、
 //! 動かさずに、置き場を決めるだけにする。
 
+use crate::i18n::{fill, Lang};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -113,12 +114,13 @@ pub struct Resolved {
 }
 
 /// `base` の下で使う置き場を返す。`Mode::Migrate` なら、旧の置き場があれば、先に移す。
-pub fn resolve_in(base: &Path, mode: Mode) -> Resolved {
-    resolve_in_with(base, mode, &Ops::real())
+pub fn resolve_in(base: &Path, mode: Mode, lang: Lang) -> Resolved {
+    resolve_in_with(base, mode, &Ops::real(), lang)
 }
 
 /// `resolve_in` の本体。ディスクの操作（`ops`）を受け取る（試験用）。
-pub fn resolve_in_with(base: &Path, mode: Mode, ops: &Ops) -> Resolved {
+pub fn resolve_in_with(base: &Path, mode: Mode, ops: &Ops, lang: Lang) -> Resolved {
+    let t = &lang.texts().datadir;
     let new = base.join(DATA_ID);
     let old = base.join(LEGACY_ID);
     if mode == Mode::ReadOnly {
@@ -126,22 +128,14 @@ pub fn resolve_in_with(base: &Path, mode: Mode, ops: &Ops) -> Resolved {
     }
     match migrate(&old, &new, ops) {
         Ok(Migration::BothHaveData) => {
-            let notice = format!(
-                "データの置き場が 2 か所にあり、混ぜずに、新しい方（{new}）だけを使っています。以前の置き場（{old}）にある履歴・仕分けは、画面に出ません（消してはいません）。",
-                new = new.display(),
-                old = old.display()
-            );
+            let notice = fill(t.both, &[("new", &new.display().to_string()), ("old", &old.display().to_string())]);
             eprintln!("{notice}");
             Resolved { dir: new, notice: Some(notice) }
         }
         Ok(Migration::LegacyIsLink) => {
             // 新にも中身があるときだけ知らせる（新は、旧のリンクの中身と別のデータ。画面には出ない）。
             let notice = has_entries(&new).then(|| {
-                format!(
-                    "以前の置き場（{old}）がリンクなので、移さず、そちらを使っています。新しい置き場（{new}）にも中身がありますが、画面には出ません（消してはいません）。",
-                    new = new.display(),
-                    old = old.display()
-                )
+                fill(t.legacy_link, &[("new", &new.display().to_string()), ("old", &old.display().to_string())])
             });
             if let Some(n) = &notice {
                 eprintln!("{n}");
@@ -150,22 +144,14 @@ pub fn resolve_in_with(base: &Path, mode: Mode, ops: &Ops) -> Resolved {
         }
         // 移せたが、旧の名前にリンクを残せなかった。旧版を使うとデータが割れるので、利用者に知らせる（画面の帯に出る）
         Ok(Migration::Moved(Some(why))) => {
-            let notice = format!(
-                "データの置き場を新しい場所（{new}）へ移しました。ただし、以前の名前（{old}）に、新しい置き場へのリンクを残せませんでした（{why}）。旧版の mrcr や MrkCodeReview 1.x を起動すると、以前の名前に空のデータが作られ、履歴が 2 か所に割れます。",
-                new = new.display(),
-                old = old.display()
-            );
+            let notice = fill(t.moved_no_link, &[("new", &new.display().to_string()), ("old", &old.display().to_string()), ("why", &why.to_string())]);
             eprintln!("{notice}");
             Resolved { dir: new, notice: Some(notice) }
         }
         Ok(_) => Resolved { dir: new, notice: None },
         // 移せなかったとき。旧の置き場は、そのまま残っている（移しは 1 回の rename だけ）ので、そちらを使い続ける。
         Err(e) => {
-            let notice = format!(
-                "データの置き場を新しい場所（{new}）へ移せませんでした（{e}）。以前の置き場（{old}）を使い続けます。同じ Mac の `mrcr`（コマンド）とは、別のデータを見ている可能性があります。起動のたびに、移しをやり直します。",
-                new = new.display(),
-                old = old.display()
-            );
+            let notice = fill(t.move_failed, &[("new", &new.display().to_string()), ("old", &old.display().to_string()), ("e", &e.to_string())]);
             eprintln!("{notice}");
             Resolved { dir: old, notice: Some(notice) }
         }
@@ -263,10 +249,10 @@ mod tests {
             self.0.join(DATA_ID)
         }
         fn migrate(&self) -> Resolved {
-            resolve_in(&self.0, Mode::Migrate)
+            resolve_in(&self.0, Mode::Migrate, Lang::Ja)
         }
         fn read_only(&self) -> Resolved {
-            resolve_in(&self.0, Mode::ReadOnly)
+            resolve_in(&self.0, Mode::ReadOnly, Lang::Ja)
         }
     }
     impl Drop for Base {
@@ -463,7 +449,7 @@ mod tests {
         put(&b.old(), "store.sqlite", "history");
         fs::create_dir_all(b.new_dir()).unwrap(); // 空の新（先に消される）
         let ops = Ops { rename: &failing_rename, symlink: &real_symlink };
-        let r = resolve_in_with(&b.0, Mode::Migrate, &ops);
+        let r = resolve_in_with(&b.0, Mode::Migrate, &ops, Lang::Ja);
         assert_eq!(r.dir, b.old(), "移せなければ、旧を使い続ける");
         let notice = r.notice.expect("移せなかったことを、利用者に知らせる");
         assert!(notice.contains("移せませんでした") && notice.contains("denied (test)"), "{notice}");
@@ -480,7 +466,7 @@ mod tests {
         let b = Base::new("rename-fails-2");
         put(&b.old(), "store.sqlite", "history");
         let ops = Ops { rename: &failing_rename, symlink: &real_symlink };
-        let r = resolve_in_with(&b.0, Mode::Migrate, &ops);
+        let r = resolve_in_with(&b.0, Mode::Migrate, &ops, Lang::Ja);
         assert_eq!(r.dir, b.old());
         assert!(r.notice.is_some());
         assert!(!b.new_dir().exists());
@@ -492,7 +478,7 @@ mod tests {
         let b = Base::new("link-fails");
         put(&b.old(), "store.sqlite", "history");
         let ops = Ops { rename: &real_rename, symlink: &failing_symlink };
-        let r = resolve_in_with(&b.0, Mode::Migrate, &ops);
+        let r = resolve_in_with(&b.0, Mode::Migrate, &ops, Lang::Ja);
         assert_eq!(r.dir, b.new_dir(), "移しは、成功している");
         assert_eq!(fs::read_to_string(r.dir.join("store.sqlite")).unwrap(), "history");
         let notice = r.notice.expect("リンクを残せなかったことを、通知に入れる");

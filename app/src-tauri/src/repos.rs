@@ -7,6 +7,7 @@
 //! - 超過（上限を超える登録）は、追加だけを止める。すでにある登録は、そのまま使える。
 //! - 登録していない（または解除した）リポジトリは、実行の入口（`require_registered`）で断る。
 
+use crate::i18n::{fill, Lang, ReposTexts};
 use crate::{db, repodata, snapshot};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,132 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+/// 登録リポジトリのエラー。文にするのは、画面へ返す直前（`message(lang)`）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum RepoError {
+    FileNotFound { path: String, e: String },
+    NeedDocFile,
+    FirstCommitInterrupted,
+    GitdirStderr { path: String, stderr: String },
+    GitdirEmpty { path: String },
+    GitdirCanon { path: String, abs: String, e: String },
+    GitdirSpawn { path: String, e: String },
+    GitdirInterrupted,
+    ReadRegistry { e: String },
+    UpdateRegistry { e: String },
+    SaveRegistry { e: String },
+    RegistryNotFound,
+    ReadHistoryPaths { e: String },
+    PathEmpty,
+    NotChanged(Box<RepoError>),
+    VerifyRegistry { e: String },
+    DuplicatePath { root: String },
+    RepointHistory { e: String },
+    UpdateRegistryPath { e: String },
+    CommitRegistry { e: String },
+    SaveName { e: String },
+    RestoreFailed { e: String },
+    ReadPosition { e: String },
+    ReorderFailed { e: String },
+    DeleteRegistry { e: String },
+    UnlinkFailed { e: String },
+    CommitDelete { e: String },
+    ReadImportMark { e: String },
+    ImportFailed { e: String },
+    WriteImportMark { e: String },
+    WriteFirstCommit { e: String },
+    Unverified(Box<RepoError>),
+    Unlinked { repo: String },
+    Unregistered { repo: String },
+    /// 他のモジュール（`db`・`snapshot` など）が、すでに文にして返したエラー。
+    /// 画面のスナップショット（`snapshot.rs`）の失敗。文にするときは、同じ言語で組み立てる
+    Snapshot(snapshot::SnapshotError),
+    /// 履歴のデータベース（`db.rs`）の失敗
+    Db(db::DbError),
+    /// 履歴の集計・削除（`repodata.rs`）の失敗
+    Data(crate::repodata::RepoDataError),
+    Other(String),
+}
+
+impl RepoError {
+    pub fn message(&self, lang: Lang) -> String {
+        let t = rt(lang);
+        match self {
+            RepoError::FileNotFound { path, e } => fill(t.file_not_found, &[("path", path), ("e", e)]),
+            RepoError::NeedDocFile => t.need_doc_file.to_string(),
+            RepoError::FirstCommitInterrupted => t.first_commit_interrupted.to_string(),
+            RepoError::GitdirStderr { path, stderr } => fill(t.gitdir_stderr, &[("path", path), ("stderr", stderr)]),
+            RepoError::GitdirEmpty { path } => fill(t.gitdir_empty, &[("path", path)]),
+            RepoError::GitdirCanon { path, abs, e } => fill(t.gitdir_canon, &[("path", path), ("abs", abs), ("e", e)]),
+            RepoError::GitdirSpawn { path, e } => fill(t.gitdir_spawn, &[("path", path), ("e", e)]),
+            RepoError::GitdirInterrupted => t.gitdir_interrupted.to_string(),
+            RepoError::ReadRegistry { e } => fill(t.read_registry, &[("e", e)]),
+            RepoError::UpdateRegistry { e } => fill(t.update_registry, &[("e", e)]),
+            RepoError::SaveRegistry { e } => fill(t.save_registry, &[("e", e)]),
+            RepoError::RegistryNotFound => t.registry_not_found.to_string(),
+            RepoError::ReadHistoryPaths { e } => fill(t.read_history_paths, &[("e", e)]),
+            RepoError::PathEmpty => t.path_empty.to_string(),
+            RepoError::NotChanged(e) => fill(t.not_changed, &[("e", &e.message(lang))]),
+            RepoError::VerifyRegistry { e } => fill(t.verify_registry, &[("e", e)]),
+            RepoError::DuplicatePath { root } => fill(t.duplicate_path, &[("root", root)]),
+            RepoError::RepointHistory { e } => fill(t.repoint_history, &[("e", e)]),
+            RepoError::UpdateRegistryPath { e } => fill(t.update_registry_path, &[("e", e)]),
+            RepoError::CommitRegistry { e } => fill(t.commit_registry, &[("e", e)]),
+            RepoError::SaveName { e } => fill(t.save_name, &[("e", e)]),
+            RepoError::RestoreFailed { e } => fill(t.restore_failed, &[("e", e)]),
+            RepoError::ReadPosition { e } => fill(t.read_position, &[("e", e)]),
+            RepoError::ReorderFailed { e } => fill(t.reorder_failed, &[("e", e)]),
+            RepoError::DeleteRegistry { e } => fill(t.delete_registry, &[("e", e)]),
+            RepoError::UnlinkFailed { e } => fill(t.unlink_failed, &[("e", e)]),
+            RepoError::CommitDelete { e } => fill(t.commit_delete, &[("e", e)]),
+            RepoError::ReadImportMark { e } => fill(t.read_import_mark, &[("e", e)]),
+            RepoError::ImportFailed { e } => fill(t.import_failed, &[("e", e)]),
+            RepoError::WriteImportMark { e } => fill(t.write_import_mark, &[("e", e)]),
+            RepoError::WriteFirstCommit { e } => fill(t.write_first_commit, &[("e", e)]),
+            RepoError::Unverified(e) => fill(t.unverified, &[("e", &e.message(lang))]),
+            RepoError::Unlinked { repo } => fill(t.unlinked, &[("repo", repo)]),
+            RepoError::Unregistered { repo } => fill(t.unregistered, &[("repo", repo)]),
+            RepoError::Snapshot(e) => e.message(lang),
+            RepoError::Db(e) => e.message(lang),
+            RepoError::Data(e) => e.message(lang),
+            RepoError::Other(s) => s.clone(),
+        }
+    }
+
+    /// アプリの、いまの表示言語（`applang`）で文にする。画面へ返す境目で使う。
+    pub fn localized(&self) -> String {
+        self.message(crate::applang::get())
+    }
+}
+
+impl From<db::DbError> for RepoError {
+    fn from(e: db::DbError) -> Self {
+        RepoError::Db(e)
+    }
+}
+
+impl From<crate::repodata::RepoDataError> for RepoError {
+    fn from(e: crate::repodata::RepoDataError) -> Self {
+        RepoError::Data(e)
+    }
+}
+
+impl From<snapshot::SnapshotError> for RepoError {
+    fn from(e: snapshot::SnapshotError) -> Self {
+        RepoError::Snapshot(e)
+    }
+}
+
+impl From<String> for RepoError {
+    fn from(s: String) -> Self {
+        RepoError::Other(s)
+    }
+}
+
+fn rt(lang: Lang) -> &'static ReposTexts {
+    &lang.texts().repos
+}
 
 /// 登録を変えるたびに進める番号。`require_registered` の「通した」記憶を、登録が変わったら捨てるために使う。
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -111,14 +238,14 @@ fn root_of(path: &str) -> String {
 
 /// 調べられなかったとき（git の失敗）は、エラー。「最初のコミットが無い」とは区別する（取り違えて、別の行を作らない）。
 /// 根のパスと最初のコミットは、独立に調べられる（`git -C` は、サブディレクトリからでも同じ答え）ので、並行して聞く。
-fn identify(path: &str) -> Result<Ident, String> {
+fn identify(path: &str) -> Result<Ident, RepoError> {
     let path = path.trim();
     let p = Path::new(path);
     if p.is_file() {
-        let canonical = p.canonicalize().map_err(|e| format!("ファイルが見つかりません ({path}): {e}"))?;
+        let canonical = p.canonicalize().map_err(|e| RepoError::FileNotFound { path: path.to_string(), e: e.to_string() })?;
         let ext = canonical.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
         if ext != "md" && ext != "markdown" && ext != "txt" {
-            return Err("文書ファイル（.md または .txt）を指定してください".into());
+            return Err(RepoError::NeedDocFile);
         }
         let root = canonical.to_string_lossy().to_string();
         return Ok(Ident { root, first_commit: None });
@@ -126,7 +253,7 @@ fn identify(path: &str) -> Result<Ident, String> {
     let (root, first_commit) = std::thread::scope(|s| {
         let fc = s.spawn(|| snapshot::first_commit(path));
         let root = root_of(path);
-        (root, fc.join().unwrap_or_else(|_| Err("最初のコミットの確認が中断しました".into())))
+        (root, fc.join().map_err(|_| RepoError::FirstCommitInterrupted).and_then(|r| r.map_err(RepoError::from)))
     });
     Ok(Ident { root, first_commit: first_commit? })
 }
@@ -135,12 +262,12 @@ fn identify(path: &str) -> Result<Ident, String> {
 const GIT_PARALLEL: usize = 8;
 
 /// 各パスの最初のコミットを、`GIT_PARALLEL` 件ずつ並行して調べる。1 件でも調べられなければ、エラー。
-fn first_commits(paths: &[String]) -> Result<Vec<Option<String>>, String> {
+fn first_commits(paths: &[String]) -> Result<Vec<Option<String>>, RepoError> {
     let mut out = Vec::with_capacity(paths.len());
     for chunk in paths.chunks(GIT_PARALLEL) {
-        let results: Vec<Result<Option<String>, String>> = std::thread::scope(|s| {
+        let results: Vec<Result<Option<String>, RepoError>> = std::thread::scope(|s| {
             let handles: Vec<_> = chunk.iter().map(|p| s.spawn(move || snapshot::first_commit(p))).collect();
-            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("最初のコミットの確認が中断しました".into()))).collect()
+            handles.into_iter().map(|h| h.join().map_err(|_| RepoError::FirstCommitInterrupted).and_then(|r| r.map_err(RepoError::from))).collect()
         });
         for r in results {
             out.push(r?);
@@ -169,24 +296,24 @@ enum GitDir {
 
 /// `git rev-parse --git-common-dir` の結果を読む。「リポジトリではない」だけを `NotRepo` とし、
 /// それ以外の失敗（権限・所有者の警告・壊れたリポジトリ・正規化できない、など）は、「別のリポジトリ」と取り違えず、エラーにする。
-fn parse_git_dir(path: &str, success: bool, stdout: &str, stderr: &str) -> Result<GitDir, String> {
+fn parse_git_dir(path: &str, success: bool, stdout: &str, stderr: &str) -> Result<GitDir, RepoError> {
     if !success {
         return if stderr.contains("not a git repository") {
             Ok(GitDir::NotRepo)
         } else {
-            Err(format!("{path} の .git を調べられません: {}", stderr.trim()))
+            Err(RepoError::GitdirStderr { path: path.to_string(), stderr: stderr.trim().to_string() })
         };
     }
     let raw = stdout.trim();
     if raw.is_empty() {
-        return Err(format!("{path} の .git を調べられません: git が空の答えを返しました"));
+        return Err(RepoError::GitdirEmpty { path: path.to_string() });
     }
     let p = Path::new(raw);
     let abs = if p.is_absolute() { p.to_path_buf() } else { Path::new(path).join(p) };
-    std::fs::canonicalize(&abs).map(GitDir::Dir).map_err(|e| format!("{path} の .git を調べられません（{}）: {e}", abs.display()))
+    std::fs::canonicalize(&abs).map(GitDir::Dir).map_err(|e| RepoError::GitdirCanon { path: path.to_string(), abs: abs.display().to_string(), e: e.to_string() })
 }
 
-fn git_dir_of(path: &str) -> Result<GitDir, String> {
+fn git_dir_of(path: &str) -> Result<GitDir, RepoError> {
     if !Path::new(path).is_dir() {
         return Ok(GitDir::Missing);
     }
@@ -198,7 +325,7 @@ fn git_dir_of(path: &str) -> Result<GitDir, String> {
         .env("LC_ALL", "C")
         .env("LANGUAGE", "C")
         .output()
-        .map_err(|e| format!("{path} の .git を調べられません: git を起動できません: {e}"))?;
+        .map_err(|e| RepoError::GitdirSpawn { path: path.to_string(), e: e.to_string() })?;
     parse_git_dir(path, out.status.success(), &String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr))
 }
 
@@ -208,7 +335,7 @@ fn git_dir_of(path: &str) -> Result<GitDir, String> {
 struct GitDirs(HashMap<String, GitDir>);
 
 impl GitDirs {
-    fn get(&mut self, path: &str) -> Result<GitDir, String> {
+    fn get(&mut self, path: &str) -> Result<GitDir, RepoError> {
         if let Some(d) = self.0.get(path) {
             return Ok(d.clone());
         }
@@ -218,14 +345,14 @@ impl GitDirs {
     }
 
     /// まだ調べていないものを、`GIT_PARALLEL` 件ずつ並行して調べる。1 件でも調べられなければ、エラー。
-    fn warm(&mut self, paths: &[String]) -> Result<(), String> {
+    fn warm(&mut self, paths: &[String]) -> Result<(), RepoError> {
         let mut missing: Vec<&String> = paths.iter().filter(|p| !self.0.contains_key(*p)).collect();
         missing.sort();
         missing.dedup();
         for chunk in missing.chunks(GIT_PARALLEL) {
-            let results: Vec<Result<GitDir, String>> = std::thread::scope(|s| {
+            let results: Vec<Result<GitDir, RepoError>> = std::thread::scope(|s| {
                 let handles: Vec<_> = chunk.iter().map(|p| s.spawn(move || git_dir_of(p))).collect();
-                handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("`.git` の確認が中断しました".into()))).collect()
+                handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(RepoError::GitdirInterrupted))).collect()
             });
             for (p, r) in chunk.iter().zip(results) {
                 self.0.insert((*p).clone(), r?);
@@ -248,7 +375,7 @@ fn same_repo(registered: &GitDir, other: &GitDir) -> bool {
 }
 
 /// `find` の前に、ロックの外で、「最初のコミットが同じ行」と `root` の `.git` を調べておく。
-fn warm_find(conn: &Connection, root: &str, first_commit: Option<&str>, dirs: &mut GitDirs) -> Result<(), String> {
+fn warm_find(conn: &Connection, root: &str, first_commit: Option<&str>, dirs: &mut GitDirs) -> Result<(), RepoError> {
     let Some(fc) = first_commit else { return Ok(()) };
     let mut paths: Vec<String> = rows(conn)?.into_iter().filter(|r| r.first_commit.as_deref() == Some(fc)).map(|r| r.path).collect();
     if !paths.is_empty() {
@@ -260,7 +387,7 @@ fn warm_find(conn: &Connection, root: &str, first_commit: Option<&str>, dirs: &m
 
 /// 同じリポジトリの行を探す。先にパス、次に最初のコミット（ただし、`same_repo` を満たすもの）。
 /// `.git` を調べられなければ、エラー（「別のリポジトリ」と取り違えて、行を増やさない）。
-fn find<'a>(rows: &'a [RepoRow], root: &str, first_commit: Option<&str>, dirs: &mut GitDirs) -> Result<Option<&'a RepoRow>, String> {
+fn find<'a>(rows: &'a [RepoRow], root: &str, first_commit: Option<&str>, dirs: &mut GitDirs) -> Result<Option<&'a RepoRow>, RepoError> {
     if let Some(r) = rows.iter().find(|r| same_dir(&r.path, root)) {
         return Ok(Some(r));
     }
@@ -280,26 +407,26 @@ fn find<'a>(rows: &'a [RepoRow], root: &str, first_commit: Option<&str>, dirs: &
 
 // ── 読み書き ─────────────────────────────────────────────────────────────
 
-fn rows(conn: &Connection) -> Result<Vec<RepoRow>, String> {
+fn rows(conn: &Connection) -> Result<Vec<RepoRow>, RepoError> {
     let mut stmt = conn
         .prepare("SELECT id, path, name, hidden, first_commit FROM repos ORDER BY position, rowid")
-        .map_err(|e| format!("登録を読めません: {e}"))?;
+        .map_err(|e| RepoError::ReadRegistry { e: e.to_string() })?;
     let v = stmt
         .query_map([], |r| {
             Ok(RepoRow { id: r.get(0)?, path: r.get(1)?, name: r.get(2)?, hidden: r.get::<_, i64>(3)? != 0, first_commit: r.get(4)? })
         })
-        .map_err(|e| format!("登録を読めません: {e}"))?
+        .map_err(|e| RepoError::ReadRegistry { e: e.to_string() })?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("登録を読めません: {e}"))?;
+        .map_err(|e| RepoError::ReadRegistry { e: e.to_string() })?;
     Ok(v)
 }
 
-fn list_of(conn: &Connection) -> Result<RepoList, String> {
+fn list_of(conn: &Connection) -> Result<RepoList, RepoError> {
     Ok(RepoList { repos: rows(conn)?, limit: limit(), warnings: Vec::new() })
 }
 
-fn tx(conn: &Connection) -> Result<Transaction<'_>, String> {
-    Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(|e| format!("登録を更新できません: {e}"))
+fn tx(conn: &Connection) -> Result<Transaction<'_>, RepoError> {
+    Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(|e| RepoError::UpdateRegistry { e: e.to_string() })
 }
 
 fn new_id() -> String {
@@ -312,21 +439,21 @@ fn clean_name(name: Option<&str>) -> Option<String> {
     name.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-fn min_position(conn: &Connection) -> Result<i64, String> {
-    conn.query_row("SELECT COALESCE(MIN(position), 0) FROM repos", [], |r| r.get(0)).map_err(|e| format!("登録を読めません: {e}"))
+fn min_position(conn: &Connection) -> Result<i64, RepoError> {
+    conn.query_row("SELECT COALESCE(MIN(position), 0) FROM repos", [], |r| r.get(0)).map_err(|e| RepoError::ReadRegistry { e: e.to_string() })
 }
 
-fn insert(conn: &Connection, id: &str, root: &str, name: Option<&str>, hidden: bool, first_commit: Option<&str>, position: i64) -> Result<(), String> {
+fn insert(conn: &Connection, id: &str, root: &str, name: Option<&str>, hidden: bool, first_commit: Option<&str>, position: i64) -> Result<(), RepoError> {
     conn.execute(
         "INSERT INTO repos (id, path, name, hidden, first_commit, position) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![id, root, name, hidden as i64, first_commit, position],
     )
-    .map_err(|e| format!("登録を保存できません: {e}"))?;
+    .map_err(|e| RepoError::SaveRegistry { e: e.to_string() })?;
     Ok(())
 }
 
-fn find_id<'a>(rows: &'a [RepoRow], id: &str) -> Result<&'a RepoRow, String> {
-    rows.iter().find(|r| r.id == id).ok_or_else(|| "登録が見つかりません（すでに消えた可能性があります）".to_string())
+fn find_id<'a>(rows: &'a [RepoRow], id: &str) -> Result<&'a RepoRow, RepoError> {
+    rows.iter().find(|r| r.id == id).ok_or_else(|| RepoError::RegistryNotFound)
 }
 
 /// この行に結びつく履歴のパス（`reviews.repo`）。
@@ -340,7 +467,7 @@ struct History {
 }
 
 /// `paths` のうち、まだ調べていないものの最初のコミットを、並行して調べて、`known` に入れる。
-fn fill_first_commits(known: &mut Known, paths: &[String]) -> Result<(), String> {
+fn fill_first_commits(known: &mut Known, paths: &[String]) -> Result<(), RepoError> {
     let missing: Vec<String> = paths.iter().filter(|p| !known.first.contains_key(*p)).cloned().collect();
     for (p, found) in missing.iter().zip(first_commits(&missing)?) {
         known.first.insert(p.clone(), found);
@@ -358,14 +485,14 @@ struct Known {
 /// 最初のコミットを調べられない（git の失敗）ときは、エラー。何も変えずに止める。
 /// `known` は、調べ済みの最初のコミット（パス → 結果）。ここに無いものだけ、`git` で調べて足す。
 /// 書き込みのロックの中で `git` を待たせないよう、呼び出し側は、先にロックの外で一度呼んで、`known` を温めておく。
-fn history_of(conn: &Connection, all: &[RepoRow], row: &RepoRow, known: &mut Known) -> Result<History, String> {
+fn history_of(conn: &Connection, all: &[RepoRow], row: &RepoRow, known: &mut Known) -> Result<History, RepoError> {
     let mut h = History { keys: vec![row.path.clone()], unattributed: Vec::new() };
-    let mut stmt = conn.prepare("SELECT DISTINCT repo FROM reviews").map_err(|e| format!("履歴のパスを読めません: {e}"))?;
+    let mut stmt = conn.prepare("SELECT DISTINCT repo FROM reviews").map_err(|e| RepoError::ReadHistoryPaths { e: e.to_string() })?;
     let repos = stmt
         .query_map([], |r| r.get::<_, String>(0))
-        .map_err(|e| format!("履歴のパスを読めません: {e}"))?
+        .map_err(|e| RepoError::ReadHistoryPaths { e: e.to_string() })?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("履歴のパスを読めません: {e}"))?;
+        .map_err(|e| RepoError::ReadHistoryPaths { e: e.to_string() })?;
     // フォルダが無いものは、git を起動せずに「決められない」とする。残りを、並行して調べる
     let mut candidates: Vec<String> = Vec::new();
     for repo in repos {
@@ -419,7 +546,7 @@ fn history_of(conn: &Connection, all: &[RepoRow], row: &RepoRow, known: &mut Kno
 }
 
 /// 書き込みのロックを取る前に、履歴の帰属に要る `git` の確認を済ませる（結果は `known` に残る）。
-fn warm_history(conn: &Connection, id: &str) -> Result<Known, String> {
+fn warm_history(conn: &Connection, id: &str) -> Result<Known, RepoError> {
     let mut known = Known::default();
     let all = rows(conn)?;
     let row = find_id(&all, id)?;
@@ -428,7 +555,7 @@ fn warm_history(conn: &Connection, id: &str) -> Result<Known, String> {
 }
 
 /// 履歴のパスの一覧の、レビューの件数の合計。
-fn review_total(conn: &Connection, keys: &[String]) -> Result<usize, String> {
+fn review_total(conn: &Connection, keys: &[String]) -> Result<usize, RepoError> {
     let mut n = 0;
     for k in keys {
         n += repodata::review_count(conn, k)?;
@@ -439,7 +566,7 @@ fn review_total(conn: &Connection, keys: &[String]) -> Result<usize, String> {
 // ── 操作 ─────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-pub fn list(dir: &Path) -> Result<RepoList, String> {
+pub fn list(dir: &Path) -> Result<RepoList, RepoError> {
     list_of(&db::open(dir)?)
 }
 
@@ -447,25 +574,25 @@ pub fn list(dir: &Path) -> Result<RepoList, String> {
 /// 名前は、渡されたときだけ更新する（渡されなければ、付けておいた名前を残す。消すのは `rename`）。
 /// 新しい行が要るとき、上限に達していれば、何も変えずに `limit_reached` を返す。
 #[cfg(test)]
-pub fn add(dir: &Path, path: &str, name: Option<&str>) -> Result<AddOutcome, String> {
+pub fn add(dir: &Path, path: &str, name: Option<&str>) -> Result<AddOutcome, RepoError> {
     add_with(dir, path, name, false)
 }
 
 /// `confirm_move` が偽のとき、登録のフォルダが無く、選んだフォルダと同じ最初のコミットだったら、何も変えずに `move_from` を返す
 /// （登録と履歴の付け替えは、移動したと確認できたときだけ）。真なら、付け替える。
-pub fn add_with(dir: &Path, path: &str, name: Option<&str>, confirm_move: bool) -> Result<AddOutcome, String> {
+pub fn add_with(dir: &Path, path: &str, name: Option<&str>, confirm_move: bool) -> Result<AddOutcome, RepoError> {
     add_at(dir, path, name, confirm_move, limit())
 }
 
 /// `add_with` の本体。上限を引数で受ける（試験で、上限ありの動きを確かめるため）。
-fn add_at(dir: &Path, path: &str, name: Option<&str>, confirm_move: bool, limit: Option<usize>) -> Result<AddOutcome, String> {
+fn add_at(dir: &Path, path: &str, name: Option<&str>, confirm_move: bool, limit: Option<usize>) -> Result<AddOutcome, RepoError> {
     if path.trim().is_empty() {
-        return Err("パスが空です".into());
+        return Err(RepoError::PathEmpty);
     }
-    let ident = identify(path).map_err(|e| format!("{e}（何も変えていません。もう一度試してください）"))?;
+    let ident = identify(path).map_err(|e| RepoError::NotChanged(Box::new(RepoError::from(e))))?;
     let name = clean_name(name);
     let conn = db::open(dir)?;
-    let not_changed = |e: String| format!("{e}（何も変えていません。もう一度試してください）");
+    let not_changed = |e: RepoError| RepoError::NotChanged(Box::new(RepoError::from(e)));
     let is_file = Path::new(&ident.root).is_file();
     // `.git` の確認は、書き込みのロックを取る前に済ませる（ファイル登録時はスキップ）
     let mut dirs = GitDirs::default();
@@ -496,18 +623,18 @@ fn add_at(dir: &Path, path: &str, name: Option<&str>, confirm_move: bool, limit:
             // 新しい根のパスを持つ別の行があるときは、付け替えない（同じパスの行が 2 つになる）。通常は、パスの一致が先に選ばれるので、起きない
             let clash: i64 = t
                 .query_row("SELECT COUNT(*) FROM repos WHERE path = ?2 AND id <> ?1", params![row.id, ident.root], |r| r.get(0))
-                .map_err(|e| format!("登録を確かめられません: {e}"))?;
+                .map_err(|e| RepoError::VerifyRegistry { e: e.to_string() })?;
             if clash > 0 {
-                return Err(format!("同じパスの登録がすでにあるので、付け替えられません: {}", ident.root));
+                return Err(RepoError::DuplicatePath { root: ident.root.clone() });
             }
-            t.execute("UPDATE reviews SET repo = ?2 WHERE repo = ?1", params![row.path, ident.root]).map_err(|e| format!("履歴のパスを付け替えられません: {e}"))?;
-            t.execute("UPDATE repos SET path = ?2 WHERE id = ?1", params![row.id, ident.root]).map_err(|e| format!("登録のパスを更新できません: {e}"))?;
+            t.execute("UPDATE reviews SET repo = ?2 WHERE repo = ?1", params![row.path, ident.root]).map_err(|e| RepoError::RepointHistory { e: e.to_string() })?;
+            t.execute("UPDATE repos SET path = ?2 WHERE id = ?1", params![row.id, ident.root]).map_err(|e| RepoError::UpdateRegistryPath { e: e.to_string() })?;
         }
         t.execute(
             "UPDATE repos SET name = COALESCE(?2, name), hidden = 0, position = ?3, first_commit = COALESCE(first_commit, ?4) WHERE id = ?1",
             params![row.id, name, front, ident.first_commit],
         )
-        .map_err(|e| format!("登録を更新できません: {e}"))?;
+        .map_err(|e| RepoError::UpdateRegistry { e: e.to_string() })?;
         result_path = Some(if moved { ident.root.clone() } else { row.path.clone() });
         already_at = (!moved && !same_dir(&row.path, &ident.root)).then(|| row.path.clone());
     } else if limit.is_some_and(|n| all.len() >= n) {
@@ -517,32 +644,32 @@ fn add_at(dir: &Path, path: &str, name: Option<&str>, confirm_move: bool, limit:
         result_path = Some(ident.root.clone());
         already_at = None;
     }
-    t.commit().map_err(|e| format!("登録を確定できません: {e}"))?;
+    t.commit().map_err(|e| RepoError::CommitRegistry { e: e.to_string() })?;
     bump_generation();
     Ok(AddOutcome { list: RepoList { repos: rows(&conn)?, limit, warnings: Vec::new() }, path: result_path, limit_reached: false, already_at, move_from: None })
 }
 
-pub fn rename(dir: &Path, id: &str, name: Option<&str>) -> Result<RepoList, String> {
+pub fn rename(dir: &Path, id: &str, name: Option<&str>) -> Result<RepoList, RepoError> {
     let conn = db::open(dir)?;
     find_id(&rows(&conn)?, id)?;
-    conn.execute("UPDATE repos SET name = ?2 WHERE id = ?1", params![id, clean_name(name)]).map_err(|e| format!("名前を保存できません: {e}"))?;
+    conn.execute("UPDATE repos SET name = ?2 WHERE id = ?1", params![id, clean_name(name)]).map_err(|e| RepoError::SaveName { e: e.to_string() })?;
     list_of(&conn)
 }
 
 /// 解除済みを、復元する。先頭に出す。行は増えない。
-pub fn restore(dir: &Path, id: &str) -> Result<RepoList, String> {
+pub fn restore(dir: &Path, id: &str) -> Result<RepoList, RepoError> {
     let conn = db::open(dir)?;
     let t = tx(&conn)?;
     find_id(&rows(&t)?, id)?;
     let front = min_position(&t)? - 1;
-    t.execute("UPDATE repos SET hidden = 0, position = ?2 WHERE id = ?1", params![id, front]).map_err(|e| format!("復元できません: {e}"))?;
-    t.commit().map_err(|e| format!("登録を確定できません: {e}"))?;
+    t.execute("UPDATE repos SET hidden = 0, position = ?2 WHERE id = ?1", params![id, front]).map_err(|e| RepoError::RestoreFailed { e: e.to_string() })?;
+    t.commit().map_err(|e| RepoError::CommitRegistry { e: e.to_string() })?;
     bump_generation();
     list_of(&conn)
 }
 
 /// 一覧の中で、上（-1）か下（+1）へ。見えているものの中で動かす（非表示は飛ばす）。端では動かさない。
-pub fn move_row(dir: &Path, id: &str, delta: i32) -> Result<RepoList, String> {
+pub fn move_row(dir: &Path, id: &str, delta: i32) -> Result<RepoList, RepoError> {
     let conn = db::open(dir)?;
     let t = tx(&conn)?;
     let all = rows(&t)?;
@@ -552,9 +679,9 @@ pub fn move_row(dir: &Path, id: &str, delta: i32) -> Result<RepoList, String> {
         if j >= 0 && (j as usize) < visible.len() {
             // 入れ替える 2 行の位置だけを交換する（間にある解除済みの行の順序は、変わらない）
             let other = visible[j as usize].id.as_str();
-            let position_of = |rid: &str| t.query_row("SELECT position FROM repos WHERE id = ?1", [rid], |r| r.get::<_, i64>(0)).map_err(|e| format!("位置を読めません: {e}"));
+            let position_of = |rid: &str| t.query_row("SELECT position FROM repos WHERE id = ?1", [rid], |r| r.get::<_, i64>(0)).map_err(|e| RepoError::ReadPosition { e: e.to_string() });
             let (pa, pb) = (position_of(id)?, position_of(other)?);
-            let set = |rid: &str, pos: i64| t.execute("UPDATE repos SET position = ?2 WHERE id = ?1", params![rid, pos]).map_err(|e| format!("並べ替えできません: {e}"));
+            let set = |rid: &str, pos: i64| t.execute("UPDATE repos SET position = ?2 WHERE id = ?1", params![rid, pos]).map_err(|e| RepoError::ReorderFailed { e: e.to_string() });
             if pa != pb {
                 set(id, pb)?;
                 set(other, pa)?;
@@ -570,13 +697,13 @@ pub fn move_row(dir: &Path, id: &str, delta: i32) -> Result<RepoList, String> {
             }
         }
     }
-    t.commit().map_err(|e| format!("登録を確定できません: {e}"))?;
+    t.commit().map_err(|e| RepoError::CommitRegistry { e: e.to_string() })?;
     list_of(&conn)
 }
 
 /// 解除する。履歴が 1 件もなければ行ごと消す（枠が戻る）。あれば非表示にするだけ（枠は使い続ける）。
 /// 履歴の件数を数えられないときは、何も変えずにエラー（データがあるかもしれないものを、消さない）。
-pub fn unlink(dir: &Path, id: &str) -> Result<UnlinkOutcome, String> {
+pub fn unlink(dir: &Path, id: &str) -> Result<UnlinkOutcome, RepoError> {
     let conn = db::open(dir)?;
     let mut known = warm_history(&conn, id)?; // git は、書き込みのロックの外で
     let t = tx(&conn)?;
@@ -586,18 +713,18 @@ pub fn unlink(dir: &Path, id: &str) -> Result<UnlinkOutcome, String> {
     let removed = review_total(&t, &history.keys)? == 0;
     let unattributed_reviews = review_total(&t, &history.unattributed)?;
     if removed {
-        t.execute("DELETE FROM repos WHERE id = ?1", params![id]).map_err(|e| format!("登録を消せません: {e}"))?;
+        t.execute("DELETE FROM repos WHERE id = ?1", params![id]).map_err(|e| RepoError::DeleteRegistry { e: e.to_string() })?;
     } else {
-        t.execute("UPDATE repos SET hidden = 1 WHERE id = ?1", params![id]).map_err(|e| format!("解除できません: {e}"))?;
+        t.execute("UPDATE repos SET hidden = 1 WHERE id = ?1", params![id]).map_err(|e| RepoError::UnlinkFailed { e: e.to_string() })?;
     }
-    t.commit().map_err(|e| format!("登録を確定できません: {e}"))?;
+    t.commit().map_err(|e| RepoError::CommitRegistry { e: e.to_string() })?;
     bump_generation();
     Ok(UnlinkOutcome { list: list_of(&conn)?, removed, unattributed_reviews })
 }
 
 /// 「データを削除して、枠を空ける」: データ（履歴・仕分け・メモ・報告）と行を、1 つのトランザクションで消す。**元に戻せない。**
 /// 戻り値の最後は、フォルダが無くなっていて、どの登録のものか決められない履歴の件数（消していない）。
-pub fn delete_data(dir: &Path, id: &str) -> Result<(repodata::RepoData, RepoList, usize), String> {
+pub fn delete_data(dir: &Path, id: &str) -> Result<(repodata::RepoData, RepoList, usize), RepoError> {
     let conn = db::open(dir)?;
     let mut known = warm_history(&conn, id)?; // git は、書き込みのロックの外で
     let t = tx(&conn)?;
@@ -609,27 +736,27 @@ pub fn delete_data(dir: &Path, id: &str) -> Result<(repodata::RepoData, RepoList
         removed.add(&repodata::delete_in(&t, key)?);
     }
     let unattributed_reviews = review_total(&t, &history.unattributed)?;
-    t.execute("DELETE FROM repos WHERE id = ?1", params![id]).map_err(|e| format!("登録を消せません: {e}"))?;
-    t.commit().map_err(|e| format!("削除を確定できません: {e}"))?;
+    t.execute("DELETE FROM repos WHERE id = ?1", params![id]).map_err(|e| RepoError::DeleteRegistry { e: e.to_string() })?;
+    t.commit().map_err(|e| RepoError::CommitDelete { e: e.to_string() })?;
     bump_generation();
     Ok((removed, list_of(&conn)?, unattributed_reviews))
 }
 
 /// 取り込み済みか。「行が無い」だけを未取り込みとする。DB の不調などは、エラーにする（再取り込みで、解除した行を戻さない）。
-fn import_done(conn: &Connection) -> Result<bool, String> {
+fn import_done(conn: &Connection) -> Result<bool, RepoError> {
     match conn.query_row("SELECT 1 FROM meta WHERE key = ?1", [IMPORTED_FLAG], |_| Ok(())) {
         Ok(()) => Ok(true),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
-        Err(e) => Err(format!("取り込みの印を読めません: {e}")),
+        Err(e) => Err(RepoError::ReadImportMark { e: e.to_string() }),
     }
 }
 
 /// 以前の版（`localStorage`）の登録を、初回だけ取り込む。**上限は見ない**（すでにある登録は、すべて取り込む。超過は追加だけを止める）。
 /// 同じリポジトリが複数の行になっていたら、1 行にまとめる（片方が使用中なら、使用中）。取り込み済みなら、一覧を返すだけ。
-pub fn import_legacy(dir: &Path, legacy: &[LegacyRepo]) -> Result<RepoList, String> {
+pub fn import_legacy(dir: &Path, legacy: &[LegacyRepo]) -> Result<RepoList, RepoError> {
     let conn = db::open(dir)?;
     // git を使う確認は、書き込みのロックを取る前に済ませる（ロック中に、仕分けなどの書き込みを待たせない）
-    let mut idents: Vec<Option<Result<Ident, String>>> = if import_done(&conn)? {
+    let mut idents: Vec<Option<Result<Ident, RepoError>>> = if import_done(&conn)? {
         Vec::new()
     } else {
         legacy.iter().map(|l| (!l.path.trim().is_empty()).then(|| identify(&l.path))).collect()
@@ -651,7 +778,7 @@ pub fn import_legacy(dir: &Path, legacy: &[LegacyRepo]) -> Result<RepoList, Stri
             let ident = match found {
                 Ok(i) => i,
                 Err(e) => {
-                    warnings.push(format!("{}: {e}", l.path.trim()));
+                    warnings.push(format!("{}: {}", l.path.trim(), e.localized()));
                     Ident { root: root_of(&l.path), first_commit: None }
                 }
             };
@@ -660,13 +787,13 @@ pub fn import_legacy(dir: &Path, legacy: &[LegacyRepo]) -> Result<RepoList, Stri
             let existing = match find(&all, &ident.root, ident.first_commit.as_deref(), &mut dirs) {
                 Ok(e) => e,
                 Err(e) => {
-                    warnings.push(format!("{}: {e}", l.path.trim()));
+                    warnings.push(format!("{}: {}", l.path.trim(), e.localized()));
                     None
                 }
             };
             if let Some(existing) = existing {
                 if existing.hidden && !hidden {
-                    t.execute("UPDATE repos SET hidden = 0 WHERE id = ?1", params![existing.id]).map_err(|e| format!("取り込めません: {e}"))?;
+                    t.execute("UPDATE repos SET hidden = 0 WHERE id = ?1", params![existing.id]).map_err(|e| RepoError::ImportFailed { e: e.to_string() })?;
                 }
                 continue;
             }
@@ -679,9 +806,9 @@ pub fn import_legacy(dir: &Path, legacy: &[LegacyRepo]) -> Result<RepoList, Stri
             // 全行を読み直さず、いま足した行を手元の一覧に足す（次の重複の判定に使う）
             all.push(RepoRow { id, path: ident.root, name, hidden, first_commit: ident.first_commit });
         }
-        t.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?1, '1')", [IMPORTED_FLAG]).map_err(|e| format!("取り込みの印を書けません: {e}"))?;
+        t.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?1, '1')", [IMPORTED_FLAG]).map_err(|e| RepoError::WriteImportMark { e: e.to_string() })?;
     }
-    t.commit().map_err(|e| format!("登録を確定できません: {e}"))?;
+    t.commit().map_err(|e| RepoError::CommitRegistry { e: e.to_string() })?;
     backfill_first_commits(&conn)?; // git は、書き込みのロックの外で（1 行ずつ、短い書き込み）
     bump_generation();
     let mut l = list_of(&conn)?;
@@ -692,10 +819,10 @@ pub fn import_legacy(dir: &Path, legacy: &[LegacyRepo]) -> Result<RepoList, Stri
 /// 最初のコミットが無い行（取り込みのとき調べられなかった・コミットが無かった、など）を、いま調べて埋める。
 /// 調べられなかったものは、そのまま（次に開いたとき、また調べる）。失敗は、止めない。
 /// 呼び出し側は、書き込みのロックを持っていないこと（`git` を待つので）。書き込みは、1 行ずつ。
-fn backfill_first_commits(conn: &Connection) -> Result<(), String> {
+fn backfill_first_commits(conn: &Connection) -> Result<(), RepoError> {
     for row in rows(conn)?.iter().filter(|r| r.first_commit.is_none() && Path::new(&r.path).is_dir()) {
         if let Ok(Some(fc)) = snapshot::first_commit(&row.path) {
-            conn.execute("UPDATE repos SET first_commit = ?2 WHERE id = ?1 AND first_commit IS NULL", params![row.id, fc]).map_err(|e| format!("最初のコミットを書けません: {e}"))?;
+            conn.execute("UPDATE repos SET first_commit = ?2 WHERE id = ?1 AND first_commit IS NULL", params![row.id, fc]).map_err(|e| RepoError::WriteFirstCommit { e: e.to_string() })?;
         }
     }
     Ok(())
@@ -703,7 +830,7 @@ fn backfill_first_commits(conn: &Connection) -> Result<(), String> {
 
 /// 実行の入口で呼ぶ。登録していない（または解除した）リポジトリは、断る。
 /// 登録は、根のパス → 最初のコミットで見分けるので、サブディレクトリ・シンボリックリンク・ワークツリーでも通る。
-pub fn require_registered(dir: &Path, repo: &str) -> Result<(), String> {
+pub fn require_registered(dir: &Path, repo: &str) -> Result<(), RepoError> {
     let key: AllowedKey = (dir.to_path_buf(), repo.to_string());
     let generation = GENERATION.load(Ordering::SeqCst);
     // 登録のパスと一致しない入口を、通した記憶（登録が変わるか、一定時間たつまで）。git と DB を、毎回使わない
@@ -722,7 +849,7 @@ pub fn require_registered(dir: &Path, repo: &str) -> Result<(), String> {
     result
 }
 
-fn check_registered(dir: &Path, repo: &str) -> Result<(), String> {
+fn check_registered(dir: &Path, repo: &str) -> Result<(), RepoError> {
     let conn = db::open(dir)?;
     let all = rows(&conn)?;
     // 同じリポジトリの行が、解除済みと使用中の 2 つになることがある（最初のコミットが未取得のまま別の行になった、など）。
@@ -737,12 +864,12 @@ fn check_registered(dir: &Path, repo: &str) -> Result<(), String> {
         }
         if !matches.iter().any(|r| !r.hidden) {
             let fc = snapshot::first_commit(root)
-                .map_err(|e| format!("登録されているか確かめられませんでした（登録していない、という意味ではありません。もう一度試してください）: {e}"))?;
+                .map_err(|e| RepoError::Unverified(Box::new(RepoError::from(e))))?;
             if let Some(fc) = fc {
                 // 最初のコミットが同じでも、クローン・フォークは別のリポジトリ。`.git` を調べられなければ、「未登録」にせず、エラー
                 let candidates: Vec<&RepoRow> = all.iter().filter(|r| r.first_commit.as_deref() == Some(fc.as_str())).collect();
                 if !candidates.is_empty() {
-                    let unverified = |e: String| format!("登録されているか確かめられませんでした（登録していない、という意味ではありません。もう一度試してください）: {e}");
+                    let unverified = |e: RepoError| RepoError::Unverified(Box::new(RepoError::from(e)));
                     let mut dirs = GitDirs::default();
                     let mut paths: Vec<String> = candidates.iter().map(|r| r.path.clone()).collect();
                     paths.push(root.clone());
@@ -760,9 +887,9 @@ fn check_registered(dir: &Path, repo: &str) -> Result<(), String> {
     if matches.iter().any(|r| !r.hidden) {
         Ok(())
     } else if !matches.is_empty() {
-        Err(format!("このリポジトリは、解除されています。設定の「リポジトリ」で復元してください: {repo}"))
+        Err(RepoError::Unlinked { repo: repo.to_string() })
     } else {
-        Err(format!("このリポジトリは、登録されていません。先に「リポジトリを追加」で登録してください: {repo}"))
+        Err(RepoError::Unregistered { repo: repo.to_string() })
     }
 }
 
@@ -1057,9 +1184,9 @@ mod tests {
         assert_eq!(parse_git_dir("/x", false, "", nr), Ok(GitDir::NotRepo));
         for stderr in ["fatal: detected dubious ownership in repository at '/x'", "fatal: unable to read /x/.git/config: Permission denied", ""] {
             let e = parse_git_dir("/x", false, "", stderr).unwrap_err();
-            assert!(e.contains("/x の .git を調べられません"), "{e}");
+            assert!(e.message(Lang::Ja).contains("/x の .git を調べられません"), "{e:?}");
         }
-        assert!(parse_git_dir("/x", true, "  \n", "").unwrap_err().contains("空の答え"), "成功でも、答えが空ならエラー");
+        assert!(parse_git_dir("/x", true, "  \n", "").unwrap_err().message(Lang::Ja).contains("空の答え"), "成功でも、答えが空ならエラー");
         assert!(parse_git_dir("/nonexistent-root", true, "../.git\n", "").is_err(), "正規化できないパスは、エラー");
         // 登録のフォルダが無い／リポジトリでない／別の .git
         let d = GitDir::Dir("/a/.git".into());
@@ -1116,7 +1243,7 @@ mod tests {
         add(&d, &fork, None).unwrap();
         assert!(require_registered(&d, &fork).is_ok());
         let e = require_registered(&d, &up).unwrap_err();
-        assert!(e.contains("登録されていません"), "元のフォルダは、フォークの行では通らない: {e}");
+        assert!(e.message(Lang::Ja).contains("登録されていません"), "元のフォルダは、フォークの行では通らない: {e:?}");
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1131,7 +1258,7 @@ mod tests {
         // 印の表を読めない状態（列が無い）: 「未取り込み」にせず、エラー
         let broken = Connection::open_in_memory().unwrap();
         broken.execute_batch("CREATE TABLE meta (x INTEGER);").unwrap();
-        assert!(import_done(&broken).unwrap_err().contains("取り込みの印を読めません"));
+        assert!(import_done(&broken).unwrap_err().message(Lang::Ja).contains("取り込みの印を読めません"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1148,7 +1275,7 @@ mod tests {
         assert!(l.repos.is_empty());
         let conn = db::open(&d).unwrap();
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM reviews", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
-        assert!(delete_data(&d, &id).unwrap_err().contains("見つかりません"));
+        assert!(delete_data(&d, &id).unwrap_err().message(Lang::Ja).contains("見つかりません"));
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1197,12 +1324,12 @@ mod tests {
         let other = repo(&base, "o", "so");
         add(&d, &p, None).unwrap();
         assert!(require_registered(&d, &p).is_ok());
-        assert!(require_registered(&d, &other).unwrap_err().contains("登録されていません"));
-        assert!(require_registered(&d, "/no/such/dir").unwrap_err().contains("登録されていません"));
+        assert!(require_registered(&d, &other).unwrap_err().message(Lang::Ja).contains("登録されていません"));
+        assert!(require_registered(&d, "/no/such/dir").unwrap_err().message(Lang::Ja).contains("登録されていません"));
         let id = list(&d).unwrap().repos[0].id.clone();
         add_review(&d, &p);
         unlink(&d, &id).unwrap();
-        assert!(require_registered(&d, &p).unwrap_err().contains("解除されています"), "非表示の行は、登録済みとして扱わない");
+        assert!(require_registered(&d, &p).unwrap_err().message(Lang::Ja).contains("解除されています"), "非表示の行は、登録済みとして扱わない");
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1276,8 +1403,8 @@ mod tests {
             .unwrap();
         let e = unlink(&d, &id).unwrap_err();
         // 失敗の起点が、履歴の件数の集計（欠かした列 findings_count）であること。履歴のパスの読み取り（repo 列は残してある）など、別の失敗ではない
-        assert!(e.contains("件数を数えられません") && e.contains("findings_count"), "{e}");
-        assert!(!e.contains("履歴のパスを読めません"), "{e}");
+        assert!(e.message(Lang::Ja).contains("件数を数えられません") && e.message(Lang::Ja).contains("findings_count"), "{e:?}");
+        assert!(!e.message(Lang::Ja).contains("履歴のパスを読めません"), "{e:?}");
         let l = list(&d).unwrap();
         assert_eq!(l.repos.len(), 1, "行は消えない");
         assert!(!l.repos[0].hidden, "非表示にもならない（履歴があるかもしれないものを、勝手に扱わない）");
@@ -1393,7 +1520,7 @@ mod tests {
         assert_eq!(l.repos[1].id, id_b);
         // 使用中のものを復元しても、壊れず、先頭に出る
         assert_eq!(restore(&d, &id_b).unwrap().repos[0].id, id_b);
-        assert!(restore(&d, "nope").unwrap_err().contains("見つかりません"));
+        assert!(restore(&d, "nope").unwrap_err().message(Lang::Ja).contains("見つかりません"));
         assert_eq!(list(&d).unwrap().repos.len(), 2, "失敗したとき、何も変わらない");
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&base);
@@ -1440,7 +1567,7 @@ mod tests {
     fn add_rejects_an_empty_path_and_handles_non_git_and_commitless_repos() {
         let d = scratch("addedge");
         let base = scratch("addedge-repos");
-        assert!(add(&d, "  ", None).unwrap_err().contains("空"));
+        assert!(add(&d, "  ", None).unwrap_err().message(Lang::Ja).contains("空"));
         assert!(add(&d, "", None).is_err());
         assert!(list(&d).unwrap().repos.is_empty(), "断ったとき、何も書かない");
 
@@ -1543,7 +1670,11 @@ mod tests {
         let head = head.trim();
         std::fs::remove_file(Path::new(&broken).join(".git/objects").join(&head[..2]).join(&head[2..])).unwrap();
         let e = snapshot::first_commit(&broken).unwrap_err();
-        assert!(e.contains("最初のコミットを調べられません"), "{e}");
+        assert!(e.message(Lang::Ja).contains("最初のコミットを調べられません"), "{e:?}");
+        // 型のまま RepoError に包まれ、英語で組み立てると、英語になる（文字列に直されて日本語が混ざらない）
+        let en = RepoError::from(e).message(Lang::En);
+        assert!(en.contains("Cannot determine the first commit"), "{en}");
+        assert!(!has_japanese(&en), "{en}");
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -1558,11 +1689,11 @@ mod tests {
         let head = head.trim().to_string();
         std::fs::remove_file(Path::new(&broken).join(".git/objects").join(&head[..2]).join(&head[2..])).unwrap();
         let e = add(&d, &broken, None).unwrap_err();
-        assert!(e.contains("最初のコミットを調べられません") && e.contains("何も変えていません"), "{e}");
+        assert!(e.message(Lang::Ja).contains("最初のコミットを調べられません") && e.message(Lang::Ja).contains("何も変えていません"), "{e:?}");
         assert_eq!(list(&d).unwrap().repos.len(), 1, "別の行を作らず、枠も使わない");
         // 登録のパスと違う書き方で、調べられないときは、「登録されていません」ではなく、調べられなかった理由
         let e = require_registered(&d, &broken).unwrap_err();
-        assert!(e.contains("確かめられませんでした") && !e.contains("登録されていません。先に"), "{e}");
+        assert!(e.message(Lang::Ja).contains("確かめられませんでした") && !e.message(Lang::Ja).contains("登録されていません。先に"), "{e:?}");
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1658,7 +1789,7 @@ mod tests {
         git(Path::new(&p), &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "wt"]);
         for via in [p.clone(), format!("{p}/sub"), clone.to_str().unwrap().to_string(), wt.to_str().unwrap().to_string()] {
             let e = require_registered(&d, &via).unwrap_err();
-            assert!(e.contains("解除されています") && !e.contains("登録されていません"), "{via}: {e}");
+            assert!(e.message(Lang::Ja).contains("解除されています") && !e.message(Lang::Ja).contains("登録されていません"), "{via}: {e:?}");
         }
         // 復元すれば、同じ経路で通る
         restore(&d, &id).unwrap();
@@ -1722,8 +1853,8 @@ mod tests {
         insert(&conn, "h1", &root, None, true, Some(&fc), 0).unwrap();
         insert(&conn, "h2", &croot, None, true, Some(&fc), 1).unwrap();
         drop(conn);
-        assert!(require_registered(&d3, &p).unwrap_err().contains("解除されています"));
-        assert!(require_registered(&d3, &croot).unwrap_err().contains("解除されています"));
+        assert!(require_registered(&d3, &p).unwrap_err().message(Lang::Ja).contains("解除されています"));
+        assert!(require_registered(&d3, &croot).unwrap_err().message(Lang::Ja).contains("解除されています"));
         for x in [d, d2, d3] {
             let _ = std::fs::remove_dir_all(&x);
         }
@@ -1743,7 +1874,7 @@ mod tests {
         let r = snapshot::first_commit(&p);
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         let e = r.unwrap_err();
-        assert!(e.contains("最初のコミットを調べられません"), "{e}");
+        assert!(e.message(Lang::Ja).contains("最初のコミットを調べられません"), "{e:?}");
         // 元に戻せば、読める。git でないフォルダと、無いフォルダは、いままでどおり「無い」
         assert!(snapshot::first_commit(&p).unwrap().is_some());
         let plain = base.join("plain");
@@ -1837,7 +1968,7 @@ mod tests {
         add_review(&d, &p);
         unlink(&d, &id).unwrap(); // 解除
         for v in &via {
-            assert!(require_registered(&d, v).unwrap_err().contains("解除されています"), "記憶が残って、解除したのに通っている: {v}");
+            assert!(require_registered(&d, v).unwrap_err().message(Lang::Ja).contains("解除されています"), "記憶が残って、解除したのに通っている: {v}");
         }
         restore(&d, &id).unwrap();
         for v in &via {
@@ -1845,11 +1976,11 @@ mod tests {
         }
         delete_data(&d, &id).unwrap(); // 削除
         for v in &via {
-            assert!(require_registered(&d, v).unwrap_err().contains("登録されていません"), "{v}");
+            assert!(require_registered(&d, v).unwrap_err().message(Lang::Ja).contains("登録されていません"), "{v}");
         }
         // 別のデータ領域には、影響しない
         let d2 = scratch("remember2");
-        assert!(require_registered(&d2, &via[0]).unwrap_err().contains("登録されていません"));
+        assert!(require_registered(&d2, &via[0]).unwrap_err().message(Lang::Ja).contains("登録されていません"));
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&d2);
         let _ = std::fs::remove_dir_all(&base);
@@ -1903,7 +2034,7 @@ mod tests {
 
         // 1. .rs はエラー
         let err_rs = add(&d, rs.to_str().unwrap(), None).unwrap_err();
-        assert!(err_rs.contains("文書ファイル"));
+        assert!(err_rs.message(Lang::Ja).contains("文書ファイル"));
 
         // 2. .MD (大文字) は通る（canonicalize されたパスで登録される）
         let res_upper = add(&d, md_upper.to_str().unwrap(), None).unwrap();
@@ -1920,4 +2051,125 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// 種類の一覧。`RepoError` に種類を足したら、ここにも足す（足し忘れは、下のテストの件数で気づく）。
+    fn every_error() -> Vec<RepoError> {
+        vec![
+            RepoError::FileNotFound { path: "x-path".into(), e: "x-e".into() },
+            RepoError::NeedDocFile,
+            RepoError::FirstCommitInterrupted,
+            RepoError::GitdirStderr { path: "x-path".into(), stderr: "x-stderr".into() },
+            RepoError::GitdirEmpty { path: "x-path".into() },
+            RepoError::GitdirCanon { path: "x-path".into(), abs: "x-abs".into(), e: "x-e".into() },
+            RepoError::GitdirSpawn { path: "x-path".into(), e: "x-e".into() },
+            RepoError::GitdirInterrupted,
+            RepoError::ReadRegistry { e: "x-e".into() },
+            RepoError::UpdateRegistry { e: "x-e".into() },
+            RepoError::SaveRegistry { e: "x-e".into() },
+            RepoError::RegistryNotFound,
+            RepoError::ReadHistoryPaths { e: "x-e".into() },
+            RepoError::PathEmpty,
+            RepoError::NotChanged(Box::new(RepoError::Other("inner".into()))),
+            RepoError::VerifyRegistry { e: "x-e".into() },
+            RepoError::DuplicatePath { root: "x-root".into() },
+            RepoError::RepointHistory { e: "x-e".into() },
+            RepoError::UpdateRegistryPath { e: "x-e".into() },
+            RepoError::CommitRegistry { e: "x-e".into() },
+            RepoError::SaveName { e: "x-e".into() },
+            RepoError::RestoreFailed { e: "x-e".into() },
+            RepoError::ReadPosition { e: "x-e".into() },
+            RepoError::ReorderFailed { e: "x-e".into() },
+            RepoError::DeleteRegistry { e: "x-e".into() },
+            RepoError::UnlinkFailed { e: "x-e".into() },
+            RepoError::CommitDelete { e: "x-e".into() },
+            RepoError::ReadImportMark { e: "x-e".into() },
+            RepoError::ImportFailed { e: "x-e".into() },
+            RepoError::WriteImportMark { e: "x-e".into() },
+            RepoError::WriteFirstCommit { e: "x-e".into() },
+            RepoError::Unverified(Box::new(RepoError::Other("inner".into()))),
+            RepoError::Unlinked { repo: "x-repo".into() },
+            RepoError::Unregistered { repo: "x-repo".into() },
+        ]
+    }
+
+    fn has_japanese(s: &str) -> bool {
+        s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn every_error_has_english_text_with_no_japanese_and_no_leftover_placeholder() {
+        for e in every_error() {
+            let en = e.message(Lang::En);
+            assert!(!has_japanese(&en), "英語に日本語が混ざっています: {e:?} => {en}");
+            assert!(!en.contains('{') && !en.contains('}'), "プレースホルダが残っています: {e:?} => {en}");
+            assert!(!en.trim().is_empty(), "空です: {e:?}");
+        }
+    }
+
+    #[test]
+    fn every_error_has_japanese_text_with_no_leftover_placeholder() {
+        for e in every_error() {
+            let ja = e.message(Lang::Ja);
+            assert!(has_japanese(&ja), "日本語の文がありません: {e:?} => {ja}");
+            assert!(!ja.contains('{') && !ja.contains('}'), "プレースホルダが残っています: {e:?} => {ja}");
+        }
+    }
+
+    /// 種類ごとの番号。**ワイルドカードを置かない**ので、`RepoError` に種類を足すと、ここがコンパイルできなくなる。
+    fn kind(e: &RepoError) -> usize {
+        match e {
+            RepoError::FileNotFound { .. } => 0,
+            RepoError::NeedDocFile => 1,
+            RepoError::FirstCommitInterrupted => 2,
+            RepoError::GitdirStderr { .. } => 3,
+            RepoError::GitdirEmpty { .. } => 4,
+            RepoError::GitdirCanon { .. } => 5,
+            RepoError::GitdirSpawn { .. } => 6,
+            RepoError::GitdirInterrupted => 7,
+            RepoError::ReadRegistry { .. } => 8,
+            RepoError::UpdateRegistry { .. } => 9,
+            RepoError::SaveRegistry { .. } => 10,
+            RepoError::RegistryNotFound => 11,
+            RepoError::ReadHistoryPaths { .. } => 12,
+            RepoError::PathEmpty => 13,
+            RepoError::NotChanged(_) => 14,
+            RepoError::VerifyRegistry { .. } => 15,
+            RepoError::DuplicatePath { .. } => 16,
+            RepoError::RepointHistory { .. } => 17,
+            RepoError::UpdateRegistryPath { .. } => 18,
+            RepoError::CommitRegistry { .. } => 19,
+            RepoError::SaveName { .. } => 20,
+            RepoError::RestoreFailed { .. } => 21,
+            RepoError::ReadPosition { .. } => 22,
+            RepoError::ReorderFailed { .. } => 23,
+            RepoError::DeleteRegistry { .. } => 24,
+            RepoError::UnlinkFailed { .. } => 25,
+            RepoError::CommitDelete { .. } => 26,
+            RepoError::ReadImportMark { .. } => 27,
+            RepoError::ImportFailed { .. } => 28,
+            RepoError::WriteImportMark { .. } => 29,
+            RepoError::WriteFirstCommit { .. } => 30,
+            RepoError::Unverified(_) => 31,
+            RepoError::Unlinked { .. } => 32,
+            RepoError::Unregistered { .. } => 33,
+            RepoError::Snapshot(_) => 35,
+            RepoError::Db(_) => 36,
+            RepoError::Data(_) => 37,
+            RepoError::Other(_) => 34,
+        }
+    }
+
+    #[test]
+    fn the_list_of_every_error_covers_every_kind_except_other() {
+        let mut ids: Vec<usize> = every_error().iter().map(kind).collect();
+        ids.sort_unstable();
+        let want: Vec<usize> = (0..34).collect();
+        assert_eq!(ids, want, "`every_error()` に、足し忘れ・重複があります（`Other`・`Snapshot`・`Db` は入れない）");
+    }
+
+    #[test]
+    fn nested_errors_are_composed_in_the_language_asked_for() {
+        let e = RepoError::NotChanged(Box::new(RepoError::PathEmpty));
+        assert_eq!(e.message(Lang::Ja), "パスが空です（何も変えていません。もう一度試してください）");
+        assert_eq!(e.message(Lang::En), "The path is empty (nothing was changed; please try again)");
+    }
 }

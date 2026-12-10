@@ -231,6 +231,7 @@ export interface Messages {
     emptyTitle: string;
     emptyHint: string;
     appIconTitle: (title: string) => string;
+    groupCollapseTitle: (name: string) => string;
     renameTitle: string;
     setNameTitle: string;
     unlinkTitle: string;
@@ -494,6 +495,7 @@ export interface Messages {
     repoSwitchFailed: (err: string) => string;
     repoBranchesFailed: (err: string) => string;
     historyLoadFailed: (err: string) => string;
+    agentsLoadFailed: (err: string) => string;
     repoHooksFailed: (err: string) => string;
     branchTitle: string;
     historySearchPlaceholder: string;
@@ -981,6 +983,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       emptyTitle: '登録されたリポジトリがありません。',
       emptyHint: '「+ 追加」からリポジトリを登録してください。',
       appIconTitle: (title) => `${title} のアプリアイコン`,
+      groupCollapseTitle: (name) => `${name}（クリックで折りたたみ）`,
       renameTitle: '表示名を変更',
       setNameTitle: '表示名をつける',
       unlinkTitle: '登録を解除',
@@ -1241,6 +1244,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       hookRunsHeading: 'フックの実行',
       repoSwitchFailed: (err) => `リポジトリを切り替えられませんでした（ページは、そのままです）: ${err}`,
       historyLoadFailed: (err) => `履歴を読めませんでした（「履歴が無い」のではありません）: ${err}`,
+      agentsLoadFailed: (err) => `エージェント設定の読み込みに失敗しました: ${err}`,
       repoBranchesFailed: (err) => `ブランチ名を読めませんでした（前の表示のままです）: ${err}`,
       repoHooksFailed: (err) => `Git フックの状態を読めませんでした（前の表示のままです）: ${err}`,
       branchTitle: 'いま、チェックアウトしているブランチ',
@@ -1575,6 +1579,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       '実行': 'Execution',
       '仕分けの引き継ぎ': 'Triage Carry-over',
       '画面': 'Display',
+      '連携': 'Integrations',
     },
     settingMeta: {
       max_file_bytes: {
@@ -1678,6 +1683,34 @@ export const MESSAGES: Record<Lang, Messages> = {
         description: 'Display language and built-in review angle prompt language (auto: follow OS).',
         why: '"Auto" matches your operating system language naturally.',
         when: 'Change to English or Japanese to fix the language.',
+      },
+      initial_triage_high: {
+        label: 'Initial triage for High (critical)',
+        description: 'The triage automatically assigned to High-severity findings when a review finishes.',
+        why: 'Critical bugs are expected to be fixed, so starting them as "Fix" saves a manual triage step.',
+        when: 'Set it to "Unsorted" if you would rather check first and decide yourself.',
+        unit: '',
+      },
+      initial_triage_medium: {
+        label: 'Initial triage for Medium (warning)',
+        description: 'The triage automatically assigned to Medium-severity findings when a review finishes.',
+        why: 'Warning-level findings are usually worth fixing too, so starting them as "Fix" saves a manual triage step.',
+        when: 'Set it to "Unsorted" if you want to check manually before deciding.',
+        unit: '',
+      },
+      initial_triage_low: {
+        label: 'Initial triage for Low (minor)',
+        description: 'The triage automatically assigned to Low-severity findings when a review finishes.',
+        why: 'Minor findings often involve style or taste, so they stay "Unsorted" for a person to check instead of being marked "Fix" automatically.',
+        when: 'Set it to "Fix" to act on every minor finding, or "Dismiss" to ignore them all.',
+        unit: '',
+      },
+      agents: {
+        label: 'Linked agents',
+        description: 'The command names of coding agents you can launch with one click (such as claude, agy).',
+        why: 'claude and agy are registered by default, so you can launch them straight from the terminal without copy and paste.',
+        when: 'Set it when you want to add or customize your own agents (one per line).',
+        unit: '',
       },
     },
     settingsTabs: [
@@ -1842,6 +1875,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       emptyTitle: 'No registered repositories.',
       emptyHint: 'Register a repository using "+ Add".',
       appIconTitle: (title) => `${title} app icon`,
+      groupCollapseTitle: (name) => `${name} (click to collapse)`,
       renameTitle: 'Rename',
       setNameTitle: 'Set display name',
       unlinkTitle: 'Unlink registration',
@@ -2180,6 +2214,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       hookRunsHeading: 'Hook runs',
       repoSwitchFailed: (err) => `Could not switch the repository (the page stays as it is): ${err}`,
       historyLoadFailed: (err) => `Could not read the history (this is not "no history"): ${err}`,
+      agentsLoadFailed: (err) => `Could not load the agent settings: ${err}`,
       repoBranchesFailed: (err) => `Could not read the branch names (showing the previous values): ${err}`,
       repoHooksFailed: (err) => `Could not read the Git hook status (showing the previous values): ${err}`,
       branchTitle: 'The branch checked out now',

@@ -977,4 +977,25 @@ mod tests {
         assert_eq!(load(&scratch_dir).unwrap().initial_triage_low, "dismiss");
         let _ = std::fs::remove_dir_all(&scratch_dir);
     }
+
+    /// 日本語が原文で、英語は `app/src/locales.ts` にある。メタを足して英語を書き忘れると、英語の画面に日本語が出る。
+    #[test]
+    fn every_setting_and_group_has_english_text_in_locales() {
+        let ts = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/locales.ts")).expect("locales.ts を読める");
+        let en_start = ts.rfind("    settingMeta: {").expect("英語の settingMeta");
+        let en = &ts[en_start..];
+        let mut missing = Vec::new();
+        for m in meta() {
+            if !en.contains(&format!("\n      {}: {{", m.key)) {
+                missing.push(format!("項目 {}", m.key));
+            }
+            let g = ts.rfind("    groupNames: {").expect("英語の groupNames");
+            if !ts[g..g + 800].contains(&format!("'{}':", m.group)) {
+                missing.push(format!("グループ {}", m.group));
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "英語が無い: {missing:?}");
+    }
 }

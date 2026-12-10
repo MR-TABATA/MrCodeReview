@@ -48,6 +48,9 @@ fn mrcr(repo: &Tmp, data: &Tmp, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mrcr"))
         .args(args)
         .env("MRCR_DATA_DIR", &data.0)
+        // 言語は、実行環境の LANG に頼らず、日本語に固定する（設定に言語が無いときは、LANG を見る仕様のため）
+        .env("LANG", "ja_JP.UTF-8")
+        .env_remove("LC_ALL")
         .env("MRCR_CLI", env!("CARGO_BIN_EXE_mrcr"))
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("MRCR_MOCK_RESPONSE")
@@ -135,6 +138,9 @@ fn enable_without_the_cli_says_so_and_changes_nothing() {
     let o = Command::new(env!("CARGO_BIN_EXE_mrcr"))
         .args(["hook", "enable"])
         .env("MRCR_DATA_DIR", &data.0)
+        // 言語は、実行環境の LANG に頼らず、日本語に固定する（設定に言語が無いときは、LANG を見る仕様のため）
+        .env("LANG", "ja_JP.UTF-8")
+        .env_remove("LC_ALL")
         .env("MRCR_CLI", "/no/such/mrcr")
         .current_dir(&repo.0)
         .output()
@@ -191,6 +197,9 @@ fn a_real_commit_triggers_the_hook_and_a_failure_is_logged_not_swallowed() {
     let o = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "add b"])
         .env("MRCR_DATA_DIR", &data.0)
+        // 言語は、実行環境の LANG に頼らず、日本語に固定する（設定に言語が無いときは、LANG を見る仕様のため）
+        .env("LANG", "ja_JP.UTF-8")
+        .env_remove("LC_ALL")
         .env_remove("ANTHROPIC_API_KEY")
         .current_dir(&repo.0)
         .output()
@@ -318,6 +327,9 @@ fn a_failing_recipe_does_not_stop_the_others_and_each_failure_is_logged() {
     let o = Command::new(env!("CARGO_BIN_EXE_mrcr"))
         .args(["hook", "run", "post-commit", "--mock"])
         .env("MRCR_DATA_DIR", &data.0)
+        // 言語は、実行環境の LANG に頼らず、日本語に固定する（設定に言語が無いときは、LANG を見る仕様のため）
+        .env("LANG", "ja_JP.UTF-8")
+        .env_remove("LC_ALL")
         .env("MRCR_MOCK_RESPONSE", "これは JSON ではありません")
         .current_dir(&repo.0)
         .output()
@@ -372,6 +384,9 @@ fn running_outside_a_git_repository_is_logged_as_a_failure_and_exits_0() {
     let o = Command::new(env!("CARGO_BIN_EXE_mrcr"))
         .args(["hook", "run", "post-commit", "--mock"])
         .env("MRCR_DATA_DIR", &data.0)
+        // 言語は、実行環境の LANG に頼らず、日本語に固定する（設定に言語が無いときは、LANG を見る仕様のため）
+        .env("LANG", "ja_JP.UTF-8")
+        .env_remove("LC_ALL")
         .current_dir(&outside.0)
         .output()
         .unwrap();

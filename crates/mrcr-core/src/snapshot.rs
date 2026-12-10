@@ -8,6 +8,101 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Command;
 
+use crate::i18n::{fill, Lang};
+
+/// スナップショットを作る途中の失敗。表示の言語は、画面に出す直前（`message`）で決める。
+/// 文を作ったあとの文字列を `starts_with` などで見分けない（種類は、この型で見分ける）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SnapshotError {
+    /// `git` を起動できない（`cause` は OS のエラー）。
+    GitSpawn { cause: String },
+    /// `git` が失敗を返した。引数と、git 自身の出力（`stderr`）をそのまま持つ。
+    /// **`stderr` は、git が、利用者のロケールの言語で出した文で、翻訳しない（意図）**。ロケールが日本語なら、英語の画面にも日本語が混ざりうる。
+    /// `LC_ALL=C` で呼ぶと混ざらないが、日本語の利用者に、git の英語の文を見せることになるので、していない（決める人は、本人）。
+    GitFailed { args: String, stderr: String },
+    /// `git` が、指定の終了コードで失敗した（「該当なし」ではない失敗）。
+    GitExit { cmd: String, code: i32, stderr: String },
+    NotARepo { repo: String },
+    FirstCommit { cause: Box<SnapshotError> },
+    FirstCommitWithGit { git: String, cause: Box<SnapshotError> },
+    BadBaseSpec { spec: String },
+    BaseNotFound { spec: String },
+    BadRev { rev: String },
+    RevNotFound { rev: String },
+    NoCommitsYet,
+    FileNotFound { path: String, cause: String },
+    NotAFile { path: String },
+    NeedDocFile { path: String },
+    ReadFailed { cause: String },
+    FileTooBig { bytes: usize, max: usize },
+}
+
+/// `git` の失敗を、「見つからない」「リポジトリではない」などの、利用者向けの種類に置き換える。
+/// ただし、**`git` を起動できない失敗は、置き換えずにそのまま返す**（置き換えると、原因が「履歴の指定が悪い」「リポジトリではない」に見えて、追えなくなる）。
+fn unless_spawn(e: SnapshotError, otherwise: impl FnOnce() -> SnapshotError) -> SnapshotError {
+    match e {
+        SnapshotError::GitSpawn { .. } => e,
+        _ => otherwise(),
+    }
+}
+
+/// 失敗を、呼び出し元の枠の文に入れて見せるときの、枠の種類。枠も、中身と同じ言語で組み立てる
+/// （日本語の枠に英語の中身が入る、を避けるため）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Frame<'a> {
+    /// GUI: 「リポジトリを開けません（{パス}）: …」
+    OpenRepoAt(&'a str),
+    /// GUI: 「リポジトリを開けません: …」
+    OpenRepo,
+    /// CLI: 「エラー: …」
+    CliError,
+    CliCwd,
+    CliPath(&'a str),
+    CliHistory(&'a str),
+    CliLastReview,
+    CliDiff,
+}
+
+impl SnapshotError {
+    pub fn message(&self, lang: Lang) -> String {
+        let t = &lang.texts().snapshot;
+        match self {
+            SnapshotError::GitSpawn { cause } => fill(t.git_spawn, &[("cause", cause)]),
+            SnapshotError::GitFailed { args, stderr } => format!("git {args}: {stderr}"),
+            SnapshotError::GitExit { cmd, code, stderr } => fill(t.git_exit, &[("cmd", cmd), ("code", &code.to_string()), ("stderr", stderr)]),
+            SnapshotError::NotARepo { repo } => fill(t.not_a_repo, &[("repo", repo)]),
+            SnapshotError::FirstCommit { cause } => fill(t.first_commit, &[("cause", &cause.message(lang))]),
+            SnapshotError::FirstCommitWithGit { git, cause } => fill(t.first_commit_git, &[("git", git), ("cause", &cause.message(lang))]),
+            SnapshotError::BadBaseSpec { spec } => fill(t.bad_base_spec, &[("spec", spec)]),
+            SnapshotError::BaseNotFound { spec } => fill(t.base_not_found, &[("spec", spec)]),
+            SnapshotError::BadRev { rev } => fill(t.bad_rev, &[("rev", rev)]),
+            SnapshotError::RevNotFound { rev } => fill(t.rev_not_found, &[("rev", rev)]),
+            SnapshotError::NoCommitsYet => t.no_commits_yet.to_string(),
+            SnapshotError::FileNotFound { path, cause } => fill(t.file_not_found, &[("path", path), ("cause", cause)]),
+            SnapshotError::NotAFile { path } => fill(t.not_a_file, &[("path", path)]),
+            SnapshotError::NeedDocFile { path } => fill(t.need_doc_file, &[("path", path)]),
+            SnapshotError::ReadFailed { cause } => fill(t.read_failed, &[("cause", cause)]),
+            SnapshotError::FileTooBig { bytes, max } => fill(t.file_too_big, &[("bytes", &bytes.to_string()), ("max", &max.to_string())]),
+        }
+    }
+
+    /// 枠の文に入れて、文にする。
+    pub fn framed(&self, lang: Lang, frame: Frame) -> String {
+        let t = &lang.texts().snapshot;
+        let cause = self.message(lang);
+        match frame {
+            Frame::OpenRepoAt(path) => fill(t.frame_open_repo_at, &[("path", path), ("cause", &cause)]),
+            Frame::OpenRepo => fill(t.frame_open_repo, &[("cause", &cause)]),
+            Frame::CliError => fill(t.frame_cli_error, &[("cause", &cause)]),
+            Frame::CliCwd => fill(t.frame_cli_cwd, &[("cause", &cause)]),
+            Frame::CliPath(path) => fill(t.frame_cli_path, &[("path", path), ("cause", &cause)]),
+            Frame::CliHistory(path) => fill(t.frame_cli_history, &[("path", path), ("cause", &cause)]),
+            Frame::CliLastReview => fill(t.frame_cli_last_review, &[("cause", &cause)]),
+            Frame::CliDiff => fill(t.frame_cli_diff, &[("cause", &cause)]),
+        }
+    }
+}
+
 /// 1 ファイルあたりの上限。これを超えるファイルは送らない。
 pub const MAX_FILE_BYTES: usize = 60_000;
 /// 送る差分の合計の上限。
@@ -89,7 +184,7 @@ impl Default for Limits {
     }
 }
 
-fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
+fn git(repo: &Path, args: &[&str]) -> Result<String, SnapshotError> {
     let out = Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -97,24 +192,24 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
         .args(["-c", "core.quotepath=false"])
         .args(args)
         .output()
-        .map_err(|e| format!("git を起動できません: {e}"))?;
+        .map_err(|e| SnapshotError::GitSpawn { cause: e.to_string() })?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(format!("git {}: {}", args.join(" "), err));
+        return Err(SnapshotError::GitFailed { args: args.join(" "), stderr: err });
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// `git` を実行して、終了コードと出力を返す。**終了コードが 0 でなくても、エラーにしない**（コードで「該当なし」と「失敗」を分けるため）。
 /// `git` を起動できないときだけ `Err`。
-fn git_code(repo: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
+fn git_code(repo: &Path, args: &[&str]) -> Result<(i32, String, String), SnapshotError> {
     let out = Command::new("git")
         .arg("-C")
         .arg(repo)
         .args(["-c", "core.quotepath=false"])
         .args(args)
         .output()
-        .map_err(|e| format!("git を起動できません: {e}"))?;
+        .map_err(|e| SnapshotError::GitSpawn { cause: e.to_string() })?;
     Ok((
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -302,7 +397,7 @@ pub fn select_with(chunks: Vec<(String, String)>, limits: &Limits) -> (Vec<FileD
 
 /// 作業ツリーを HEAD と比べた差分（ステージ済みと未ステージの両方）を固定する。
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn take(repo: &str) -> Result<Snapshot, String> {
+pub fn take(repo: &str) -> Result<Snapshot, SnapshotError> {
     take_with(repo, &Limits::default())
 }
 
@@ -312,8 +407,8 @@ pub fn head_of(repo: &str) -> Option<String> {
 }
 
 /// リポジトリの根（`git rev-parse --show-toplevel`）。サブディレクトリを渡されても、根を返す。
-pub fn toplevel(repo: &str) -> Result<String, String> {
-    let top = git(Path::new(repo), &["rev-parse", "--show-toplevel"]).map_err(|_| format!("git のリポジトリではありません: {repo}"))?;
+pub fn toplevel(repo: &str) -> Result<String, SnapshotError> {
+    let top = git(Path::new(repo), &["rev-parse", "--show-toplevel"]).map_err(|e| unless_spawn(e, || SnapshotError::NotARepo { repo: repo.to_string() }))?;
     Ok(top.trim().to_string())
 }
 
@@ -325,7 +420,7 @@ pub fn toplevel(repo: &str) -> Result<String, String> {
 ///
 /// - `Ok(None)`: 最初のコミットが「無い」。コミットの無いリポジトリ、git が「リポジトリではない」と言うフォルダ、フォルダが無い。
 /// - `Err`: 調べられなかった（git を起動できない、リポジトリなのに `rev-list` が失敗した、権限・I/O のエラーなど理由の分からない失敗）。「無い」と取り違えない。
-pub fn first_commit(repo: &str) -> Result<Option<String>, String> {
+pub fn first_commit(repo: &str) -> Result<Option<String>, SnapshotError> {
     match git(Path::new(repo), &["rev-list", "--max-parents=0", "--all"]) {
         Ok(out) => {
             let mut roots: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -335,8 +430,9 @@ pub fn first_commit(repo: &str) -> Result<Option<String>, String> {
         Err(e) => {
             // 「無い」と言ってよいのは、リポジトリではないと git 自身が言ったとき（フォルダが無い場合も含む）だけ。
             // 権限・I/O のエラーなど、理由の分からない失敗は、「無い」にせず、失敗として返す
-            if e.starts_with("git を起動できません") {
-                return Err(format!("最初のコミットを調べられません: {e}"));
+            if !matches!(e, SnapshotError::GitFailed { .. }) {
+                // 推測に進んでよいのは、git が失敗を返したときだけ。ほかの種類（起動できない・今後足す種類）は、すべて失敗として返す
+                return Err(SnapshotError::FirstCommit { cause: Box::new(e) });
             }
             if !Path::new(repo).is_dir() {
                 return Ok(None);
@@ -344,10 +440,10 @@ pub fn first_commit(repo: &str) -> Result<Option<String>, String> {
             // 理由は、ロケールで変わる文なので、C ロケールで聞く
             let probe = Command::new("git").arg("-C").arg(repo).args(["rev-parse", "--git-dir"]).env("LC_ALL", "C").env("LANGUAGE", "C").output();
             match probe {
-                Ok(o) if o.status.success() => Err(format!("最初のコミットを調べられません: {e}")),
+                Ok(o) if o.status.success() => Err(SnapshotError::FirstCommit { cause: Box::new(e) }),
                 Ok(o) if String::from_utf8_lossy(&o.stderr).contains("not a git repository") => Ok(None),
-                Ok(o) => Err(format!("最初のコミットを調べられません（git: {}）: {e}", String::from_utf8_lossy(&o.stderr).trim())),
-                Err(pe) => Err(format!("最初のコミットを調べられません: git を起動できません: {pe}")),
+                Ok(o) => Err(SnapshotError::FirstCommitWithGit { git: String::from_utf8_lossy(&o.stderr).trim().to_string(), cause: Box::new(e) }),
+                Err(pe) => Err(SnapshotError::FirstCommit { cause: Box::new(SnapshotError::GitSpawn { cause: pe.to_string() }) }),
             }
         }
     }
@@ -357,15 +453,15 @@ pub fn first_commit(repo: &str) -> Result<Option<String>, String> {
 pub const ROOT_SPEC: &str = ":root";
 
 /// 比較元に使える書き方か。`git` に、オプションとして読まれる値（`-` で始まる）や、空白・制御文字を含む値は、渡さない。
-fn check_spec(spec: &str) -> Result<(), String> {
+fn check_spec(spec: &str) -> Result<(), SnapshotError> {
     if spec.starts_with('-') || spec.chars().any(|c| c.is_whitespace() || c.is_control()) || spec.len() > 200 {
-        return Err(format!("比較元 `{}` は使えません（コミット・ブランチ・タグの名前を、空白なしで入れてください）", spec.chars().take(60).collect::<String>()));
+        return Err(SnapshotError::BadBaseSpec { spec: spec.chars().take(60).collect::<String>() });
     }
     Ok(())
 }
 
 /// 比較元を、コミットのハッシュに解決する。空なら `HEAD`。見つからなければ、理由つきのエラー。
-pub fn resolve_base(root: &Path, spec: &str) -> Result<Base, String> {
+pub fn resolve_base(root: &Path, spec: &str) -> Result<Base, SnapshotError> {
     let s = spec.trim();
     let s = if s.is_empty() { "HEAD" } else { s };
     if s == ROOT_SPEC {
@@ -375,31 +471,31 @@ pub fn resolve_base(root: &Path, spec: &str) -> Result<Base, String> {
     }
     check_spec(s)?;
     let hash = git(root, &["rev-parse", "--verify", "--quiet", &format!("{s}^{{commit}}")])
-        .map_err(|_| format!("比較元 `{s}` が見つかりません（ここに入れられるのは、いまの履歴にある、コミット・ブランチ・タグの名前です。コミットが 1 つしかないときは、1 つ前はありません。リポジトリ全体を見たいときは、一覧の「最初から（リポジトリ全体）」を選んでください）"))?
+        .map_err(|e| unless_spawn(e, || SnapshotError::BaseNotFound { spec: s.to_string() }))?
         .trim()
         .to_string();
     let subject = git(root, &["log", "-1", "--format=%s", &hash]).unwrap_or_default().trim().to_string();
     Ok(Base { spec: s.to_string(), hash, subject })
 }
 
-pub fn take_with(repo: &str, limits: &Limits) -> Result<Snapshot, String> {
+pub fn take_with(repo: &str, limits: &Limits) -> Result<Snapshot, SnapshotError> {
     take_with_base(repo, limits, None)
 }
 
 /// 単一の文書ファイル（.md / .txt）からスナップショットを作成する。
 /// Git リポジトリや差分（diff）に依存せず、ファイル全体を新規ファイル diff として取り込む。
-pub fn take_file(path: &Path) -> Result<Snapshot, String> {
-    let canonical = path.canonicalize().map_err(|e| format!("ファイルが見つかりません ({}): {e}", path.display()))?;
+pub fn take_file(path: &Path) -> Result<Snapshot, SnapshotError> {
+    let canonical = path.canonicalize().map_err(|e| SnapshotError::FileNotFound { path: path.display().to_string(), cause: e.to_string() })?;
     if !canonical.is_file() {
-        return Err(format!("指定されたパスはファイルではありません: {}", path.display()));
+        return Err(SnapshotError::NotAFile { path: path.display().to_string() });
     }
     let ext = canonical.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
     if ext != "md" && ext != "markdown" && ext != "txt" {
-        return Err(format!("文書ファイル（.md または .txt）を指定してください: {}", path.display()));
+        return Err(SnapshotError::NeedDocFile { path: path.display().to_string() });
     }
-    let bytes = std::fs::read(&canonical).map_err(|e| format!("ファイルの読み込みに失敗しました: {e}"))?;
+    let bytes = std::fs::read(&canonical).map_err(|e| SnapshotError::ReadFailed { cause: e.to_string() })?;
     if bytes.len() > MAX_FILE_BYTES {
-        return Err(format!("ファイルサイズ（{} バイト）が上限（{} バイト）を超えています", bytes.len(), MAX_FILE_BYTES));
+        return Err(SnapshotError::FileTooBig { bytes: bytes.len(), max: MAX_FILE_BYTES });
     }
     let file_name = canonical.file_name().and_then(|s| s.to_str()).unwrap_or("document.md");
     let diff_text = new_file_diff(file_name, &bytes, false);
@@ -428,7 +524,7 @@ pub fn take_file(path: &Path) -> Result<Snapshot, String> {
 }
 
 /// `base` から、いまの作業ツリー（ステージ済み・未ステージ・未追跡）までの差分を固定する。`None` なら `HEAD`（未コミットの変更だけ）。
-pub fn take_with_base(repo: &str, limits: &Limits, base: Option<&str>) -> Result<Snapshot, String> {
+pub fn take_with_base(repo: &str, limits: &Limits, base: Option<&str>) -> Result<Snapshot, SnapshotError> {
     if Path::new(repo).is_file() {
         return take_file(Path::new(repo));
     }
@@ -436,36 +532,36 @@ pub fn take_with_base(repo: &str, limits: &Limits, base: Option<&str>) -> Result
 }
 
 /// 直近のコミット（`HEAD~1..HEAD`）だけの差分を固定する。
-pub fn take_last_commit(repo: &str, limits: &Limits) -> Result<Snapshot, String> {
+pub fn take_last_commit(repo: &str, limits: &Limits) -> Result<Snapshot, SnapshotError> {
     take_commit(repo, limits, "HEAD")
 }
 
 /// 指定したコミット（`<rev>~1..<rev>`）だけの差分を固定する。最初のコミットは、何も無い状態との差分。
 /// 作業ツリーの未コミットの変更と、未追跡のファイルは、**含めない**（post-commit のフックが、そのコミットだけを見るため）。
 /// フックは、実行の開始時のコミットのハッシュを渡す（観点の実行中に、次のコミットが入っても、同じコミットを見続けるため）。
-pub fn take_commit(repo: &str, limits: &Limits, rev: &str) -> Result<Snapshot, String> {
+pub fn take_commit(repo: &str, limits: &Limits, rev: &str) -> Result<Snapshot, SnapshotError> {
     let rev = rev.trim();
     if rev.is_empty() || rev.starts_with('-') || rev.contains(char::is_whitespace) {
-        return Err(format!("コミットの指定 `{}` は使えません（コミットのハッシュか、HEAD などの名前を、空白なしで入れてください）", rev.chars().take(60).collect::<String>()));
+        return Err(SnapshotError::BadRev { rev: rev.chars().take(60).collect::<String>() });
     }
     let top = toplevel(repo)?;
     let root = Path::new(&top);
     let hash = git(root, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")])
-        .map_err(|_| format!("コミット `{rev}` が見つかりません"))?
+        .map_err(|e| unless_spawn(e, || SnapshotError::RevNotFound { rev: rev.to_string() }))?
         .trim()
         .to_string();
     let spec = if git(root, &["rev-parse", "--verify", "--quiet", &format!("{hash}~1^{{commit}}")]).is_ok() { format!("{hash}~1") } else { ROOT_SPEC.to_string() };
     take_inner(repo, limits, &spec, Some(&hash))
 }
 
-fn take_inner(repo: &str, limits: &Limits, base_spec: &str, committed_to: Option<&str>) -> Result<Snapshot, String> {
+fn take_inner(repo: &str, limits: &Limits, base_spec: &str, committed_to: Option<&str>) -> Result<Snapshot, SnapshotError> {
     let top = toplevel(repo)?;
     let root = Path::new(&top);
     let committed_only = committed_to.is_some();
     let head = match committed_to {
         Some(h) => h.to_string(),
         None => git(root, &["rev-parse", "HEAD"])
-            .map_err(|_| "コミットがまだありません（HEAD が無い）".to_string())?
+            .map_err(|e| unless_spawn(e, || SnapshotError::NoCommitsYet))?
             .trim()
             .to_string(),
     };
@@ -554,7 +650,7 @@ pub struct LastInfo {
 /// - **git 自体の失敗は `Err`（原因つき）。** 「該当なし」と同じ「出さない」にして、理由を失わせない（呼ぶ側が、原因を残す）。
 ///
 /// 値は、解決したコミットのハッシュ（`fork_point` と同じ型）。差分は、これまでどおり、そのハッシュからいまの作業ツリーまで。
-pub fn last_review_option(root: &Path, last: &LastReview, lang: &str) -> Result<Option<BaseOption>, String> {
+pub fn last_review_option(root: &Path, last: &LastReview, lang: &str) -> Result<Option<BaseOption>, SnapshotError> {
     let head = last.head.trim();
     if head.is_empty() || check_spec(head).is_err() {
         return Ok(None);
@@ -564,7 +660,7 @@ pub fn last_review_option(root: &Path, last: &LastReview, lang: &str) -> Result<
     match code {
         0 => {}
         1 => return Ok(None),
-        c => return Err(format!("git rev-parse が失敗しました（終了コード {c}）: {err}")),
+        c => return Err(SnapshotError::GitExit { cmd: "rev-parse".into(), code: c, stderr: err }),
     }
     let hash = out.trim().to_string();
     if hash.is_empty() {
@@ -575,7 +671,7 @@ pub fn last_review_option(root: &Path, last: &LastReview, lang: &str) -> Result<
     match code {
         0 => {}
         1 => return Ok(None),
-        c => return Err(format!("git merge-base が失敗しました（終了コード {c}）: {err}")),
+        c => return Err(SnapshotError::GitExit { cmd: "merge-base".into(), code: c, stderr: err }),
     }
     let short: String = hash.chars().take(7).collect();
     let t = crate::i18n::Lang::from_code(lang).unwrap_or_default().texts();
@@ -620,16 +716,16 @@ fn fork_point(root: &Path) -> Option<(String, String, String)> {
 
 /// 画面の「比較元」に出す選択肢。未コミットの変更・直近のコミット・（ブランチなら）既定のブランチとの分岐点・最近のコミット。
 #[allow(dead_code)]
-pub fn list_bases(repo: &str) -> Result<Vec<BaseOption>, String> {
+pub fn list_bases(repo: &str) -> Result<Vec<BaseOption>, SnapshotError> {
     list_bases_with_lang(repo, crate::i18n::Lang::default().code())
 }
 
-pub fn list_bases_with_lang(repo: &str, lang: &str) -> Result<Vec<BaseOption>, String> {
+pub fn list_bases_with_lang(repo: &str, lang: &str) -> Result<Vec<BaseOption>, SnapshotError> {
     list_bases_with_last(repo, lang, None)
 }
 
 /// `list_bases_with_lang` に、「前回のレビューの続き」（`last`）を差し込む版。`last` が使えないときは、差し込まない。
-pub fn list_bases_with_last(repo: &str, lang: &str, last: Option<&LastReview>) -> Result<Vec<BaseOption>, String> {
+pub fn list_bases_with_last(repo: &str, lang: &str, last: Option<&LastReview>) -> Result<Vec<BaseOption>, SnapshotError> {
     let top = toplevel(repo)?;
     let root = Path::new(&top);
     let t = crate::i18n::Lang::from_code(lang).unwrap_or_default().texts();
@@ -663,7 +759,7 @@ pub fn list_bases_with_last(repo: &str, lang: &str, last: Option<&LastReview>) -
             Ok(Some(o)) => out.push(o),
             Ok(None) => {}
             // git の失敗は、「該当なし」と同じ「出さない」にしつつ、原因を残す（ほかの選択肢は出す）
-            Err(e) => eprintln!("前回のレビューの続きを出せません（ほかの選択肢だけを出します）: {e}"),
+            Err(e) => eprintln!("前回のレビューの続きを出せません（ほかの選択肢だけを出します）: {}", e.message(crate::i18n::Lang::from_code(lang).unwrap_or_default())),
         }
     }
     if let Some((name, hash, what)) = fork_point(root) {
@@ -856,7 +952,7 @@ mod tests {
         assert!(!a2.text.contains("+one"), "最初のコミットを比較元にすると、最初の内容は出ない");
         // 見つからないときの案内に、この選択肢が出る
         let e = take_with_base(d, &Limits::default(), Some("最初から")).err().unwrap();
-        assert!(e.contains("最初から（リポジトリ全体）"), "{e}");
+        assert!(e.message(Lang::Ja).contains("最初から（リポジトリ全体）"), "{e:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -871,7 +967,7 @@ mod tests {
         let output_opt = format!("--output={}", marker.display());
         for bad in [output_opt.as_str(), "-x", "--help", "a b", "a\nb", "tab\tx", "no-such-ref-xyz", "HEAD~99", "v9.9.9"] {
             let e = take_with_base(d, &lim, Some(bad)).err().unwrap_or_else(|| panic!("`{bad}` が通った"));
-            assert!(e.contains("比較元"), "{bad}: {e}");
+            assert!(e.message(Lang::Ja).contains("比較元"), "{bad}: {e:?}");
         }
         assert!(!marker.exists(), "--output が git に渡って、ファイルができた");
         // 長すぎる値
@@ -892,7 +988,7 @@ mod tests {
         run_git(&dir, &["commit", "-q", "-m", "only"]);
         let d = dir.to_str().unwrap();
         let e = take_with_base(d, &Limits::default(), Some("HEAD~1")).err().unwrap();
-        assert!(e.contains("1 つ前はありません"), "{e}");
+        assert!(e.message(Lang::Ja).contains("1 つ前はありません"), "{e:?}");
         let opts = list_bases(d).unwrap();
         assert_eq!(opts.iter().map(|o| o.value.as_str()).collect::<Vec<_>>(), ["HEAD", ":root"], "1 つ前は無いが、最初から（全体）は選べる");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1008,7 +1104,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let gone = std::env::temp_dir().join(format!("mrcr-no-such-dir-{}", std::process::id()));
         let e = last_review_option(&gone, &mk("0123456789abcdef0123456789abcdef01234567"), "ja").unwrap_err();
-        assert!(e.contains("git rev-parse が失敗しました"), "{e}");
+        assert!(e.message(Lang::Ja).contains("git rev-parse が失敗しました"), "{e:?}");
     }
 
     #[test]
@@ -1251,15 +1347,15 @@ mod tests {
 
         // 異常系: .rs（文書以外）
         let err_rs = take_file(&rs).unwrap_err();
-        assert!(err_rs.contains(".md または .txt"));
+        assert!(err_rs.message(Lang::Ja).contains(".md または .txt"));
 
         // 異常系: ディレクトリ
         let err_dir = take_file(&dir).unwrap_err();
-        assert!(err_dir.contains("ファイルではありません"));
+        assert!(err_dir.message(Lang::Ja).contains("ファイルではありません"));
 
         // 異常系: 存在しないファイル
         let err_notfound = take_file(&dir.join("nonexistent.md")).unwrap_err();
-        assert!(err_notfound.contains("見つかりません"));
+        assert!(err_notfound.message(Lang::Ja).contains("見つかりません"));
 
         // 正常系: 大文字拡張子 .MD と .markdown
         let md_upper = dir.join("TEST.MD");
@@ -1280,12 +1376,256 @@ mod tests {
         let huge_bytes = vec![b'a'; MAX_FILE_BYTES + 1];
         std::fs::write(&huge, huge_bytes).unwrap();
         let err_huge = take_file(&huge).unwrap_err();
-        assert!(err_huge.contains("上限"));
+        assert!(err_huge.message(Lang::Ja).contains("上限"));
 
         // take_with_base がファイルパスで take_file に回るか
         let snap_via_base = take_with_base(md.to_str().unwrap(), &Limits::default(), None).expect("take_with_base should handle file");
         assert_eq!(snap_via_base.base.spec, "FILE");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── SnapshotError: 言語の検査 ──
+
+    fn sample_inner() -> SnapshotError {
+        SnapshotError::GitSpawn { cause: "x-cause".into() }
+    }
+
+    /// 種類の一覧。`SnapshotError` に種類を足したら、ここにも足す（下の `kind` が、足し忘れをコンパイルで止める）。
+    fn every_error() -> Vec<SnapshotError> {
+        vec![
+            sample_inner(),
+            SnapshotError::GitFailed { args: "a b".into(), stderr: "x-stderr".into() },
+            SnapshotError::GitExit { cmd: "rev-parse".into(), code: 128, stderr: "x-stderr".into() },
+            SnapshotError::NotARepo { repo: "x-repo".into() },
+            SnapshotError::FirstCommit { cause: Box::new(sample_inner()) },
+            SnapshotError::FirstCommitWithGit { git: "x-git".into(), cause: Box::new(sample_inner()) },
+            SnapshotError::BadBaseSpec { spec: "x-spec".into() },
+            SnapshotError::BaseNotFound { spec: "x-spec".into() },
+            SnapshotError::BadRev { rev: "x-rev".into() },
+            SnapshotError::RevNotFound { rev: "x-rev".into() },
+            SnapshotError::NoCommitsYet,
+            SnapshotError::FileNotFound { path: "x-path".into(), cause: "x-cause".into() },
+            SnapshotError::NotAFile { path: "x-path".into() },
+            SnapshotError::NeedDocFile { path: "x-path".into() },
+            SnapshotError::ReadFailed { cause: "x-cause".into() },
+            SnapshotError::FileTooBig { bytes: 7, max: 9 },
+        ]
+    }
+
+    /// 種類ごとの番号。**ワイルドカードを置かない**ので、種類を足すと、ここがコンパイルできなくなる。
+    fn kind(e: &SnapshotError) -> usize {
+        match e {
+            SnapshotError::GitSpawn { .. } => 0,
+            SnapshotError::GitFailed { .. } => 1,
+            SnapshotError::GitExit { .. } => 2,
+            SnapshotError::NotARepo { .. } => 3,
+            SnapshotError::FirstCommit { .. } => 4,
+            SnapshotError::FirstCommitWithGit { .. } => 5,
+            SnapshotError::BadBaseSpec { .. } => 6,
+            SnapshotError::BaseNotFound { .. } => 7,
+            SnapshotError::BadRev { .. } => 8,
+            SnapshotError::RevNotFound { .. } => 9,
+            SnapshotError::NoCommitsYet => 10,
+            SnapshotError::FileNotFound { .. } => 11,
+            SnapshotError::NotAFile { .. } => 12,
+            SnapshotError::NeedDocFile { .. } => 13,
+            SnapshotError::ReadFailed { .. } => 14,
+            SnapshotError::FileTooBig { .. } => 15,
+        }
+    }
+
+    fn has_japanese(s: &str) -> bool {
+        s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn the_list_of_every_snapshot_error_covers_every_kind() {
+        let mut ids: Vec<usize> = every_error().iter().map(kind).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (0..16).collect::<Vec<_>>(), "`every_error()` に、足し忘れ・重複があります");
+    }
+
+    #[test]
+    fn every_snapshot_error_in_english_has_no_japanese_and_no_leftover_placeholder() {
+        for e in every_error() {
+            let en = e.message(Lang::En);
+            assert!(!has_japanese(&en), "英語に日本語が混ざっています: {e:?} => {en}");
+            assert!(!en.contains('{') && !en.contains('}'), "プレースホルダが残っています: {e:?} => {en}");
+            assert!(!en.trim().is_empty(), "空です: {e:?}");
+        }
+    }
+
+    #[test]
+    fn every_snapshot_error_in_japanese_has_no_leftover_placeholder() {
+        for e in every_error() {
+            let ja = e.message(Lang::Ja);
+            assert!(!ja.contains('{') && !ja.contains('}'), "プレースホルダが残っています: {e:?} => {ja}");
+            if !matches!(e, SnapshotError::GitFailed { .. }) {
+                assert!(has_japanese(&ja), "日本語の文がありません: {e:?} => {ja}");
+            }
+        }
+    }
+
+    #[test]
+    fn japanese_messages_are_unchanged_from_before_the_conversion() {
+        // 直す前の文言と、一字一句同じ（期待値は変えない）
+        let ja = |e: SnapshotError| e.message(Lang::Ja);
+        assert_eq!(ja(SnapshotError::NotARepo { repo: "/r".into() }), "git のリポジトリではありません: /r");
+        assert_eq!(ja(SnapshotError::GitSpawn { cause: "c".into() }), "git を起動できません: c");
+        assert_eq!(ja(SnapshotError::GitFailed { args: "rev-parse HEAD".into(), stderr: "boom".into() }), "git rev-parse HEAD: boom");
+        assert_eq!(ja(SnapshotError::GitExit { cmd: "merge-base".into(), code: 3, stderr: "s".into() }), "git merge-base が失敗しました（終了コード 3）: s");
+        assert_eq!(ja(SnapshotError::FirstCommit { cause: Box::new(SnapshotError::GitSpawn { cause: "c".into() }) }), "最初のコミットを調べられません: git を起動できません: c");
+        assert_eq!(ja(SnapshotError::FirstCommitWithGit { git: "g".into(), cause: Box::new(SnapshotError::GitFailed { args: "a".into(), stderr: "s".into() }) }), "最初のコミットを調べられません（git: g）: git a: s");
+        assert_eq!(ja(SnapshotError::NoCommitsYet), "コミットがまだありません（HEAD が無い）");
+        assert_eq!(ja(SnapshotError::RevNotFound { rev: "abc".into() }), "コミット `abc` が見つかりません");
+        assert_eq!(ja(SnapshotError::FileTooBig { bytes: 7, max: 9 }), "ファイルサイズ（7 バイト）が上限（9 バイト）を超えています");
+        assert_eq!(ja(SnapshotError::FileNotFound { path: "p".into(), cause: "c".into() }), "ファイルが見つかりません (p): c");
+    }
+
+    #[test]
+    fn nested_snapshot_errors_are_composed_in_the_language_asked_for() {
+        let e = SnapshotError::FirstCommit { cause: Box::new(SnapshotError::GitSpawn { cause: "c".into() }) };
+        assert_eq!(e.message(Lang::En), "Cannot determine the first commit: Cannot start git: c");
+    }
+
+    #[test]
+    fn real_failures_come_back_as_english_when_asked_in_english() {
+        let dir = std::env::temp_dir().join(format!("mrcr-snap-en-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_str().unwrap();
+        // リポジトリではないフォルダ
+        let e = toplevel(d).unwrap_err();
+        assert!(matches!(e, SnapshotError::NotARepo { .. }), "{e:?}");
+        let en = e.message(Lang::En);
+        assert!(!has_japanese(&en), "{en}");
+        // 文書ファイルではない拡張子
+        let f = dir.join("a.rs");
+        std::fs::write(&f, "x").unwrap();
+        let e = take_file(&f).unwrap_err();
+        assert!(matches!(e, SnapshotError::NeedDocFile { .. }), "{e:?}");
+        assert!(!has_japanese(&e.message(Lang::En)));
+        // 無いファイル
+        let e = take_file(&dir.join("none.md")).unwrap_err();
+        assert!(matches!(e, SnapshotError::FileNotFound { .. }), "{e:?}");
+        assert!(!has_japanese(&e.message(Lang::En)));
+        // 使えない比較元・コミット
+        assert!(matches!(check_spec("-x").unwrap_err(), SnapshotError::BadBaseSpec { .. }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── 枠の文 ──
+
+    fn every_frame() -> Vec<Frame<'static>> {
+        vec![
+            Frame::OpenRepoAt("/p"),
+            Frame::OpenRepo,
+            Frame::CliError,
+            Frame::CliCwd,
+            Frame::CliPath("/p"),
+            Frame::CliHistory("/p"),
+            Frame::CliLastReview,
+            Frame::CliDiff,
+        ]
+    }
+
+    #[test]
+    fn every_frame_in_english_has_no_japanese_and_no_leftover_placeholder() {
+        let inner = SnapshotError::NotARepo { repo: "/r".into() };
+        for f in every_frame() {
+            let en = inner.framed(Lang::En, f);
+            assert!(!has_japanese(&en), "英語の枠に日本語が混ざっています: {f:?} => {en}");
+            assert!(!en.contains('{') && !en.contains('}'), "{f:?} => {en}");
+            assert!(en.contains("Not a git repository: /r"), "中身が入っていません: {en}");
+        }
+    }
+
+    #[test]
+    fn frames_in_japanese_are_unchanged_from_before_the_conversion() {
+        let inner = SnapshotError::NotARepo { repo: "/r".into() };
+        let c = "git のリポジトリではありません: /r";
+        let ja = |f| inner.framed(Lang::Ja, f);
+        assert_eq!(ja(Frame::OpenRepoAt("/p")), format!("リポジトリを開けません（/p）: {c}"));
+        assert_eq!(ja(Frame::OpenRepo), format!("リポジトリを開けません: {c}"));
+        assert_eq!(ja(Frame::CliError), format!("エラー: {c}"));
+        assert_eq!(ja(Frame::CliCwd), format!("エラー: カレントディレクトリは Git リポジトリではありません: {c}"));
+        assert_eq!(ja(Frame::CliPath("/p")), format!("エラー: 指定されたパス (/p) は有効な Git リポジトリではありません: {c}"));
+        assert_eq!(ja(Frame::CliHistory("/p")), format!("エラー: 履歴のリポジトリ (/p) を開けません: {c}"));
+        assert_eq!(ja(Frame::CliLastReview), format!("エラー: 前回レビューの検証に失敗しました: {c}"));
+        assert_eq!(ja(Frame::CliDiff), format!("エラー: 差分の取得に失敗しました: {c}"));
+    }
+
+    // ── 実際の失敗が、期待の種類で返り、英語にも日本語が混ざらないこと ──
+
+    fn english_is_clean(e: &SnapshotError) {
+        let en = e.message(Lang::En);
+        assert!(!has_japanese(&en), "{e:?} => {en}");
+        assert!(!en.contains('{') && !en.contains('}'), "{e:?} => {en}");
+    }
+
+    #[test]
+    fn real_failures_for_a_missing_base_a_missing_commit_and_no_head_have_the_right_kind() {
+        let dir = scratch("kinds");
+        run_git(&dir, &["init", "-q", "-b", "main"]);
+        let d = dir.to_str().unwrap();
+        // コミットが 1 つも無い（HEAD が無い）
+        let e = take_with_base(d, &Limits::default(), None).unwrap_err();
+        assert_eq!(e, SnapshotError::NoCommitsYet);
+        english_is_clean(&e);
+        std::fs::write(dir.join("a.txt"), "x\n").unwrap();
+        run_git(&dir, &["add", "."]);
+        run_git(&dir, &["commit", "-q", "-m", "one"]);
+        // 存在しない比較元
+        let e = take_with_base(d, &Limits::default(), Some("no-such-ref")).unwrap_err();
+        assert!(matches!(&e, SnapshotError::BaseNotFound { spec } if spec == "no-such-ref"), "{e:?}");
+        english_is_clean(&e);
+        // 使えない書き方のコミット・存在しないコミット
+        let e = take_commit(d, &Limits::default(), "-x").unwrap_err();
+        assert!(matches!(e, SnapshotError::BadRev { .. }), "{e:?}");
+        english_is_clean(&e);
+        let e = take_commit(d, &Limits::default(), "deadbeef0000").unwrap_err();
+        assert!(matches!(&e, SnapshotError::RevNotFound { rev } if rev == "deadbeef0000"), "{e:?}");
+        english_is_clean(&e);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_commit_tells_not_found_from_failed_by_kind() {
+        let dir = scratch("firstkind");
+        // 「無い」: git でないフォルダ・フォルダが無い・コミットの無いリポジトリ → Ok(None)
+        let plain = dir.join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert_eq!(first_commit(plain.to_str().unwrap()), Ok(None));
+        assert_eq!(first_commit(dir.join("gone").to_str().unwrap()), Ok(None));
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        run_git(&empty, &["init", "-q", "-b", "main"]);
+        assert_eq!(first_commit(empty.to_str().unwrap()), Ok(None));
+        // 失敗: リポジトリなのに、最初のコミットのオブジェクトが壊れている → 「無い」ではなく FirstCommit 系
+        let broken = dir.join("broken");
+        std::fs::create_dir_all(&broken).unwrap();
+        run_git(&broken, &["init", "-q", "-b", "main"]);
+        std::fs::write(broken.join("a.txt"), "x\n").unwrap();
+        run_git(&broken, &["add", "."]);
+        run_git(&broken, &["commit", "-q", "-m", "one"]);
+        let head = run_git(&broken, &["rev-parse", "HEAD"]);
+        let head = head.trim();
+        std::fs::remove_file(broken.join(".git/objects").join(&head[..2]).join(&head[2..])).unwrap();
+        let e = first_commit(broken.to_str().unwrap()).unwrap_err();
+        assert!(matches!(e, SnapshotError::FirstCommit { .. } | SnapshotError::FirstCommitWithGit { .. }), "{e:?}");
+        english_is_clean(&e);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_spawn_failure_is_never_replaced_by_a_user_facing_kind() {
+        let spawn = || SnapshotError::GitSpawn { cause: "x".into() };
+        let failed = || SnapshotError::GitFailed { args: "a".into(), stderr: "s".into() };
+        let other = || SnapshotError::NoCommitsYet;
+        // 起動できない失敗は、そのまま（「見つからない」「リポジトリではない」に見せない）
+        assert_eq!(unless_spawn(spawn(), other), spawn());
+        // git が失敗を返したときだけ、利用者向けの種類に置き換える
+        assert_eq!(unless_spawn(failed(), other), other());
     }
 }

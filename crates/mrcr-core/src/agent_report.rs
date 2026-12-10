@@ -15,6 +15,7 @@
 //! - 書かなかった指摘・書式が違う指摘は、取れない。「記録なし」にする（推定で埋めない）。
 //! - 読み取れないものは、黙って空にせず、件数で言う（`unreadable_lines`）。ログの場所が無いときは、エラー。
 
+use crate::i18n::{fill, Lang};
 use crate::db;
 use regex::Regex;
 use rusqlite::params;
@@ -484,25 +485,24 @@ fn scan_agy_file(path: &Path, needle: &[u8], col: &mut Collector, scan: &mut Sca
 
 /// ログから、このレビューの報告を取り出す。`n_findings` は、このレビューの指摘の数。
 /// 使っていないツールの置き場所が無いのは、エラーにしない。**3 つとも無ければ**、エラー（何も調べていないのに、「見つからない」と言わない）。
-pub fn scan(sources: &Sources, review_id: &str, n_findings: usize, not_before_ms: u64) -> Result<Scan, String> {
+pub fn scan(sources: &Sources, review_id: &str, n_findings: usize, not_before_ms: u64) -> Result<Scan, AgentReportError> {
     let needle = format!("mrcr:{review_id}#");
     let line_re = Regex::new(&format!(
         r"(?m)^[\s>\-*•`]*mrcr:{}#(\d+)(?:[（(][^）)\n]{{0,40}}[）)])?[\s`*]*(対応した|対応しなかった)[\s`*]*[:：]\s*(.+?)\s*$",
         regex::escape(review_id)
     ))
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| AgentReportError::Internal(e.to_string()))?;
 
     let claude = claude_files(&sources.claude, not_before_ms);
     let agy = agy_files(&sources.agy, not_before_ms);
     let copilot = copilot_files(&sources.copilot, not_before_ms);
     // 使っていないエージェントの置き場所は、無いのが普通。3 つとも開けないときだけ、エラーにする
     if let (Err(c), Err(a), Err(p)) = (&claude, &agy, &copilot) {
-        return Err(format!(
-            "会話の記録の置き場所を開けません（Claude Code: {}: {c}／agy: {}: {a}／Copilot CLI: {}: {p}）",
-            sources.claude.display(),
-            sources.agy.display(),
-            sources.copilot.display()
-        ));
+        return Err(AgentReportError::NoSource {
+            claude: (sources.claude.display().to_string(), c.to_string()),
+            agy: (sources.agy.display().to_string(), a.to_string()),
+            copilot: (sources.copilot.display().to_string(), p.to_string()),
+        });
     }
 
     let mut scan = Scan::default();
@@ -531,12 +531,52 @@ pub fn scan(sources: &Sources, review_id: &str, n_findings: usize, not_before_ms
     Ok(scan)
 }
 
+// ── 失敗の型 ──
+
+/// 報告の取り込み・保存・許可の印の失敗。表示の言語は、画面に出す直前（`message`）で決める。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentReportError {
+    Db(crate::db::DbError),
+    Save { cause: String },
+    Read { cause: String },
+    ConsentRead { cause: String },
+    ConsentWrite { cause: String },
+    ConsentClear { cause: String },
+    /// 3 つの置き場所が、どれも開けない（各 `(パス, 原因)`）
+    NoSource { claude: (String, String), agy: (String, String), copilot: (String, String) },
+    /// 内部の失敗（正規表現の生成など。開発者向けで、そのまま出す）
+    Internal(String),
+}
+
+impl AgentReportError {
+    pub fn message(&self, lang: Lang) -> String {
+        let t = &lang.texts().agent_report;
+        match self {
+            AgentReportError::Db(d) => d.message(lang),
+            AgentReportError::Save { cause } => fill(t.save, &[("e", cause)]),
+            AgentReportError::Read { cause } => fill(t.read, &[("e", cause)]),
+            AgentReportError::ConsentRead { cause } => fill(t.consent_read, &[("e", cause)]),
+            AgentReportError::ConsentWrite { cause } => fill(t.consent_write, &[("e", cause)]),
+            AgentReportError::ConsentClear { cause } => fill(t.consent_clear, &[("e", cause)]),
+            AgentReportError::NoSource { claude, agy, copilot } => {
+                fill(t.no_source, &[("cp", &claude.0), ("c", &claude.1), ("ap", &agy.0), ("a", &agy.1), ("pp", &copilot.0), ("p", &copilot.1)])
+            }
+            AgentReportError::Internal(s) => s.clone(),
+        }
+    }
+
+    /// 日本語で文にする。エージェント向けの出力（`handoff_api`）は日本語のまま（範囲外）。
+    pub fn into_ja(self) -> String {
+        self.message(Lang::Ja)
+    }
+}
+
 // ── 保存 ──
 
 /// 取り出した報告を保存する。同じ指摘に、すでにある報告より**古くなければ**、置き換える。変えた件数を返す。
-pub fn save(dir: &Path, review_id: &str, reports: &[(usize, AgentReport)]) -> Result<usize, String> {
-    let mut conn = db::open(dir)?;
-    let tx = conn.transaction().map_err(|e| format!("報告を保存できません: {e}"))?;
+pub fn save(dir: &Path, review_id: &str, reports: &[(usize, AgentReport)]) -> Result<usize, AgentReportError> {
+    let mut conn = db::open(dir).map_err(AgentReportError::Db)?;
+    let tx = conn.transaction().map_err(|e| AgentReportError::Save { cause: e.to_string() })?;
     let mut changed = 0;
     for (idx, r) in reports {
         changed += tx
@@ -548,22 +588,22 @@ pub fn save(dir: &Path, review_id: &str, reports: &[(usize, AgentReport)]) -> Re
                  AND (excluded.reported_at, excluded.text, excluded.verdict) IS NOT (agent_report.reported_at, agent_report.text, agent_report.verdict)",
                 params![review_id, *idx as i64, r.verdict, r.text, r.reported_at as i64, r.source, db::now_ms() as i64],
             )
-            .map_err(|e| format!("報告を保存できません: {e}"))?;
+            .map_err(|e| AgentReportError::Save { cause: e.to_string() })?;
     }
-    tx.commit().map_err(|e| format!("報告を保存できません: {e}"))?;
+    tx.commit().map_err(|e| AgentReportError::Save { cause: e.to_string() })?;
     Ok(changed)
 }
 
 /// `n` 件の指摘それぞれの報告。無い指摘は None（「記録なし」）。読み取りに失敗したら、エラー（成果物用）。
-pub fn try_get_all(dir: &Path, review_id: &str, n: usize) -> Result<Vec<Option<AgentReport>>, String> {
-    let conn = db::open(dir)?;
+pub fn try_get_all(dir: &Path, review_id: &str, n: usize) -> Result<Vec<Option<AgentReport>>, AgentReportError> {
+    let conn = db::open(dir).map_err(AgentReportError::Db)?;
     try_get_all_with_conn(&conn, review_id, n)
 }
 
 /// 既存の接続を使い回して、エージェントの報告を読み取る。
-pub fn try_get_all_with_conn(conn: &rusqlite::Connection, review_id: &str, n: usize) -> Result<Vec<Option<AgentReport>>, String> {
+pub fn try_get_all_with_conn(conn: &rusqlite::Connection, review_id: &str, n: usize) -> Result<Vec<Option<AgentReport>>, AgentReportError> {
     let mut out = vec![None; n];
-    let w = |e: rusqlite::Error| format!("エージェントの報告を読み取れません: {e}");
+    let w = |e: rusqlite::Error| AgentReportError::Read { cause: e.to_string() };
     let mut stmt = conn.prepare("SELECT idx, verdict, text, reported_at, source FROM agent_report WHERE review_id = ?1").map_err(w)?;
     let rows = stmt
         .query_map([review_id], |r| {
@@ -586,26 +626,26 @@ pub fn get_all(dir: &Path, review_id: &str, n: usize) -> Vec<Option<AgentReport>
 
 // ── 許可（ログを読んでよいか。初めての、1 回だけ） ──
 
-pub fn consented(dir: &Path) -> Result<bool, String> {
-    let conn = db::open(dir)?;
+pub fn consented(dir: &Path) -> Result<bool, AgentReportError> {
+    let conn = db::open(dir).map_err(AgentReportError::Db)?;
     match conn.query_row("SELECT value FROM meta WHERE key = ?1", [CONSENT_KEY], |r| r.get::<_, String>(0)) {
         Ok(v) => Ok(v == "1"),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
-        Err(e) => Err(format!("許可の印を読み取れません: {e}")),
+        Err(e) => Err(AgentReportError::ConsentRead { cause: e.to_string() }),
     }
 }
 
-pub fn set_consent(dir: &Path) -> Result<(), String> {
-    let conn = db::open(dir)?;
+pub fn set_consent(dir: &Path) -> Result<(), AgentReportError> {
+    let conn = db::open(dir).map_err(AgentReportError::Db)?;
     conn.execute("INSERT INTO meta (key, value) VALUES (?1, '1') ON CONFLICT (key) DO UPDATE SET value = '1'", [CONSENT_KEY])
-        .map_err(|e| format!("許可の印を書けません: {e}"))?;
+        .map_err(|e| AgentReportError::ConsentWrite { cause: e.to_string() })?;
     Ok(())
 }
 
 /// 許可を取り消す。取り込み済みの報告は、残す。次に「対応内容を取り込む」を押したときに、もう一度、聞く。
-pub fn revoke_consent(dir: &Path) -> Result<(), String> {
-    let conn = db::open(dir)?;
-    conn.execute("DELETE FROM meta WHERE key = ?1", [CONSENT_KEY]).map_err(|e| format!("許可の印を消せません: {e}"))?;
+pub fn revoke_consent(dir: &Path) -> Result<(), AgentReportError> {
+    let conn = db::open(dir).map_err(AgentReportError::Db)?;
+    conn.execute("DELETE FROM meta WHERE key = ?1", [CONSENT_KEY]).map_err(|e| AgentReportError::ConsentClear { cause: e.to_string() })?;
     Ok(())
 }
 
@@ -841,7 +881,7 @@ mod tests {
         let ok = scan(&Sources { claude: root.clone(), agy: root.join("no-agy"), copilot: root.join("no-copilot") }, RID, 1, 0);
         assert!(ok.is_ok());
         // 3 つとも開けなければ、エラー。Copilot の置き場も、メッセージに出る
-        let e = scan(&Sources { claude: root.join("x1"), agy: root.join("x2"), copilot: root.join("x3") }, RID, 1, 0).unwrap_err();
+        let e = scan(&Sources { claude: root.join("x1"), agy: root.join("x2"), copilot: root.join("x3") }, RID, 1, 0).unwrap_err().into_ja();
         assert!(e.contains("会話の記録の置き場所を開けません") && e.contains("Copilot CLI"), "{e}");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -884,7 +924,7 @@ mod tests {
         );
         let s = scan(&only_claude(&projects), RID, 1, 0).unwrap();
         assert_eq!((s.reports.len(), s.unreadable_lines, s.files_with_tag), (0, 2, 1), "報告なし。読めなかった 2 行は、件数で言う");
-        let e = scan(&Sources { claude: projects.join("no-such-dir"), agy: projects.join("no-agy"), copilot: projects.join("no-copilot") }, RID, 1, 0).unwrap_err();
+        let e = scan(&Sources { claude: projects.join("no-such-dir"), agy: projects.join("no-agy"), copilot: projects.join("no-copilot") }, RID, 1, 0).unwrap_err().into_ja();
         assert!(e.contains("会話の記録の置き場所を開けません"), "{e}");
         let _ = std::fs::remove_dir_all(&projects);
     }
@@ -925,7 +965,7 @@ mod tests {
         c.execute_batch("DROP TABLE agent_report; CREATE TABLE agent_report (x INTEGER);").unwrap();
         drop(c);
         assert_eq!(get_all(&d, "r1", 2), vec![None, None]);
-        assert!(try_get_all(&d, "r1", 2).unwrap_err().contains("エージェントの報告を読み取れません"));
+        assert!(try_get_all(&d, "r1", 2).unwrap_err().into_ja().contains("エージェントの報告を読み取れません"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1030,7 +1070,7 @@ mod tests {
         let s = scan(&Sources { claude: root.join("none"), agy: root.join("agy"), copilot: root.join("no-copilot") }, RID, 1, 0).unwrap();
         assert_eq!((s.files_scanned, s.files_with_tag, s.reports.len()), (1, 0, 0));
         // どちらも無い: 何も調べていないので、「見つからない」とは言わず、エラー
-        let e = scan(&Sources { claude: root.join("none"), agy: root.join("none2"), copilot: root.join("no-copilot") }, RID, 1, 0).unwrap_err();
+        let e = scan(&Sources { claude: root.join("none"), agy: root.join("none2"), copilot: root.join("no-copilot") }, RID, 1, 0).unwrap_err().into_ja();
         assert!(e.contains("Claude Code:") && e.contains("agy:"), "{e}");
         let _ = std::fs::remove_dir_all(&root);
     }

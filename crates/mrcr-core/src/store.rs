@@ -13,6 +13,74 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+use crate::i18n::{fill, Lang};
+
+/// 履歴（`store.rs`）の失敗。表示の言語は、画面に出す直前（`message`）で決める。原因（SQLite・JSON の文）は、そのまま続ける。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreError {
+    WriteHistory { cause: String },
+    WriteHistoryRange { created_at: u64 },
+    WriteHistoryNoDate { created: i64 },
+    SeqTooBig,
+    ReadHistory { cause: String },
+    RecordUnreadable { id: String, cause: String },
+    ReviewUnreadable { id: String, cause: String },
+    ReadHistoryRecord { cause: String },
+    ReadHistoryShort { cause: String },
+    CountTriage { cause: String },
+    DeleteBegin { cause: String },
+    DeleteTable { table: String, cause: String },
+    DeleteHandoffMark { cause: String },
+    DeleteReview { cause: String },
+    DeleteCommit { cause: String },
+    /// データベースを開く・移す途中の失敗
+    Db(crate::db::DbError),
+    /// まだ型にしていないモジュールの失敗（文のまま）
+    Other(String),
+}
+
+impl StoreError {
+    pub fn message(&self, lang: Lang) -> String {
+        let t = &lang.texts().store;
+        match self {
+            StoreError::WriteHistory { cause } => fill(t.write_history, &[("cause", cause)]),
+            StoreError::WriteHistoryRange { created_at } => fill(t.write_history_range, &[("created_at", &created_at.to_string())]),
+            StoreError::WriteHistoryNoDate { created } => fill(t.write_history_no_date, &[("created", &created.to_string())]),
+            StoreError::SeqTooBig => t.seq_too_big.to_string(),
+            StoreError::ReadHistory { cause } => fill(t.read_history, &[("cause", cause)]),
+            StoreError::RecordUnreadable { id, cause } => fill(t.record_unreadable, &[("id", id), ("cause", cause)]),
+            StoreError::ReviewUnreadable { id, cause } => fill(t.review_unreadable, &[("id", id), ("cause", cause)]),
+            StoreError::ReadHistoryRecord { cause } => fill(t.read_history_record, &[("cause", cause)]),
+            StoreError::ReadHistoryShort { cause } => fill(t.read_history_short, &[("cause", cause)]),
+            StoreError::CountTriage { cause } => fill(t.count_triage, &[("cause", cause)]),
+            StoreError::DeleteBegin { cause } => fill(t.delete_begin, &[("cause", cause)]),
+            StoreError::DeleteTable { table, cause } => fill(t.delete_table, &[("table", table), ("cause", cause)]),
+            StoreError::DeleteHandoffMark { cause } => fill(t.delete_handoff_mark, &[("cause", cause)]),
+            StoreError::DeleteReview { cause } => fill(t.delete_review, &[("cause", cause)]),
+            StoreError::DeleteCommit { cause } => fill(t.delete_commit, &[("cause", cause)]),
+            StoreError::Db(e) => e.message(lang),
+            StoreError::Other(s) => s.clone(),
+        }
+    }
+
+    /// 日本語で文にする。エージェントが読む出力（日本語で固定・範囲外）か、呼び出し元をまだ型にしていない所だけで使う（`grep into_ja`）。
+    pub fn into_ja(self) -> String {
+        self.message(Lang::Ja)
+    }
+}
+
+impl From<crate::db::DbError> for StoreError {
+    fn from(e: crate::db::DbError) -> Self {
+        StoreError::Db(e)
+    }
+}
+
+impl From<String> for StoreError {
+    fn from(s: String) -> Self {
+        StoreError::Other(s)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotRecord {
     pub head: String,
@@ -236,7 +304,7 @@ fn opt_i64(v: Option<u64>) -> Option<i64> {
 }
 
 /// 1 行を書く。`or_ignore` は、取り込みで同じ ID が既にあっても失敗させないためのもの。
-pub(crate) fn insert(conn: &Connection, rec: &ReviewRecord, or_ignore: bool) -> Result<(), String> {
+pub(crate) fn insert(conn: &Connection, rec: &ReviewRecord, or_ignore: bool) -> Result<(), StoreError> {
     let json = serde_json::to_string(rec).map_err(|e| e.to_string())?;
     let sql = format!(
         "INSERT {} INTO reviews (id, created_at, repo, recipe_id, recipe_title, provider_id, provider_label, model, ok, \
@@ -269,22 +337,22 @@ pub(crate) fn insert(conn: &Connection, rec: &ReviewRecord, or_ignore: bool) -> 
         ],
     )
     .map(|_| ())
-    .map_err(|e| format!("履歴に書けない: {e}"))
+    .map_err(|e| StoreError::WriteHistory { cause: e.to_string() })
 }
 
 /// 履歴に足す。**連番もここで決める**（同じリポジトリ・同じ観点・同じ日の、最大 + 1。履歴を消しても、使った番号は使い回さない）。
 /// 番号を決めて書くまでを 1 つの書き込みにする（同時に走っても、同じ番号にならない）。決めた番号は、`rec.seq` に入る。
-pub fn append_numbered(dir: &Path, rec: &mut ReviewRecord) -> Result<(), String> {
+pub fn append_numbered(dir: &Path, rec: &mut ReviewRecord) -> Result<(), StoreError> {
     let mut conn = db::open(dir)?;
-    let w = |e: rusqlite::Error| format!("履歴に書けない: {e}");
+    let w = |e: rusqlite::Error| StoreError::WriteHistory { cause: e.to_string() };
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(w)?;
     let (repo, recipe) = (rec.repo.clone(), rec.recipe.id.clone());
     // 作成時刻が日付にならない（範囲外など）ときは、空の日付で番号を決めず、はっきりエラーにする
-    let created = i64::try_from(rec.created_at).map_err(|_| format!("履歴に書けない: 作成時刻が範囲外です（{}）", rec.created_at))?;
+    let created = i64::try_from(rec.created_at).map_err(|_| StoreError::WriteHistoryRange { created_at: rec.created_at })?;
     let today: String = tx
         .query_row("SELECT date(?1 / 1000, 'unixepoch', 'localtime')", params![created], |r| r.get::<_, Option<String>>(0))
         .map_err(w)?
-        .ok_or_else(|| format!("履歴に書けない: 作成時刻（{created}）から日付を決められません"))?;
+        .ok_or_else(|| StoreError::WriteHistoryNoDate { created })?;
     let last: i64 = tx
         .query_row(
             "SELECT COALESCE(MAX(m), 0) FROM (
@@ -296,7 +364,7 @@ pub fn append_numbered(dir: &Path, rec: &mut ReviewRecord) -> Result<(), String>
             |r| r.get(0),
         )
         .map_err(w)?;
-    let next = u32::try_from(last + 1).map_err(|_| "連番が大きすぎます".to_string())?;
+    let next = u32::try_from(last + 1).map_err(|_| StoreError::SeqTooBig)?;
     let prev_seq = rec.seq.replace(next);
     let prev_notes = rec.notes.len();
     // 連番の最終値は、消した番号を使い回さないための補助。書けなくても、実行（LLM の呼び出し）まで済んだ結果の保存は巻き込まない。
@@ -322,7 +390,7 @@ pub fn append_numbered(dir: &Path, rec: &mut ReviewRecord) -> Result<(), String>
 }
 
 /// 番号を振って履歴に足す（呼んだ側の記録は変えない）。決めた番号を使うときは、`append_numbered`。
-pub fn append(dir: &Path, rec: &ReviewRecord) -> Result<(), String> {
+pub fn append(dir: &Path, rec: &ReviewRecord) -> Result<(), StoreError> {
     append_numbered(dir, &mut rec.clone())
 }
 
@@ -343,13 +411,13 @@ pub fn load_all(dir: &Path) -> Vec<ReviewRecord> {
 /// 全件（新しい順）と、**読めなかった記録の件数**。成果物（レポート・集計）用。
 /// データベースを開けない・読み取りに失敗したときは、空にせず、エラーにする。壊れた記録（JSON が読めない行）は、
 /// 全体を止めず、飛ばして、その件数を返す（黙って抜かない。呼ぶ側が、出力に書く）。
-pub fn try_load_all(dir: &Path) -> Result<(Vec<ReviewRecord>, usize), String> {
+pub fn try_load_all(dir: &Path) -> Result<(Vec<ReviewRecord>, usize), StoreError> {
     let conn = db::open(dir)?;
-    let mut stmt = conn.prepare("SELECT record FROM reviews ORDER BY created_at DESC, rowid DESC").map_err(|e| format!("履歴を読み取れません: {e}"))?;
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| format!("履歴を読み取れません: {e}"))?;
+    let mut stmt = conn.prepare("SELECT record FROM reviews ORDER BY created_at DESC, rowid DESC").map_err(|e| StoreError::ReadHistory { cause: e.to_string() })?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| StoreError::ReadHistory { cause: e.to_string() })?;
     let (mut out, mut unreadable) = (Vec::new(), 0usize);
     for row in rows {
-        let json = row.map_err(|e| format!("履歴を読み取れません: {e}"))?;
+        let json = row.map_err(|e| StoreError::ReadHistory { cause: e.to_string() })?;
         match serde_json::from_str::<ReviewRecord>(&json) {
             Ok(r) => out.push(r),
             Err(_) => unreadable += 1,
@@ -361,10 +429,10 @@ pub fn try_load_all(dir: &Path) -> Result<(Vec<ReviewRecord>, usize), String> {
 /// トークン使用量の集計用。`since_ms` 以降だけを、**列だけ**から読む（記録の JSON 全体は、読まない）。
 /// 履歴が増えても、重くならない。失敗した実行と、指摘が読めなかった実行は、列では区別できないので
 /// （`ok` 列は、どちらも 0）、その少数の行だけ、記録の JSON を読んで見分ける。JSON が読めない行は、数に入れず、件数を返す。
-pub fn usage_rows(dir: &Path, since_ms: Option<u64>) -> Result<(Vec<crate::usage::Slim>, usize), String> {
+pub fn usage_rows(dir: &Path, since_ms: Option<u64>) -> Result<(Vec<crate::usage::Slim>, usize), StoreError> {
     use crate::provider::Usage;
     let conn = db::open(dir)?;
-    let w = |e: rusqlite::Error| format!("履歴を読み取れません: {e}");
+    let w = |e: rusqlite::Error| StoreError::ReadHistory { cause: e.to_string() };
     let since = since_ms.map(|s| s.min(i64::MAX as u64) as i64);
     let mut stmt = conn
         .prepare(
@@ -419,12 +487,12 @@ pub fn get(dir: &Path, id: &str) -> Option<ReviewRecord> {
 /// 1 件のレビュー。`get` と違い、**読めなかったことと、無いことを、区別する**。
 /// 無ければ `Ok(None)`。データベースを開けない・読み取りに失敗・記録が壊れている（JSON が読めない）ときは、`Err`（原因つき）。
 /// 原因を失わせたくないとき（渡す・報告する、など）は、こちらを使う。
-pub fn try_get(dir: &Path, id: &str) -> Result<Option<ReviewRecord>, String> {
+pub fn try_get(dir: &Path, id: &str) -> Result<Option<ReviewRecord>, StoreError> {
     let conn = db::open(dir)?;
     match conn.query_row("SELECT record FROM reviews WHERE id = ?1", [id], |r| r.get::<_, String>(0)) {
-        Ok(json) => serde_json::from_str::<ReviewRecord>(&json).map(Some).map_err(|e| format!("レビューの記録を読めません（{id}）: {e}")),
+        Ok(json) => serde_json::from_str::<ReviewRecord>(&json).map(Some).map_err(|e| StoreError::RecordUnreadable { id: id.to_string(), cause: e.to_string() }),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(e) => Err(format!("レビューを読み取れません（{id}）: {e}")),
+        Err(e) => Err(StoreError::ReviewUnreadable { id: id.to_string(), cause: e.to_string() }),
     }
 }
 
@@ -448,14 +516,14 @@ pub fn recent_ok(dir: &Path, repo: &str, recipe_id: &str, limit: usize) -> Vec<R
 ///
 /// 記録の全文は解析しない（`record` は、送った差分と応答の全文を含む大きな JSON）。まず列だけで「最新の 1 件」と「観点ごとの最新の 1 件」を決め、
 /// HEAD は、その行（観点の数だけ）からだけ取り出す。履歴が何件あっても、上限で切らない（古い観点の判定が欠けない）。
-pub fn last_review(dir: &Path, repo: &str) -> Result<Option<crate::snapshot::LastReview>, String> {
+pub fn last_review(dir: &Path, repo: &str) -> Result<Option<crate::snapshot::LastReview>, StoreError> {
     last_review_filtered(dir, repo, false)
 }
 
 /// フック除外オプションつきの `last_review`。`exclude_hooks = true` の場合、フック実行（`trigger == "hook"`）を除外する。
-pub fn last_review_filtered(dir: &Path, repo: &str, exclude_hooks: bool) -> Result<Option<crate::snapshot::LastReview>, String> {
+pub fn last_review_filtered(dir: &Path, repo: &str, exclude_hooks: bool) -> Result<Option<crate::snapshot::LastReview>, StoreError> {
     let conn = db::open(dir)?;
-    let w = |e: rusqlite::Error| format!("履歴の記録を読めません: {e}");
+    let w = |e: rusqlite::Error| StoreError::ReadHistoryRecord { cause: e.to_string() };
     let sql = if exclude_hooks {
         "SELECT recipe_id, created_at, json_extract(record, '$.snapshot.head') \
          FROM reviews \
@@ -503,9 +571,9 @@ pub fn last_review_filtered(dir: &Path, repo: &str, exclude_hooks: bool) -> Resu
 }
 
 /// 履歴（reviews 表）から、フォルダ名が `name` と一致し、かつローカルに実在する Git リポジトリのパスを検索する。
-pub fn find_repos_by_name(dir: &Path, name: &str) -> Result<Vec<String>, String> {
+pub fn find_repos_by_name(dir: &Path, name: &str) -> Result<Vec<String>, StoreError> {
     let conn = db::open(dir)?;
-    let w = |e: rusqlite::Error| format!("履歴を読めません: {e}");
+    let w = |e: rusqlite::Error| StoreError::ReadHistoryShort { cause: e.to_string() };
     let mut stmt = conn.prepare("SELECT DISTINCT repo FROM reviews").map_err(w)?;
     let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(w)?;
 
@@ -671,19 +739,19 @@ fn triage_counts_for(conn: &Connection, ids: &[String]) -> Result<std::collectio
 /// 指定したレビューの、指摘の件数と、仕分けの件数だけ（履歴の一覧を、作り直さない軽い版。指定した id だけを集計する）。
 /// まとめて実行のあとの帯を、報告・仕分けの進みに合わせて、自動で更新するため。無い id は、返さない（失敗とは、区別する）。
 /// **読み取りに失敗したら、`Err`**（空の一覧に見せない）。
-pub fn counts_for(dir: &Path, ids: &[String]) -> Result<Vec<(String, usize, TriageCounts)>, String> {
+pub fn counts_for(dir: &Path, ids: &[String]) -> Result<Vec<(String, usize, TriageCounts)>, StoreError> {
     let conn = db::open(dir)?;
-    let by_review = triage_counts_for(&conn, ids).map_err(|e| format!("仕分けを数えられません: {e}"))?;
+    let by_review = triage_counts_for(&conn, ids).map_err(|e| StoreError::CountTriage { cause: e.to_string() })?;
     // 指摘の件数は、1 回（400 件ずつ）の問い合わせでまとめて取る（レビューごとに、1 件ずつ問い合わせない）
     let mut findings_of: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for chunk in ids.chunks(400) {
         let marks = vec!["?"; chunk.len()].join(",");
-        let mut stmt = conn.prepare(&format!("SELECT id, findings_count FROM reviews WHERE id IN ({marks})")).map_err(|e| format!("履歴を読めません: {e}"))?;
+        let mut stmt = conn.prepare(&format!("SELECT id, findings_count FROM reviews WHERE id IN ({marks})")).map_err(|e| StoreError::ReadHistoryShort { cause: e.to_string() })?;
         let rows = stmt
             .query_map(rusqlite::params_from_iter(chunk.iter()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as usize)))
-            .map_err(|e| format!("履歴を読めません: {e}"))?;
+            .map_err(|e| StoreError::ReadHistoryShort { cause: e.to_string() })?;
         for row in rows {
-            let (id, n) = row.map_err(|e| format!("履歴を読めません: {e}"))?;
+            let (id, n) = row.map_err(|e| StoreError::ReadHistoryShort { cause: e.to_string() })?;
             findings_of.insert(id, n);
         }
     }
@@ -754,29 +822,29 @@ pub fn summaries_in(dir: &Path, repo: Option<&str>, limit: usize) -> Vec<ReviewS
 
 /// このリポジトリ（記録に残っている根のパス）の、「未」の指摘の合計。履歴の各行の「未」（`TriageCounts::open`）を足したもの
 /// （未仕分け ＋ 対応中。待ち・無視・済みは、入れない）。仕分けの読み取りに失敗したら、エラー（0 件に見せない）。
-pub fn open_count(conn: &Connection, repo: &str) -> Result<usize, String> {
+pub fn open_count(conn: &Connection, repo: &str) -> Result<usize, StoreError> {
     Ok(open_counts(conn, &[repo.to_string()])?.get(repo).copied().unwrap_or(0))
 }
 
 /// 複数のリポジトリの「未」の合計を、まとめて数える（リポジトリごとに問い合わせを出さない）。返す表は、渡したすべての根のパスを持つ
 /// （履歴が無ければ 0）。1 つだけのときは、そのリポジトリの仕分けだけを集計し、複数のときは、全体を 1 回で集計する。
 /// 仕分けの読み取りに失敗したら、エラー（0 件に見せない）。
-pub fn open_counts(conn: &Connection, repos: &[String]) -> Result<std::collections::HashMap<String, usize>, String> {
+pub fn open_counts(conn: &Connection, repos: &[String]) -> Result<std::collections::HashMap<String, usize>, StoreError> {
     let mut out: std::collections::HashMap<String, usize> = repos.iter().map(|r| (r.clone(), 0)).collect();
     if repos.is_empty() {
         return Ok(out);
     }
     let only = (repos.len() == 1).then(|| repos[0].as_str());
-    let by_review = triage_counts(conn, only).map_err(|e| format!("仕分けを数えられません: {e}"))?;
+    let by_review = triage_counts(conn, only).map_err(|e| StoreError::CountTriage { cause: e.to_string() })?;
     let marks = vec!["?"; repos.len()].join(",");
     let mut stmt = conn
         .prepare(&format!("SELECT id, repo, findings_count FROM reviews WHERE repo IN ({marks})"))
-        .map_err(|e| format!("履歴を読めません: {e}"))?;
+        .map_err(|e| StoreError::ReadHistoryShort { cause: e.to_string() })?;
     let rows = stmt
         .query_map(rusqlite::params_from_iter(repos.iter()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?.max(0) as usize)))
-        .map_err(|e| format!("履歴を読めません: {e}"))?;
+        .map_err(|e| StoreError::ReadHistoryShort { cause: e.to_string() })?;
     for row in rows {
-        let (id, repo, findings) = row.map_err(|e| format!("履歴を読めません: {e}"))?;
+        let (id, repo, findings) = row.map_err(|e| StoreError::ReadHistoryShort { cause: e.to_string() })?;
         // リポジトリの「未」の数字は、「手が付いていない」＋「判断待ち」（どちらも、あなたの手が要る）
         let (wait, dismiss, done, _pending) = by_review.get(&id).copied().unwrap_or((0, 0, 0, 0));
         *out.entry(repo).or_insert(0) += findings.saturating_sub(wait + dismiss + done);
@@ -786,18 +854,18 @@ pub fn open_counts(conn: &Connection, repos: &[String]) -> Result<std::collectio
 
 /// 履歴のレビューを、選んだ分だけ消す。**元に戻せない。** そのレビューに紐づく、仕分け・仕分けの履歴・エージェントの申告・対応メモ・
 /// 「CLI に渡した」記録も、同じトランザクションで消す（途中で失敗したら、何も消えない）。消した件数を返す（無い ID は、数えない）。
-pub fn delete_reviews(dir: &Path, ids: &[String]) -> Result<usize, String> {
+pub fn delete_reviews(dir: &Path, ids: &[String]) -> Result<usize, StoreError> {
     let conn = db::open(dir)?;
-    let tx = conn.unchecked_transaction().map_err(|e| format!("削除を始められません: {e}"))?;
+    let tx = conn.unchecked_transaction().map_err(|e| StoreError::DeleteBegin { cause: e.to_string() })?;
     let mut removed = 0;
     for id in ids {
         for table in ["triage", "triage_log", "agent_report", "finding_note"] {
-            tx.execute(&format!("DELETE FROM {table} WHERE review_id = ?1"), params![id]).map_err(|e| format!("{table} を消せません: {e}"))?;
+            tx.execute(&format!("DELETE FROM {table} WHERE review_id = ?1"), params![id]).map_err(|e| StoreError::DeleteTable { table: table.to_string(), cause: e.to_string() })?;
         }
-        tx.execute("DELETE FROM meta WHERE key = ?1", params![crate::handoff_api::key(id)]).map_err(|e| format!("渡した記録を消せません: {e}"))?;
-        removed += tx.execute("DELETE FROM reviews WHERE id = ?1", params![id]).map_err(|e| format!("履歴を消せません: {e}"))?;
+        tx.execute("DELETE FROM meta WHERE key = ?1", params![crate::handoff_api::key(id)]).map_err(|e| StoreError::DeleteHandoffMark { cause: e.to_string() })?;
+        removed += tx.execute("DELETE FROM reviews WHERE id = ?1", params![id]).map_err(|e| StoreError::DeleteReview { cause: e.to_string() })?;
     }
-    tx.commit().map_err(|e| format!("削除を確定できません: {e}"))?;
+    tx.commit().map_err(|e| StoreError::DeleteCommit { cause: e.to_string() })?;
     Ok(removed)
 }
 
@@ -957,7 +1025,7 @@ mod tests {
             .unwrap();
         // 最新の記録が壊れている: 古い良い記録を「前回」にせず、読めなかったことを返す
         let e = last_review(&d, "/r").unwrap_err();
-        assert!(e.contains("履歴の記録を読めません"), "{e}");
+        assert!(e.message(Lang::Ja).contains("履歴の記録を読めません"), "{e:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1043,8 +1111,8 @@ mod tests {
         for since in [None, Some(0), Some(125), Some(1_000)] {
             let (rows, unreadable) = usage_rows(&d, since).unwrap();
             assert_eq!(unreadable, 0);
-            let fast = crate::usage::summarize_slim(&rows, since);
-            let full = crate::usage::summarize(&all, since);
+            let fast = crate::usage::summarize_slim(&rows, since, crate::i18n::Lang::Ja);
+            let full = crate::usage::summarize(&all, since, crate::i18n::Lang::Ja);
             assert_eq!(json(&fast), json(&full), "since={since:?}");
         }
         // 期間の絞りは、SQL で行う（絞った外の記録は、そもそも、行として来ない）
@@ -1174,7 +1242,7 @@ mod tests {
 
         db::open(&dir).unwrap().execute("UPDATE reviews SET record = 'これは壊れたJSON' WHERE id = 'ok'", []).unwrap();
         let e = try_get(&dir, "ok").unwrap_err();
-        assert!(e.contains("読めません") && e.contains("ok"), "壊れていれば、エラー（無いことにしない）: {e}");
+        assert!(e.message(Lang::Ja).contains("読めません") && e.message(Lang::Ja).contains("ok"), "壊れていれば、エラー（無いことにしない）: {e:?}");
         assert_eq!(get(&dir, "ok").map(|r| r.id), None, "従来の get は、同じ状態を『無い』と見せる（だから、try_get がある）");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1574,7 +1642,7 @@ mod tests {
         conn.execute("CREATE TABLE triage (review_id TEXT NOT NULL)", []).unwrap();
         drop(conn);
         let err = counts_for(&d, &["r1".into()]).unwrap_err();
-        assert!(err.contains("仕分けを数えられません"), "{err}");
+        assert!(err.message(Lang::Ja).contains("仕分けを数えられません"), "{err:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1708,7 +1776,7 @@ mod tests {
         assert_eq!(open_count(&conn, "/r").unwrap(), 3);
         conn.execute_batch("DROP TABLE triage; CREATE TABLE triage (x INTEGER);").unwrap();
         let err = open_count(&conn, "/r").unwrap_err();
-        assert!(err.contains("仕分けを数えられません"), "0 件に見せず、理由つきのエラーにする: {err}");
+        assert!(err.message(Lang::Ja).contains("仕分けを数えられません"), "0 件に見せず、理由つきのエラーにする: {err:?}");
         drop(conn);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1900,12 +1968,12 @@ mod tests {
         let mut r = numbered("x", 1, "/r", "bugs");
         r.created_at = u64::MAX;
         let err = append_numbered(&d, &mut r).unwrap_err();
-        assert!(err.contains("作成時刻"), "{err}");
+        assert!(err.message(Lang::Ja).contains("作成時刻"), "{err:?}");
         assert_eq!(r.seq, None);
         let mut r2 = numbered("y", 1, "/r", "bugs");
         r2.created_at = i64::MAX as u64; // SQLite の date() が NULL を返す範囲
         let err = append_numbered(&d, &mut r2).unwrap_err();
-        assert!(err.contains("日付を決められません"), "{err}");
+        assert!(err.message(Lang::Ja).contains("日付を決められません"), "{err:?}");
         assert_eq!(summaries_in(&d, None, 10).len(), 0, "何も保存しない");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1951,5 +2019,104 @@ mod tests {
         assert!(json_hook.contains("\"trigger\":\"hook\""));
         let parsed_hook: ReviewRecord = serde_json::from_str(&json_hook).unwrap();
         assert_eq!(parsed_hook.trigger.as_deref(), Some("hook"));
+    }
+
+    // ── StoreError: 言語の検査 ──
+
+    fn every_store_error() -> Vec<StoreError> {
+        vec![
+            StoreError::WriteHistory { cause: "x-cause".into() },
+            StoreError::WriteHistoryRange { created_at: 7 },
+            StoreError::WriteHistoryNoDate { created: 7 },
+            StoreError::SeqTooBig,
+            StoreError::ReadHistory { cause: "x-cause".into() },
+            StoreError::RecordUnreadable { id: "x-id".into(), cause: "x-cause".into() },
+            StoreError::ReviewUnreadable { id: "x-id".into(), cause: "x-cause".into() },
+            StoreError::ReadHistoryRecord { cause: "x-cause".into() },
+            StoreError::ReadHistoryShort { cause: "x-cause".into() },
+            StoreError::CountTriage { cause: "x-cause".into() },
+            StoreError::DeleteBegin { cause: "x-cause".into() },
+            StoreError::DeleteTable { table: "x-table".into(), cause: "x-cause".into() },
+            StoreError::DeleteHandoffMark { cause: "x-cause".into() },
+            StoreError::DeleteReview { cause: "x-cause".into() },
+            StoreError::DeleteCommit { cause: "x-cause".into() },
+        ]
+    }
+
+    /// 種類ごとの番号。**ワイルドカードを置かない**ので、種類を足すと、ここがコンパイルできなくなる（`Db`・`Other` は一覧に入れない）。
+    fn store_kind(e: &StoreError) -> usize {
+        match e {
+            StoreError::WriteHistory { .. } => 0,
+            StoreError::WriteHistoryRange { .. } => 1,
+            StoreError::WriteHistoryNoDate { .. } => 2,
+            StoreError::SeqTooBig => 3,
+            StoreError::ReadHistory { .. } => 4,
+            StoreError::RecordUnreadable { .. } => 5,
+            StoreError::ReviewUnreadable { .. } => 6,
+            StoreError::ReadHistoryRecord { .. } => 7,
+            StoreError::ReadHistoryShort { .. } => 8,
+            StoreError::CountTriage { .. } => 9,
+            StoreError::DeleteBegin { .. } => 10,
+            StoreError::DeleteTable { .. } => 11,
+            StoreError::DeleteHandoffMark { .. } => 12,
+            StoreError::DeleteReview { .. } => 13,
+            StoreError::DeleteCommit { .. } => 14,
+            StoreError::Db(_) => 15,
+            StoreError::Other(_) => 16,
+        }
+    }
+
+    fn has_japanese(s: &str) -> bool {
+        s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn the_list_of_every_store_error_covers_every_kind() {
+        let mut ids: Vec<usize> = every_store_error().iter().map(store_kind).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (0..15).collect::<Vec<_>>(), "`every_store_error()` に、足し忘れ・重複があります");
+    }
+
+    #[test]
+    fn every_store_error_in_english_has_no_japanese_and_no_leftover_placeholder() {
+        for e in every_store_error() {
+            let en = e.message(Lang::En);
+            assert!(!has_japanese(&en), "{e:?} => {en}");
+            assert!(!en.contains('{') && !en.contains('}'), "{e:?} => {en}");
+            assert!(!en.trim().is_empty(), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn every_store_error_in_japanese_has_japanese_and_no_leftover_placeholder() {
+        for e in every_store_error() {
+            let ja = e.message(Lang::Ja);
+            assert!(has_japanese(&ja), "{e:?} => {ja}");
+            assert!(!ja.contains('{') && !ja.contains('}'), "{e:?} => {ja}");
+        }
+    }
+
+    #[test]
+    fn japanese_messages_are_unchanged_from_before_the_conversion() {
+        let ja = |e: StoreError| e.message(Lang::Ja);
+        assert_eq!(ja(StoreError::WriteHistory { cause: "c".into() }), "履歴に書けない: c");
+        assert_eq!(ja(StoreError::WriteHistoryRange { created_at: 7 }), "履歴に書けない: 作成時刻が範囲外です（7）");
+        assert_eq!(ja(StoreError::WriteHistoryNoDate { created: 7 }), "履歴に書けない: 作成時刻（7）から日付を決められません");
+        assert_eq!(ja(StoreError::SeqTooBig), "連番が大きすぎます");
+        assert_eq!(ja(StoreError::ReadHistory { cause: "c".into() }), "履歴を読み取れません: c");
+        assert_eq!(ja(StoreError::ReadHistoryShort { cause: "c".into() }), "履歴を読めません: c");
+        assert_eq!(ja(StoreError::ReadHistoryRecord { cause: "c".into() }), "履歴の記録を読めません: c");
+        assert_eq!(ja(StoreError::RecordUnreadable { id: "i".into(), cause: "c".into() }), "レビューの記録を読めません（i）: c");
+        assert_eq!(ja(StoreError::ReviewUnreadable { id: "i".into(), cause: "c".into() }), "レビューを読み取れません（i）: c");
+        assert_eq!(ja(StoreError::CountTriage { cause: "c".into() }), "仕分けを数えられません: c");
+        assert_eq!(ja(StoreError::DeleteTable { table: "triage".into(), cause: "c".into() }), "triage を消せません: c");
+        assert_eq!(ja(StoreError::DeleteCommit { cause: "c".into() }), "削除を確定できません: c");
+    }
+
+    #[test]
+    fn a_db_failure_inside_a_store_error_follows_the_language() {
+        let e = StoreError::Db(crate::db::DbError::NewerSchema { version: 9, supported: 4 });
+        assert!(!has_japanese(&e.message(Lang::En)));
+        assert!(has_japanese(&e.message(Lang::Ja)));
     }
 }

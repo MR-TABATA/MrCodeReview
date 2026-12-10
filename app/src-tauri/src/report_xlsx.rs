@@ -14,48 +14,46 @@ use std::path::Path;
 /// 1 つのセルに入る文字数の上限は 32,767。余裕を見て切る。
 const CELL_MAX: usize = 30_000;
 
-fn cap(s: &str) -> String {
+fn cap(s: &str, cut: &str) -> String {
     if s.chars().count() <= CELL_MAX {
         s.to_string()
     } else {
         let mut t: String = s.chars().take(CELL_MAX).collect();
-        t.push_str("…（長いので、ここで切りました）");
+        t.push_str(cut);
         t
     }
-}
-
-fn err(e: XlsxError) -> String {
-    format!("Excel のファイルを作れません: {e}")
 }
 
 struct Sheet<'a> {
     ws: &'a mut Worksheet,
     body: Format,
     row: u32,
+    /// 長すぎるセルを切ったときに足す注記（言語別）
+    cut: &'static str,
 }
 
 impl<'a> Sheet<'a> {
-    fn new(ws: &'a mut Worksheet, name: &str, headers: &[(&str, f64)]) -> Result<Sheet<'a>, String> {
+    fn new(ws: &'a mut Worksheet, name: &str, headers: &[(&str, f64)], cut: &'static str) -> Result<Sheet<'a>, XlsxError> {
         let head = Format::new().set_bold().set_background_color(Color::RGB(0xE8ECF4)).set_text_wrap().set_align(FormatAlign::Top).set_border_bottom(rust_xlsxwriter::FormatBorder::Thin);
         let body = Format::new().set_text_wrap().set_align(FormatAlign::Top);
-        ws.set_name(name).map_err(err)?;
+        ws.set_name(name)?;
         for (c, (h, w)) in headers.iter().enumerate() {
-            ws.write_string_with_format(0, c as u16, *h, &head).map_err(err)?;
-            ws.set_column_width(c as u16, *w).map_err(err)?;
+            ws.write_string_with_format(0, c as u16, *h, &head)?;
+            ws.set_column_width(c as u16, *w)?;
         }
         if !headers.is_empty() {
-            ws.set_freeze_panes(1, 0).map_err(err)?;
+            ws.set_freeze_panes(1, 0)?;
         }
-        Ok(Sheet { ws, body, row: 1 })
+        Ok(Sheet { ws, body, row: 1, cut })
     }
 
-    fn text(&mut self, col: u16, s: &str) -> Result<(), String> {
-        self.ws.write_string_with_format(self.row, col, cap(s), &self.body).map_err(err)?;
+    fn text(&mut self, col: u16, s: &str) -> Result<(), XlsxError> {
+        self.ws.write_string_with_format(self.row, col, cap(s, self.cut), &self.body)?;
         Ok(())
     }
 
-    fn num(&mut self, col: u16, n: u64) -> Result<(), String> {
-        self.ws.write_number_with_format(self.row, col, n as f64, &self.body).map_err(err)?;
+    fn num(&mut self, col: u16, n: u64) -> Result<(), XlsxError> {
+        self.ws.write_number_with_format(self.row, col, n as f64, &self.body)?;
         Ok(())
     }
 
@@ -64,9 +62,9 @@ impl<'a> Sheet<'a> {
     }
 
     /// フィルターを付ける（データがあるときだけ）。
-    fn finish(&mut self, last_col: u16) -> Result<(), String> {
+    fn finish(&mut self, last_col: u16) -> Result<(), XlsxError> {
         if self.row > 1 {
-            self.ws.autofilter(0, 0, self.row - 1, last_col).map_err(err)?;
+            self.ws.autofilter(0, 0, self.row - 1, last_col)?;
         }
         Ok(())
     }
@@ -74,6 +72,10 @@ impl<'a> Sheet<'a> {
 
 pub fn write(r: &Report, path: &Path) -> Result<(), String> {
     let lang = crate::i18n::Lang::from_code(&r.lang).unwrap_or_default();
+    write_in(r, path, lang).map_err(|e| crate::i18n::fill(lang.texts().misc.xlsx_fail, &[("e", &e.to_string())]))
+}
+
+fn write_in(r: &Report, path: &Path, lang: crate::i18n::Lang) -> Result<(), XlsxError> {
     let t = lang.texts();
     let tz = r.tz_offset_min;
     let mut wb = Workbook::new();
@@ -81,7 +83,7 @@ pub fn write(r: &Report, path: &Path) -> Result<(), String> {
     // ── 概要 ──
     {
         let ws = wb.add_worksheet();
-        let mut s = Sheet::new(ws, t.xlsx_sheet_summary, t.xlsx_summary_headers)?;
+        let mut s = Sheet::new(ws, t.xlsx_sheet_summary, t.xlsx_summary_headers, t.misc.xlsx_cut)?;
         for (k, v) in report::summary_lines(r) {
             s.text(0, &k)?;
             s.text(1, &v)?;
@@ -99,7 +101,7 @@ pub fn write(r: &Report, path: &Path) -> Result<(), String> {
         }
         headers.push(t.xlsx_review_notes_header);
         let ws = wb.add_worksheet();
-        let mut s = Sheet::new(ws, t.xlsx_sheet_reviews, &headers)?;
+        let mut s = Sheet::new(ws, t.xlsx_sheet_reviews, &headers, t.misc.xlsx_cut)?;
         for v in &r.reviews {
             let (fix, wait, dismiss, new, done) = v.counts();
             let mut c: u16 = 0;
@@ -117,7 +119,7 @@ pub fn write(r: &Report, path: &Path) -> Result<(), String> {
             c += 1;
             s.text(c, report::result_label_for(v, lang))?;
             c += 1;
-            s.ws.write_number_with_format(s.row, c, (v.duration_ms as f64 / 100.0).round() / 10.0, &s.body).map_err(err)?;
+            s.ws.write_number_with_format(s.row, c, (v.duration_ms as f64 / 100.0).round() / 10.0, &s.body)?;
             c += 1;
             for n in [v.findings.len(), fix, wait, dismiss, new, done] {
                 s.num(c, n as u64)?;
@@ -161,7 +163,7 @@ pub fn write(r: &Report, path: &Path) -> Result<(), String> {
         }
         headers.extend_from_slice(t.xlsx_finding_headers_tail);
         let ws = wb.add_worksheet();
-        let mut s = Sheet::new(ws, t.xlsx_sheet_findings, &headers)?;
+        let mut s = Sheet::new(ws, t.xlsx_sheet_findings, &headers, t.misc.xlsx_cut)?;
         for v in &r.reviews {
             for f in &v.findings {
                 let mut c: u16 = 0;
@@ -232,7 +234,7 @@ pub fn write(r: &Report, path: &Path) -> Result<(), String> {
     // ── 仕分けの履歴 ──
     if r.include_log {
         let ws = wb.add_worksheet();
-        let mut s = Sheet::new(ws, t.xlsx_sheet_history, t.xlsx_history_headers)?;
+        let mut s = Sheet::new(ws, t.xlsx_sheet_history, t.xlsx_history_headers, t.misc.xlsx_cut)?;
         for v in &r.reviews {
             for f in &v.findings {
                 for l in &f.log {
@@ -252,29 +254,30 @@ pub fn write(r: &Report, path: &Path) -> Result<(), String> {
         s.finish(8)?;
     }
 
-    wb.save(path).map_err(err)
+    wb.save(path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    const CUT: &str = "…（長いので、ここで切りました）";
 
     #[test]
     fn a_cell_at_the_limit_is_kept_whole_and_one_over_is_cut_with_a_note() {
         let at = "a".repeat(CELL_MAX);
-        assert_eq!(cap(&at), at, "上限ちょうどは、そのまま");
+        assert_eq!(cap(&at, CUT), at, "上限ちょうどは、そのまま");
         let over = "a".repeat(CELL_MAX + 1);
-        let cut = cap(&over);
-        assert!(cut.starts_with(&"a".repeat(CELL_MAX)) && cut.ends_with("（長いので、ここで切りました）"));
+        let cut = cap(&over, CUT);
+        assert!(cut.starts_with(&"a".repeat(CELL_MAX)) && cut.ends_with(CUT));
         assert!(cut.chars().count() < 32_767, "Excel のセルの上限（32,767 文字）に収まる: {}", cut.chars().count());
     }
 
     #[test]
     fn the_limit_counts_characters_not_bytes_so_japanese_text_is_not_cut_early_or_mid_character() {
         let jp = "あ".repeat(CELL_MAX); // 90,000 バイトだが、30,000 文字
-        assert_eq!(cap(&jp), jp, "文字数で数える（バイト数なら、切られてしまう）");
+        assert_eq!(cap(&jp, CUT), jp, "文字数で数える（バイト数なら、切られてしまう）");
         let long = "あ".repeat(CELL_MAX + 5);
-        let cut = cap(&long);
+        let cut = cap(&long, CUT);
         assert!(cut.starts_with(&"あ".repeat(CELL_MAX)), "文字の途中では切らない");
         assert!(cut.chars().count() < 32_767);
     }
@@ -287,7 +290,7 @@ mod tests {
         let mut wb = Workbook::new();
         {
             let ws = wb.add_worksheet();
-            let mut sheet = Sheet::new(ws, "長い", &[("内容", 20.0)]).unwrap();
+            let mut sheet = Sheet::new(ws, "長い", &[("内容", 20.0)], "…").unwrap();
             sheet.text(0, &"x".repeat(CELL_MAX * 2)).unwrap();
         }
         let out = d.join("long.xlsx");
