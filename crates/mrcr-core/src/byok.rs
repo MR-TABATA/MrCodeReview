@@ -218,3 +218,112 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 }
+
+#[cfg(test)]
+mod message_tests {
+    use super::*;
+    use crate::i18n::Lang;
+
+    /// 全種類の見本。新しい種類を足すと、下の `every_variant_has_a_sample` がコンパイルできなくなり、ここへの追加を忘れない。
+    fn samples() -> Vec<ByokError> {
+        vec![
+            ByokError::ModelLen,
+            ByokError::ModelChars,
+            ByokError::TokensRange { lo: 7, hi: 9 },
+            ByokError::ReadFile { path: "<path>".to_string(), cause: "<cause>".to_string() },
+            ByokError::BadFile { path: "<path>".to_string(), cause: "<cause>".to_string() },
+            ByokError::InFile { path: "<path>".to_string(), inner: Box::new(ByokError::ModelLen) },
+            ByokError::Mkdir { cause: "<cause>".to_string() },
+            ByokError::Serialize { cause: "<cause>".to_string() },
+            ByokError::Write { cause: "<cause>".to_string() },
+            ByokError::Replace { cause: "<cause>".to_string() },
+        ]
+    }
+
+    #[allow(dead_code)]
+    fn every_variant_has_a_sample(e: &ByokError) {
+        match e {
+            ByokError::ModelLen => (),
+            ByokError::ModelChars => (),
+            ByokError::TokensRange { .. } => (),
+            ByokError::ReadFile { .. } => (),
+            ByokError::BadFile { .. } => (),
+            ByokError::InFile { .. } => (),
+            ByokError::Mkdir { .. } => (),
+            ByokError::Serialize { .. } => (),
+            ByokError::Write { .. } => (),
+            ByokError::Replace { .. } => (),
+        }
+    }
+
+    fn has_japanese(s: &str) -> bool {
+        s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn samples_cover_every_variant_once() {
+        assert_eq!(samples().len(), 10);
+        let kinds: std::collections::HashSet<_> = samples().iter().map(std::mem::discriminant).collect();
+        assert_eq!(kinds.len(), 10, "見本が、全種類を 1 つずつ含む");
+    }
+
+    #[test]
+    fn every_error_in_english_has_no_japanese_or_leftover_braces_and_shows_its_values() {
+        for e in samples() {
+            let m = e.message(Lang::En);
+            assert!(!has_japanese(&m), "{e:?}: 英語に日本語が混ざっています: {m}");
+            assert!(!m.contains('{') && !m.contains('}'), "{e:?}: 埋め忘れ: {m}");
+            assert!(!m.trim().is_empty(), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn every_error_in_japanese_matches_the_pinned_text() {
+        let expected: &[&str] = &[
+        "モデル名は、1〜100 文字で書いてください",
+        "モデル名に使えない文字（空白・日本語・記号など）が入っています。英数字と - . _ : だけです",
+        "最大出力トークンは、7〜9 の範囲で指定してください（初期値: 8192）",
+        "<path> を読めません: <cause>",
+        "<path> が正しくありません: <cause>",
+        "<path>: モデル名は、1〜100 文字で書いてください",
+        "保存先を作れません: <cause>",
+        "<cause>",
+        "書けません: <cause>",
+        "保存できません: <cause>",
+        ];
+        let got: Vec<String> = samples().iter().map(|e| e.message(Lang::Ja)).collect();
+        assert_eq!(got.len(), expected.len());
+        for (g, x) in got.iter().zip(expected) {
+            assert_eq!(g, x);
+            assert!(!g.contains('{') && !g.contains('}'), "埋め忘れ: {g}");
+        }
+    }
+
+    #[test]
+    fn values_given_to_an_error_appear_in_its_message_in_both_languages() {
+        for e in samples() {
+            for lang in [Lang::Ja, Lang::En] {
+                let m = e.message(lang);
+                for tag in m_tags(&format!("{e:?}")) {
+                    assert!(m.contains(&tag), "{e:?} ({lang:?}): {tag} が文に無い: {m}");
+                }
+            }
+        }
+    }
+
+    /// デバッグ表示から、見本が入れた値（`<name>` と数）を拾う。
+    fn m_tags(dbg: &str) -> Vec<String> {
+        let mut v = Vec::new();
+        let mut rest = dbg;
+        while let Some(i) = rest.find("\"<") {
+            let after = &rest[i + 1..];
+            if let Some(j) = after.find(">\"") {
+                v.push(after[..=j].to_string());
+                rest = &after[j + 2..];
+            } else {
+                break;
+            }
+        }
+        v
+    }
+}

@@ -1145,6 +1145,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    fn has_japanese(s: &str) -> bool {
+        s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn an_unreadable_database_stops_the_report_in_the_run_language_english_without_japanese() {
+        let d = scratch("unreadable-file-lang");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("mrcodereview.sqlite3"), b"this is not a sqlite database, just some bytes").unwrap();
+        let en = build(&d, &Options { lang: Some("en".into()), ..opts() }, "MrCodeReview", "0.0.1").unwrap_err();
+        assert!(en.starts_with("Could not read the records the report is built from. The output was stopped ("), "{en}");
+        assert!(!has_japanese(&en), "英語の失敗に日本語が混ざっている（原因の文も、型になっている経路）: {en}");
+        let ja = build(&d, &Options { lang: Some("ja".into()), ..opts() }, "MrCodeReview", "0.0.1").unwrap_err();
+        assert!(ja.starts_with("レポートの元になる記録を読み取れませんでした。出力を止めました（"), "{ja}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 仕分け・メモ・報告の表が壊れたとき、外側の文は、実行の言語になる。**原因の文は、エージェント向け（`handoff`）の読み取りと
+    /// 共有していて日本語のまま**（既知の残り。ここで、残りの形を固定する）。
+    #[test]
+    fn a_broken_table_in_english_has_an_english_outer_message_and_a_japanese_cause_which_is_a_known_leftover() {
+        for table in ["finding_note", "triage"] {
+            let d = scratch(&format!("broken-{table}-en"));
+            seed(&d);
+            break_table(&d, table);
+            let e = build(&d, &Options { lang: Some("en".into()), ..opts() }, "MrCodeReview", "0.0.1").unwrap_err();
+            assert!(e.starts_with("Could not read the records the report is built from. The output was stopped (Cannot read the record of review "), "{table}: {e}");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
     #[test]
     fn failing_to_read_triage_notes_or_the_log_stops_the_report_with_the_reason_not_a_misleading_content() {
         for (table, want) in [("finding_note", "対応メモ・対応済みの印を読み取れません"), ("triage", "仕分けを読み取れません"), ("triage_log", "出力を止めました")] {

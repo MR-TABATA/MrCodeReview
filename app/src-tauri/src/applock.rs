@@ -24,7 +24,7 @@ pub fn tell_already_running_and_exit(lang: Lang) -> ! {
         {
             // 案内の表示に失敗しても、標準エラー出力に残っている。どのみち、ここで終了する。
             if let Err(e) = std::process::Command::new("osascript").arg("-e").arg(alert_script(lang)).status() {
-                eprintln!("could not show the notice / 案内を表示できませんでした: {e}"); // 開発者向けの診断
+                eprintln!("案内を表示できませんでした: {e}"); // 開発者向けの診断（元の文のまま）
             }
         }
     })

@@ -1596,3 +1596,199 @@ mod tests {
         assert_eq!(last.code, 0);
     }
 }
+
+#[cfg(test)]
+mod message_tests {
+    use super::*;
+    use crate::i18n::Lang;
+
+    /// 全種類の見本。新しい種類を足すと、下の `every_variant_has_a_sample` がコンパイルできなくなり、ここへの追加を忘れない。
+    fn samples() -> Vec<HookError> {
+        vec![
+            HookError::ReadConfig { path: "<path>".to_string(), cause: "<cause>".to_string() },
+            HookError::BadConfig { path: "<path>".to_string(), cause: "<cause>".to_string() },
+            HookError::MkdirData { path: "<path>".to_string(), cause: "<cause>".to_string() },
+            HookError::SerializeConfig { cause: "<cause>".to_string() },
+            HookError::WriteConfig { path: "<path>".to_string(), cause: "<cause>".to_string() },
+            HookError::ReplaceConfig { path: "<path>".to_string(), cause: "<cause>".to_string() },
+            HookError::NoRecipes,
+            HookError::BadRecipeName { name: "<name>".to_string(), max: 7 },
+            HookError::BadSpecPath,
+            HookError::SpecColon,
+            HookError::TooManySpecs { n: 9, max: 11 },
+            HookError::SpecExt,
+            HookError::SpecNotFile { path: "<path>".to_string() },
+            HookError::RecipeNotFound { id: "<id>".to_string() },
+            HookError::RecipeNeedsSpec { id: "<id>".to_string() },
+            HookError::GitSpawn { cause: "<cause>".to_string() },
+            HookError::GitFailed { args: "<args>".to_string(), stderr: "<stderr>".to_string() },
+            HookError::CanonRepo { top: "<top>".to_string(), cause: "<cause>".to_string() },
+            HookError::CanonGit { cause: "<cause>".to_string() },
+            HookError::CanonHooks { cause: "<cause>".to_string() },
+            HookError::OutsideGit { path: "<path>".to_string() },
+            HookError::CliNewline,
+            HookError::MkdirHooks { path: "<path>".to_string(), cause: "<cause>".to_string() },
+            HookError::ReadHook { path: "<path>".to_string(), cause: "<cause>".to_string() },
+            HookError::NotShell { file: "<file>".to_string(), first: "<first>".to_string() },
+            HookError::WriteHook { path: "<path>".to_string(), cause: "<cause>".to_string() },
+            HookError::PermRead { cause: "<cause>".to_string() },
+            HookError::PermSet { cause: "<cause>".to_string() },
+            HookError::RemoveHook { path: "<path>".to_string(), cause: "<cause>".to_string() },
+            HookError::CliNotFound,
+            HookError::BriefDir { cause: Box::new(HookError::NoRecipes) },
+            HookError::BriefRead { cause: "<cause>".to_string() },
+            HookError::Rollback { save: Box::new(HookError::NoRecipes), rollback: Box::new(HookError::NoRecipes) },
+            HookError::LogMkdir { cause: "<cause>".to_string() },
+            HookError::LogSerialize { cause: "<cause>".to_string() },
+            HookError::LogOpen { path: "<path>".to_string(), cause: "<cause>".to_string() },
+            HookError::LogWrite { cause: "<cause>".to_string() },
+            HookError::Spec(crate::spec::SpecError::Empty),
+            HookError::Other("<other>".to_string()),
+        ]
+    }
+
+    #[allow(dead_code)]
+    fn every_variant_has_a_sample(e: &HookError) {
+        match e {
+            HookError::ReadConfig { .. } => (),
+            HookError::BadConfig { .. } => (),
+            HookError::MkdirData { .. } => (),
+            HookError::SerializeConfig { .. } => (),
+            HookError::WriteConfig { .. } => (),
+            HookError::ReplaceConfig { .. } => (),
+            HookError::NoRecipes => (),
+            HookError::BadRecipeName { .. } => (),
+            HookError::BadSpecPath => (),
+            HookError::SpecColon => (),
+            HookError::TooManySpecs { .. } => (),
+            HookError::SpecExt => (),
+            HookError::SpecNotFile { .. } => (),
+            HookError::RecipeNotFound { .. } => (),
+            HookError::RecipeNeedsSpec { .. } => (),
+            HookError::GitSpawn { .. } => (),
+            HookError::GitFailed { .. } => (),
+            HookError::CanonRepo { .. } => (),
+            HookError::CanonGit { .. } => (),
+            HookError::CanonHooks { .. } => (),
+            HookError::OutsideGit { .. } => (),
+            HookError::CliNewline => (),
+            HookError::MkdirHooks { .. } => (),
+            HookError::ReadHook { .. } => (),
+            HookError::NotShell { .. } => (),
+            HookError::WriteHook { .. } => (),
+            HookError::PermRead { .. } => (),
+            HookError::PermSet { .. } => (),
+            HookError::RemoveHook { .. } => (),
+            HookError::CliNotFound => (),
+            HookError::BriefDir { .. } => (),
+            HookError::BriefRead { .. } => (),
+            HookError::Rollback { .. } => (),
+            HookError::LogMkdir { .. } => (),
+            HookError::LogSerialize { .. } => (),
+            HookError::LogOpen { .. } => (),
+            HookError::LogWrite { .. } => (),
+            HookError::Spec(..) => (),
+            HookError::Other(..) => (),
+        }
+    }
+
+    fn has_japanese(s: &str) -> bool {
+        s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn samples_cover_every_variant_once() {
+        assert_eq!(samples().len(), 39);
+        let kinds: std::collections::HashSet<_> = samples().iter().map(std::mem::discriminant).collect();
+        assert_eq!(kinds.len(), 39, "見本が、全種類を 1 つずつ含む");
+    }
+
+    #[test]
+    fn every_error_in_english_has_no_japanese_or_leftover_braces_and_shows_its_values() {
+        for e in samples() {
+            let m = e.message(Lang::En);
+            assert!(!has_japanese(&m), "{e:?}: 英語に日本語が混ざっています: {m}");
+            assert!(!m.contains('{') && !m.contains('}'), "{e:?}: 埋め忘れ: {m}");
+            assert!(!m.trim().is_empty(), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn every_error_in_japanese_matches_the_pinned_text() {
+        let expected: &[&str] = &[
+        "フックの設定を読めません（<path>）: <cause>",
+        "フックの設定 <path> が正しくありません: <cause>",
+        "データの置き場を作れません（<path>）: <cause>",
+        "フックの設定を書き出せません: <cause>",
+        "フックの設定を書けません（<path>）: <cause>",
+        "フックの設定を置き換えられません（<path>）: <cause>",
+        "観点が 1 つも選ばれていません",
+        "観点の名前 `<name>` は使えません（英数字・ハイフン・下線だけ。7 文字まで）",
+        "設計書のパスが正しくありません（空・長すぎる・改行を含む）",
+        "設計書のパスに `:` は使えません（章の指定は、まだできません）",
+        "設計書が多すぎます（9 件）。上限は 11 件です",
+        "設計書は .md または .txt のファイルだけ指定できます",
+        "設計書がファイルではありません: <path>",
+        "観点 `<id>` が見つかりません",
+        "観点 `<id>` は設計書が要ります。リポジトリ内の設計書のパス（例: docs/spec.md）を指定してください",
+        "git を起動できません: <cause>",
+        "git <args>: <stderr>",
+        "リポジトリのパスを正規化できません（<top>）: <cause>",
+        ".git の場所を正規化できません: <cause>",
+        "フックの置き場を正規化できません: <cause>",
+        "フックの置き場が .git の外です（<path>）。core.hooksPath を使う仕組み（husky など）の管理下では、自動では書きません",
+        "mrcr のパスに改行が含まれています。フックには書けません",
+        "フックの置き場を作れません（<path>）: <cause>",
+        "既存のフックを読めません（<path>）: <cause>",
+        "既存の <file> は、シェルスクリプトではないようです（1 行目: `<first>`）。壊さないよう、書きません",
+        "フックを書けません（<path>）: <cause>",
+        "フックの権限を読めません: <cause>",
+        "フックを実行できる権限にできません: <cause>",
+        "フックを消せません（<path>）: <cause>",
+        "mrcr（CLI）が見つかりません。入れてから、もう一度 ON にしてください（例: brew install mr-tabata/tap/mrcr、または npm i -g @mr-tabata/mrcr）。npx で起動した mrcr は、実行ファイルが一時のキャッシュにあり、あとで消えるので、フックには使えません",
+        "フックの置き場を調べられません: 観点が 1 つも選ばれていません",
+        "フックのファイルを読めません: <cause>",
+        "観点が 1 つも選ばれていません（入れたフックを外せませんでした: 観点が 1 つも選ばれていません。`.git/hooks/post-commit` の `mrcr hook` の範囲を、手で消してください）",
+        "データの置き場を作れません: <cause>",
+        "ログを書き出せません: <cause>",
+        "ログを開けません（<path>）: <cause>",
+        "ログを書けません: <cause>",
+        "基準の文書が空です",
+        "<other>",
+        ];
+        let got: Vec<String> = samples().iter().map(|e| e.message(Lang::Ja)).collect();
+        assert_eq!(got.len(), expected.len());
+        for (g, x) in got.iter().zip(expected) {
+            assert_eq!(g, x);
+            assert!(!g.contains('{') && !g.contains('}'), "埋め忘れ: {g}");
+        }
+    }
+
+    #[test]
+    fn values_given_to_an_error_appear_in_its_message_in_both_languages() {
+        for e in samples() {
+            for lang in [Lang::Ja, Lang::En] {
+                let m = e.message(lang);
+                for tag in m_tags(&format!("{e:?}")) {
+                    assert!(m.contains(&tag), "{e:?} ({lang:?}): {tag} が文に無い: {m}");
+                }
+            }
+        }
+    }
+
+    /// デバッグ表示から、見本が入れた値（`<name>` と数）を拾う。
+    fn m_tags(dbg: &str) -> Vec<String> {
+        let mut v = Vec::new();
+        let mut rest = dbg;
+        while let Some(i) = rest.find("\"<") {
+            let after = &rest[i + 1..];
+            if let Some(j) = after.find(">\"") {
+                v.push(after[..=j].to_string());
+                rest = &after[j + 2..];
+            } else {
+                break;
+            }
+        }
+        v
+    }
+}

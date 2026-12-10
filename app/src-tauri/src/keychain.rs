@@ -342,3 +342,127 @@ mod tests {
         assert_eq!(last4("ab"), "ab");
     }
 }
+
+#[cfg(test)]
+mod message_tests {
+    use super::*;
+    use mrcr_core::i18n::Lang;
+
+    /// 全種類の見本。新しい種類を足すと、下の `every_variant_has_a_sample` がコンパイルできなくなり、ここへの追加を忘れない。
+    fn samples() -> Vec<KeychainError> {
+        vec![
+            KeychainError::Empty,
+            KeychainError::BadLength,
+            KeychainError::BadChars,
+            KeychainError::BadQuote,
+            KeychainError::NoSecurity { cause: "<cause>".to_string() },
+            KeychainError::BadItem,
+            KeychainError::BadKeyChars,
+            KeychainError::SaveFailed { stderr: "<stderr>".to_string() },
+            KeychainError::ReadbackFailed,
+            KeychainError::NoStdin,
+            KeychainError::StdinWrite { cause: "<cause>".to_string() },
+            KeychainError::SaveIo { cause: "<cause>".to_string() },
+            KeychainError::ReadFailed { stderr: "<stderr>".to_string() },
+            KeychainError::DeleteFailed { stderr: "<stderr>".to_string() },
+            KeychainError::Unsupported,
+        ]
+    }
+
+    #[allow(dead_code)]
+    fn every_variant_has_a_sample(e: &KeychainError) {
+        match e {
+            KeychainError::Empty => (),
+            KeychainError::BadLength => (),
+            KeychainError::BadChars => (),
+            KeychainError::BadQuote => (),
+            KeychainError::NoSecurity { .. } => (),
+            KeychainError::BadItem => (),
+            KeychainError::BadKeyChars => (),
+            KeychainError::SaveFailed { .. } => (),
+            KeychainError::ReadbackFailed => (),
+            KeychainError::NoStdin => (),
+            KeychainError::StdinWrite { .. } => (),
+            KeychainError::SaveIo { .. } => (),
+            KeychainError::ReadFailed { .. } => (),
+            KeychainError::DeleteFailed { .. } => (),
+            KeychainError::Unsupported => (),
+        }
+    }
+
+    fn has_japanese(s: &str) -> bool {
+        s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn samples_cover_every_variant_once() {
+        assert_eq!(samples().len(), 15);
+        let kinds: std::collections::HashSet<_> = samples().iter().map(std::mem::discriminant).collect();
+        assert_eq!(kinds.len(), 15, "見本が、全種類を 1 つずつ含む");
+    }
+
+    #[test]
+    fn every_error_in_english_has_no_japanese_or_leftover_braces_and_shows_its_values() {
+        for e in samples() {
+            let m = e.message(Lang::En);
+            assert!(!has_japanese(&m), "{e:?}: 英語に日本語が混ざっています: {m}");
+            assert!(!m.contains('{') && !m.contains('}'), "{e:?}: 埋め忘れ: {m}");
+            assert!(!m.trim().is_empty(), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn every_error_in_japanese_matches_the_pinned_text() {
+        let expected: &[&str] = &[
+        "キーが空です",
+        "キーの長さが合いません（20〜400 文字）。貼り付けの途中で切れていないか確かめてください",
+        "キーに使えない文字（空白・改行・日本語など）が入っています",
+        "キーに使えない文字（引用符・バックスラッシュ）が入っています",
+        "キーチェーンを使えません（security を起動できない: <cause>）",
+        "キーチェーンの項目名に、使えない文字が入っています",
+        "キーに使えない文字（空白・引用符・バックスラッシュ・改行など）が入っています",
+        "キーチェーンに保存できませんでした: <stderr>",
+        "キーチェーンに保存できませんでした（保存したはずのキーを、読み戻せませんでした）",
+        "キーチェーンを使えません（標準入力を開けない）",
+        "キーチェーンに保存できませんでした（標準入力に書けない: <cause>）",
+        "キーチェーンに保存できませんでした: <cause>",
+        "キーチェーンから読めませんでした: <stderr>",
+        "キーチェーンから消せませんでした: <stderr>",
+        "API キーの保管は、いまは macOS のキーチェーンだけに対応しています",
+        ];
+        let got: Vec<String> = samples().iter().map(|e| e.message(Lang::Ja)).collect();
+        assert_eq!(got.len(), expected.len());
+        for (g, x) in got.iter().zip(expected) {
+            assert_eq!(g, x);
+            assert!(!g.contains('{') && !g.contains('}'), "埋め忘れ: {g}");
+        }
+    }
+
+    #[test]
+    fn values_given_to_an_error_appear_in_its_message_in_both_languages() {
+        for e in samples() {
+            for lang in [Lang::Ja, Lang::En] {
+                let m = e.message(lang);
+                for tag in m_tags(&format!("{e:?}")) {
+                    assert!(m.contains(&tag), "{e:?} ({lang:?}): {tag} が文に無い: {m}");
+                }
+            }
+        }
+    }
+
+    /// デバッグ表示から、見本が入れた値（`<name>` と数）を拾う。
+    fn m_tags(dbg: &str) -> Vec<String> {
+        let mut v = Vec::new();
+        let mut rest = dbg;
+        while let Some(i) = rest.find("\"<") {
+            let after = &rest[i + 1..];
+            if let Some(j) = after.find(">\"") {
+                v.push(after[..=j].to_string());
+                rest = &after[j + 2..];
+            } else {
+                break;
+            }
+        }
+        v
+    }
+}
