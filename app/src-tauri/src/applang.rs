@@ -66,6 +66,16 @@ pub fn repodata_error(e: crate::repodata::RepoDataError) -> String {
     e.message(get())
 }
 
+/// LLM 設定の失敗を、アプリのいまの表示言語で文にする。
+pub fn byok_error(e: mrcr_core::byok::ByokError) -> String {
+    e.message(get())
+}
+
+/// メモ・対応済みの印の失敗を、アプリのいまの表示言語で文にする。
+pub fn notes_error(e: mrcr_core::notes::NotesError) -> String {
+    e.message(get())
+}
+
 pub fn snapshot_error(e: mrcr_core::snapshot::SnapshotError) -> String {
     e.message(get())
 }

@@ -27,7 +27,7 @@ pub struct Status {
 pub fn status(dir: &Path) -> Status {
     let (cfg, config_error) = match load(dir) {
         Ok(c) => (c, None),
-        Err(e) => (Config::default(), Some(e)),
+        Err(e) => (Config::default(), Some(e.message(crate::applang::get()))),
     };
     let (key_set, key_last4, key_error) = if keychain::SUPPORTED {
         match keychain::get(keychain::SERVICE, keychain::ACCOUNT_ANTHROPIC) {

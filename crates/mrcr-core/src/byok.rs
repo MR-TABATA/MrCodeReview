@@ -1,3 +1,4 @@
+use crate::i18n::{fill, Lang};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -22,47 +23,86 @@ impl Default for Config {
     }
 }
 
+/// LLM 設定の失敗。表示の言語は、画面に出す直前（`message`）で決める。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ByokError {
+    ModelLen,
+    ModelChars,
+    TokensRange { lo: u64, hi: u64 },
+    ReadFile { path: String, cause: String },
+    BadFile { path: String, cause: String },
+    /// 設定ファイルの中身の検査の失敗（ファイル名つき）
+    InFile { path: String, inner: Box<ByokError> },
+    Mkdir { cause: String },
+    Serialize { cause: String },
+    Write { cause: String },
+    Replace { cause: String },
+}
+
+impl ByokError {
+    pub fn message(&self, lang: Lang) -> String {
+        let t = &lang.texts().byok;
+        match self {
+            ByokError::ModelLen => t.model_len.to_string(),
+            ByokError::ModelChars => t.model_chars.to_string(),
+            ByokError::TokensRange { lo, hi } => fill(t.tokens_range, &[("lo", &lo.to_string()), ("hi", &hi.to_string()), ("default", &DEFAULT_MAX_TOKENS.to_string())]),
+            ByokError::ReadFile { path, cause } => fill(t.read_file, &[("path", path), ("cause", cause)]),
+            ByokError::BadFile { path, cause } => fill(t.bad_file, &[("path", path), ("cause", cause)]),
+            ByokError::InFile { path, inner } => fill(t.in_file, &[("path", path), ("inner", &inner.message(lang))]),
+            ByokError::Mkdir { cause } => fill(t.mkdir, &[("cause", cause)]),
+            ByokError::Serialize { cause } => fill(t.serialize, &[("cause", cause)]),
+            ByokError::Write { cause } => fill(t.write, &[("cause", cause)]),
+            ByokError::Replace { cause } => fill(t.replace, &[("cause", cause)]),
+        }
+    }
+
+    /// 日本語で文にする。呼び出し元をまだ型にしていない所だけで使う（`grep into_ja`）。
+    pub fn into_ja(self) -> String {
+        self.message(Lang::Ja)
+    }
+}
+
 pub fn path(dir: &Path) -> PathBuf {
     dir.join(FILE)
 }
 
-pub fn validate(c: &Config) -> Result<(), String> {
+pub fn validate(c: &Config) -> Result<(), ByokError> {
     let m = c.model.as_str();
     if m.is_empty() || m.len() > 100 {
-        return Err("モデル名は、1〜100 文字で書いてください".into());
+        return Err(ByokError::ModelLen);
     }
     if !m.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '_' | ':')) {
-        return Err("モデル名に使えない文字（空白・日本語・記号など）が入っています。英数字と - . _ : だけです".into());
+        return Err(ByokError::ModelChars);
     }
     let (lo, hi) = MAX_TOKENS_RANGE;
     if c.max_tokens < lo || c.max_tokens > hi {
-        return Err(format!("最大出力トークンは、{lo}〜{hi} の範囲で指定してください（初期値: {DEFAULT_MAX_TOKENS}）"));
+        return Err(ByokError::TokensRange { lo, hi });
     }
     Ok(())
 }
 
-pub fn load(dir: &Path) -> Result<Config, String> {
+pub fn load(dir: &Path) -> Result<Config, ByokError> {
     let p = path(dir);
     let text = match std::fs::read_to_string(&p) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
-        Err(e) => return Err(format!("{} を読めません: {e}", p.display())),
+        Err(e) => return Err(ByokError::ReadFile { path: p.display().to_string(), cause: e.to_string() }),
     };
-    let c: Config = serde_json::from_str(&text).map_err(|e| format!("{} が正しくありません: {e}", p.display()))?;
-    validate(&c).map_err(|e| format!("{}: {e}", p.display()))?;
+    let c: Config = serde_json::from_str(&text).map_err(|e| ByokError::BadFile { path: p.display().to_string(), cause: e.to_string() })?;
+    validate(&c).map_err(|e| ByokError::InFile { path: p.display().to_string(), inner: Box::new(e) })?;
     Ok(c)
 }
 
-pub fn save(dir: &Path, c: &Config) -> Result<(), String> {
+pub fn save(dir: &Path, c: &Config) -> Result<(), ByokError> {
     validate(c)?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("保存先を作れません: {e}"))?;
+    std::fs::create_dir_all(dir).map_err(|e| ByokError::Mkdir { cause: e.to_string() })?;
     let p = path(dir);
     let tmp = dir.join(format!("{FILE}.tmp"));
-    let text = serde_json::to_string_pretty(c).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, text + "\n").map_err(|e| format!("書けません: {e}"))?;
+    let text = serde_json::to_string_pretty(c).map_err(|e| ByokError::Serialize { cause: e.to_string() })?;
+    std::fs::write(&tmp, text + "\n").map_err(|e| ByokError::Write { cause: e.to_string() })?;
     std::fs::rename(&tmp, &p).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        format!("保存できません: {e}")
+        ByokError::Replace { cause: e.to_string() }
     })
 }
 
@@ -120,17 +160,17 @@ mod tests {
 
         // 不正な構文の JSON
         std::fs::write(&p, "{ invalid json").unwrap();
-        let err = load(&d).unwrap_err();
+        let err = load(&d).unwrap_err().into_ja();
         assert!(err.contains("byok.json"));
 
         // 未知のキーが含まれる JSON (deny_unknown_fields)
         std::fs::write(&p, r#"{"api_key": "sk-ant-test"}"#).unwrap();
-        let err2 = load(&d).unwrap_err();
+        let err2 = load(&d).unwrap_err().into_ja();
         assert!(err2.contains("byok.json"));
 
         // 境界値外のバリデーション違反 JSON
         std::fs::write(&p, r#"{"model": "valid", "max_tokens": 10}"#).unwrap();
-        let err3 = load(&d).unwrap_err();
+        let err3 = load(&d).unwrap_err().into_ja();
         assert!(err3.contains("最大出力トークン"));
 
         let _ = std::fs::remove_dir_all(&d);

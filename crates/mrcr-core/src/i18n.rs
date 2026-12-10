@@ -420,6 +420,29 @@ pub struct RepoDataTexts {
     pub delete_history: &'static str,
 }
 
+/// LLM 設定（`byok.rs`）の検査・読み書きの失敗。
+pub struct ByokTexts {
+    pub model_len: &'static str,
+    pub model_chars: &'static str,
+    pub tokens_range: &'static str,
+    pub read_file: &'static str,
+    pub bad_file: &'static str,
+    pub in_file: &'static str,
+    pub mkdir: &'static str,
+    pub serialize: &'static str,
+    pub write: &'static str,
+    pub replace: &'static str,
+}
+
+/// 対応メモ・対応済みの印（`notes.rs`）の書き込みの失敗。
+pub struct NotesTexts {
+    pub no_such: &'static str,
+    pub memo_too_long: &'static str,
+    pub only_fix: &'static str,
+    pub write_memo: &'static str,
+    pub write_done: &'static str,
+}
+
 /// Git フック（`mrcr hook`・`crates/mrcr/src/hook_cmd.rs`）の出力と、`hooks.log` に残す文。
 pub struct HookTexts {
     pub st_repo: &'static str,
@@ -893,6 +916,8 @@ pub struct Texts {
     pub app: AppTexts,
     pub run: RunTexts,
     pub hook: HookTexts,
+    pub byok: ByokTexts,
+    pub notes: NotesTexts,
     pub keychain: KeychainTexts,
     pub repodata: RepoDataTexts,
     pub spec: SpecTexts,
@@ -1747,6 +1772,25 @@ pub static TEXTS_JA: Texts = Texts {
         delete_table: "{table} を消せません: {cause}",
         delete_history: "履歴を消せません: {cause}",
     },
+    byok: ByokTexts {
+        model_len: "モデル名は、1〜100 文字で書いてください",
+        model_chars: "モデル名に使えない文字（空白・日本語・記号など）が入っています。英数字と - . _ : だけです",
+        tokens_range: "最大出力トークンは、{lo}〜{hi} の範囲で指定してください（初期値: {default}）",
+        read_file: "{path} を読めません: {cause}",
+        bad_file: "{path} が正しくありません: {cause}",
+        in_file: "{path}: {inner}",
+        mkdir: "保存先を作れません: {cause}",
+        serialize: "{cause}",
+        write: "書けません: {cause}",
+        replace: "保存できません: {cause}",
+    },
+    notes: NotesTexts {
+        no_such: "指摘 {index} 番は無い（{n} 件）",
+        memo_too_long: "メモが長すぎます（{max} 文字まで。いまは {n} 文字）",
+        only_fix: "「対応」にした指摘だけ、対応済みにできます（先に、仕分けを「対応」にしてください）",
+        write_memo: "メモを書けない: {cause}",
+        write_done: "対応済みの印を書けない: {cause}",
+    },
     hook: HookTexts {
         st_repo: "リポジトリ: {repo}",
         st_setting: "設定: {state}（観点: {recipes}）",
@@ -2400,6 +2444,25 @@ pub static TEXTS_EN: Texts = Texts {
         commit_delete: "Cannot commit the deletion: {cause}",
         delete_table: "Cannot delete from {table}: {cause}",
         delete_history: "Cannot delete the history: {cause}",
+    },
+    byok: ByokTexts {
+        model_len: "The model name must be 1 to 100 characters",
+        model_chars: "The model name contains characters that cannot be used (spaces, non-ASCII characters, symbols, etc.). Only letters, digits and - . _ : are allowed",
+        tokens_range: "The maximum output tokens must be in the range {lo} to {hi} (default: {default})",
+        read_file: "Cannot read {path}: {cause}",
+        bad_file: "{path} is invalid: {cause}",
+        in_file: "{path}: {inner}",
+        mkdir: "Cannot create the destination: {cause}",
+        serialize: "{cause}",
+        write: "Cannot write: {cause}",
+        replace: "Cannot save: {cause}",
+    },
+    notes: NotesTexts {
+        no_such: "There is no finding #{index} ({n} findings)",
+        memo_too_long: "The memo is too long (up to {max} characters; it is {n} now)",
+        only_fix: "Only findings marked \"Fix\" can be marked as done (first set the triage to \"Fix\")",
+        write_memo: "Cannot write the memo: {cause}",
+        write_done: "Cannot write the done mark: {cause}",
     },
     hook: HookTexts {
         st_repo: "Repository: {repo}",
@@ -3223,6 +3286,51 @@ mod builtin_recipe_tests {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
             assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+        }
+    }
+
+    #[test]
+    fn byok_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().byok, &Lang::En.texts().byok);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("model_len", ja.model_len, en.model_len),
+            ("model_chars", ja.model_chars, en.model_chars),
+            ("tokens_range", ja.tokens_range, en.tokens_range),
+            ("read_file", ja.read_file, en.read_file),
+            ("bad_file", ja.bad_file, en.bad_file),
+            ("in_file", ja.in_file, en.in_file),
+            ("mkdir", ja.mkdir, en.mkdir),
+            ("serialize", ja.serialize, en.serialize),
+            ("write", ja.write, en.write),
+            ("replace", ja.replace, en.replace),
+        ];
+        assert_eq!(all.len(), 10);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+            if !["in_file", "serialize"].contains(&name) {
+                assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            }
+        }
+    }
+
+    #[test]
+    fn notes_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().notes, &Lang::En.texts().notes);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("no_such", ja.no_such, en.no_such),
+            ("memo_too_long", ja.memo_too_long, en.memo_too_long),
+            ("only_fix", ja.only_fix, en.only_fix),
+            ("write_memo", ja.write_memo, en.write_memo),
+            ("write_done", ja.write_done, en.write_done),
+        ];
+        assert_eq!(all.len(), 5);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+            if !["in_file", "serialize"].contains(&name) {
+                assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            }
         }
     }
 }

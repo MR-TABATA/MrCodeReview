@@ -5,6 +5,7 @@
 //!   仕分けを「対応」以外にすると、外れる（`triage::set_with`）。
 //! - どちらも、あなたが書いたものだけ。アプリが推測で埋めない。
 
+use crate::i18n::{fill, Lang};
 use crate::db;
 use crate::triage;
 use rusqlite::params;
@@ -32,7 +33,7 @@ pub struct Note {
 /// 読み取りに失敗したときは、**エラーを返す**（メモや対応済みの印が消えたまま、何事も無かったように見せない）。
 /// 成果物（レポート）は、こちらを使う。
 pub fn try_get_all(dir: &Path, review_id: &str, n: usize) -> Result<Vec<Note>, String> {
-    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
+    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?; // 読み取りは、エージェント向け（handoff）と成果物が使う。日本語のまま（範囲外）
     try_get_all_with_conn(&conn, review_id, n)
 }
 
@@ -79,35 +80,65 @@ pub fn get_all(dir: &Path, review_id: &str, n: usize) -> Vec<Note> {
     try_get_all(dir, review_id, n).unwrap_or_else(|_| vec![Note::default(); n])
 }
 
+/// メモ・対応済みの印の書き込みの失敗。表示の言語は、画面に出す直前（`message`）で決める。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotesError {
+    NoSuchFinding { index: usize, n: usize },
+    MemoTooLong { max: usize, n: usize },
+    OnlyFix,
+    WriteMemo { cause: String },
+    WriteDone { cause: String },
+    Db(crate::db::DbError),
+}
+
+impl NotesError {
+    pub fn message(&self, lang: Lang) -> String {
+        let t = &lang.texts().notes;
+        match self {
+            NotesError::NoSuchFinding { index, n } => fill(t.no_such, &[("index", &index.to_string()), ("n", &n.to_string())]),
+            NotesError::MemoTooLong { max, n } => fill(t.memo_too_long, &[("max", &max.to_string()), ("n", &n.to_string())]),
+            NotesError::OnlyFix => t.only_fix.to_string(),
+            NotesError::WriteMemo { cause } => fill(t.write_memo, &[("cause", cause)]),
+            NotesError::WriteDone { cause } => fill(t.write_done, &[("cause", cause)]),
+            NotesError::Db(e) => e.message(lang),
+        }
+    }
+
+    /// 日本語で文にする。呼び出し元をまだ型にしていない所だけで使う（`grep into_ja`）。
+    pub fn into_ja(self) -> String {
+        self.message(Lang::Ja)
+    }
+}
+
 /// メモを書く。空にすると、メモだけを消す（対応済みの印は、そのまま）。
-pub fn set_memo(dir: &Path, review_id: &str, index: usize, n: usize, memo: &str, at: u64) -> Result<(), String> {
+pub fn set_memo(dir: &Path, review_id: &str, index: usize, n: usize, memo: &str, at: u64) -> Result<(), NotesError> {
     if index >= n {
-        return Err(format!("指摘 {index} 番は無い（{n} 件）"));
+        return Err(NotesError::NoSuchFinding { index, n });
     }
     let memo = memo.trim();
     if memo.chars().count() > MAX_MEMO_CHARS {
-        return Err(format!("メモが長すぎます（{} 文字まで。いまは {} 文字）", MAX_MEMO_CHARS, memo.chars().count()));
+        return Err(NotesError::MemoTooLong { max: MAX_MEMO_CHARS, n: memo.chars().count() });
     }
-    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
+    let conn = db::open(dir).map_err(NotesError::Db)?;
     let at = if memo.is_empty() { None } else { Some(at as i64) };
     conn.execute(
         "INSERT INTO finding_note (review_id, idx, memo, memo_at) VALUES (?1, ?2, ?3, ?4) \
          ON CONFLICT (review_id, idx) DO UPDATE SET memo = excluded.memo, memo_at = excluded.memo_at",
         params![review_id, index as i64, memo, at],
     )
-    .map_err(|e| format!("メモを書けない: {e}"))?;
+    .map_err(|e| NotesError::WriteMemo { cause: e.to_string() })?;
     Ok(())
 }
 
 /// 対応済みにする／戻す。「対応」にした指摘だけが、済みにできる。
-pub fn set_done(dir: &Path, review_id: &str, index: usize, n: usize, done: bool, at: u64, head: Option<&str>) -> Result<(), String> {
+pub fn set_done(dir: &Path, review_id: &str, index: usize, n: usize, done: bool, at: u64, head: Option<&str>) -> Result<(), NotesError> {
     if index >= n {
-        return Err(format!("指摘 {index} 番は無い（{n} 件）"));
+        return Err(NotesError::NoSuchFinding { index, n });
     }
     if done && triage::get(dir, review_id, n)[index] != triage::FIX {
-        return Err("「対応」にした指摘だけ、対応済みにできます（先に、仕分けを「対応」にしてください）".into());
+        return Err(NotesError::OnlyFix);
     }
-    let conn = db::open(dir).map_err(crate::db::DbError::into_ja)?;
+    let conn = db::open(dir).map_err(NotesError::Db)?;
     if done {
         conn.execute(
             "INSERT INTO finding_note (review_id, idx, done_at, done_head) VALUES (?1, ?2, ?3, ?4) \
@@ -117,7 +148,7 @@ pub fn set_done(dir: &Path, review_id: &str, index: usize, n: usize, done: bool,
     } else {
         conn.execute("UPDATE finding_note SET done_at = NULL, done_head = NULL WHERE review_id = ?1 AND idx = ?2", params![review_id, index as i64])
     }
-    .map_err(|e| format!("対応済みの印を書けない: {e}"))?;
+    .map_err(|e| NotesError::WriteDone { cause: e.to_string() })?;
     Ok(())
 }
 
@@ -174,7 +205,7 @@ mod tests {
         set_memo(&d, "r3", 0, 2, "   ", 40).unwrap();
         let n = &get_all(&d, "r3", 2)[0];
         assert_eq!((n.memo.as_str(), n.memo_at, n.done_at), ("", None, Some(20)), "メモだけが消え、対応済みは残る");
-        assert!(set_memo(&d, "r3", 0, 2, &"あ".repeat(MAX_MEMO_CHARS + 1), 50).unwrap_err().contains("長すぎます"));
+        assert!(set_memo(&d, "r3", 0, 2, &"あ".repeat(MAX_MEMO_CHARS + 1), 50).unwrap_err().into_ja().contains("長すぎます"));
         assert!(set_memo(&d, "r3", 5, 2, "x", 50).is_err());
         set_memo(&d, "r3", 1, 2, &"あ".repeat(MAX_MEMO_CHARS), 60).unwrap();
         let _ = std::fs::remove_dir_all(&d);
@@ -183,7 +214,7 @@ mod tests {
     #[test]
     fn only_fix_findings_can_be_marked_done_and_changing_the_state_clears_the_mark() {
         let d = scratch("done");
-        let e = set_done(&d, "r4", 0, 2, true, 10, None).unwrap_err();
+        let e = set_done(&d, "r4", 0, 2, true, 10, None).unwrap_err().into_ja();
         assert!(e.contains("「対応」にした指摘だけ"), "未仕分けは、済みにできない: {e}");
         triage::set_with(&d, "r4", 0, "wait", 2, 10, None).unwrap();
         assert!(set_done(&d, "r4", 0, 2, true, 10, None).is_err(), "待ちも、済みにできない");

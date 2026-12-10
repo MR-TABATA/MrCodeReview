@@ -607,7 +607,7 @@ fn byok_delete_key() -> Result<(), String> {
 /// モデル名と最大出力トークンを保存する（キーではない設定。`byok.json`）。
 #[tauri::command]
 fn byok_save_config(state: tauri::State<'_, AppState>, model: String, max_tokens: u64) -> Result<(), String> {
-    byok::save(&state.data_dir, &byok::Config { model: model.trim().to_string(), max_tokens })
+    byok::save(&state.data_dir, &byok::Config { model: model.trim().to_string(), max_tokens }).map_err(applang::byok_error)
 }
 
 /// 登録済みのリポジトリごとの、いまのブランチ名（画面のヘッダーとリポジトリの一覧に出す）。
@@ -1254,7 +1254,7 @@ fn run_review_with_specs(
     let mut related: Option<related::Related> = None;
     let started = Instant::now();
     let (prompt, result, notes) = {
-        let byok_cfg = byok::load(&data_dir)?;
+        let byok_cfg = byok::load(&data_dir).map_err(applang::byok_error)?;
         let provider = provider::get_with(provider_id, data_dir.to_path_buf(), settings.llm_timeout(), byok_cfg, i18n::Lang::from_code(resolved_lang).unwrap_or_default())
             .ok_or_else(|| i18n::fill(tx().provider_missing, &[("id", &provider_id)]))?;
         provider_info = provider.info();
@@ -1475,7 +1475,7 @@ async fn delete_reviews(state: tauri::State<'_, AppState>, ids: Vec<String>) -> 
 #[tauri::command]
 fn set_memo(state: tauri::State<'_, AppState>, id: String, index: usize, memo: String) -> Result<Handling, String> {
     let rec = find_review(&state.data_dir, &id).ok_or_else(|| i18n::fill(tx().review_not_found, &[("id", &id)]))?;
-    notes::set_memo(&state.data_dir, &id, index, rec.findings.len(), &memo, db::now_ms())?;
+    notes::set_memo(&state.data_dir, &id, index, rec.findings.len(), &memo, db::now_ms()).map_err(applang::notes_error)?;
     Ok(handling(&state.data_dir, &rec))
 }
 
@@ -1483,7 +1483,7 @@ fn set_memo(state: tauri::State<'_, AppState>, id: String, index: usize, memo: S
 #[tauri::command]
 fn set_done(state: tauri::State<'_, AppState>, id: String, index: usize, done: bool) -> Result<Handling, String> {
     let rec = find_review(&state.data_dir, &id).ok_or_else(|| i18n::fill(tx().review_not_found, &[("id", &id)]))?;
-    notes::set_done(&state.data_dir, &id, index, rec.findings.len(), done, db::now_ms(), snapshot::head_of(&rec.repo).as_deref())?;
+    notes::set_done(&state.data_dir, &id, index, rec.findings.len(), done, db::now_ms(), snapshot::head_of(&rec.repo).as_deref()).map_err(applang::notes_error)?;
     Ok(handling(&state.data_dir, &rec))
 }
 
