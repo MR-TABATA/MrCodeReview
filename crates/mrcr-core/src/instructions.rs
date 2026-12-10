@@ -12,6 +12,7 @@
 //! - 末尾が `/` のものは、`**` を付けたものと同じ
 //! - `{a,b}`・`[abc]`・先頭の `!` には対応しない。文字のまま照合し（実質、何にも当たらない）、警告を返す
 
+use crate::i18n::{fill, Lang};
 use glob::{MatchOptions, Pattern};
 use std::path::Path;
 
@@ -145,41 +146,35 @@ impl Glob {
 }
 
 /// 指示ファイルの内容の並び（`(id, 内容)`）を解釈する。使わないものは、理由を `notes` に出す（黙って捨てない）。
-pub fn load(files: &[(String, String)]) -> Loaded {
+pub fn load(files: &[(String, String)], lang: Lang) -> Loaded {
+    let t = &lang.texts().instr;
     let mut out = Loaded::default();
     for (id, text) in files {
         if text == SYMLINK_SENTINEL {
-            out.notes.push(format!("指示 `{id}` は使いませんでした（シンボリックリンクです。リンク先は読みません。通常のファイルにしてください）"));
+            out.notes.push(fill(t.symlink, &[("id", id)]));
             continue;
         }
         let Some((inner, body)) = split_marker(text) else {
-            out.notes.push(format!(
-                "指示 `{id}` は使いませんでした（先頭に `<!-- paths: ... -->` のマーカーがありません。全体に当てることはしません）"
-            ));
+            out.notes.push(fill(t.no_marker, &[("id", id)]));
             continue;
         };
         let globs: Vec<Glob> = inner.split(',').filter_map(classify).collect();
         if globs.is_empty() {
-            out.notes.push(format!("指示 `{id}` は使いませんでした（マーカーに glob がありません）"));
+            out.notes.push(fill(t.no_globs, &[("id", id)]));
             continue;
         }
         let body = body.trim();
         if body.is_empty() {
-            out.notes.push(format!("指示 `{id}` は使いませんでした（本文が空です）"));
+            out.notes.push(fill(t.empty, &[("id", id)]));
             continue;
         }
         let len = body.chars().count();
         if len > MAX_BODY_CHARS {
-            out.notes.push(format!(
-                "指示 `{id}` は使いませんでした（本文が {len} 文字で、上限の {MAX_BODY_CHARS} 文字を超えています。切り詰めはしません）"
-            ));
+            out.notes.push(fill(t.too_long, &[("id", id), ("len", &len.to_string()), ("max", &MAX_BODY_CHARS.to_string())]));
             continue;
         }
         for g in globs.iter().filter(|g| is_unsupported(g)) {
-            out.notes.push(format!(
-                "指示 `{id}` の glob `{}` は対応しない記法です（`{{a,b}}`・`[abc]`・先頭の `!`・不正な `**`）。文字のまま照合するため、何にも当たりません。複数ほしいときは、カンマで glob を並べてください",
-                g.raw
-            ));
+            out.notes.push(fill(t.unsupported_glob, &[("id", id), ("glob", &g.raw), ("syntax", "`{a,b}`")]));
         }
         out.instructions.push(Instruction { id: id.clone(), globs, body: body.to_string() });
     }
@@ -210,7 +205,7 @@ pub fn block_for(gate: &crate::trust::Gate, changed: &[String], lang: &str) -> (
     if !gate.allowed() {
         return (String::new(), Vec::new());
     }
-    let loaded = load(&gate.files.instructions);
+    let loaded = load(&gate.files.instructions, Lang::from_code(lang).unwrap_or_default());
     let block = render(&matching(&loaded, changed), lang);
     (block, loaded.notes)
 }
@@ -307,7 +302,7 @@ mod tests {
 
     #[test]
     fn load_skips_files_without_marker_and_says_so() {
-        let l = load(&files(&[("nomark", "ただの文書\n"), ("sql", "<!-- paths: **/*.sql -->\n破壊的な変更を見る\n")]));
+        let l = load(&files(&[("nomark", "ただの文書\n"), ("sql", "<!-- paths: **/*.sql -->\n破壊的な変更を見る\n")]), Lang::Ja);
         assert_eq!(l.instructions.len(), 1);
         assert_eq!(l.instructions[0].id, "sql");
         assert_eq!(l.instructions[0].body, "破壊的な変更を見る");
@@ -321,7 +316,7 @@ mod tests {
             ("noglob", "<!-- paths: , -->\nbody\n"),
             ("nobody", "<!-- paths: a/** -->\n  \n"),
             ("brace", "<!-- paths: {a,b}/** -->\nbody\n"),
-        ]));
+        ]), Lang::Ja);
         assert_eq!(l.instructions.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), vec!["brace"]);
         assert!(l.notes.iter().any(|n| n.contains("`noglob`")));
         assert!(l.notes.iter().any(|n| n.contains("`nobody`")));
@@ -330,7 +325,7 @@ mod tests {
 
     #[test]
     fn whitespace_around_commas_is_trimmed() {
-        let l = load(&files(&[("m", "<!-- paths:  migrations/** ,  **/*.sql  -->\nbody\n")]));
+        let l = load(&files(&[("m", "<!-- paths:  migrations/** ,  **/*.sql  -->\nbody\n")]), Lang::Ja);
         let raws: Vec<_> = l.instructions[0].globs.iter().map(|g| g.raw.as_str()).collect();
         assert_eq!(raws, vec!["migrations/**", "**/*.sql"]);
     }
@@ -342,7 +337,7 @@ mod tests {
         let l = load(&files(&[
             ("long", &format!("<!-- paths: a/** -->\n{long}")),
             ("exact", &format!("<!-- paths: a/** -->\n{exact}")),
-        ]));
+        ]), Lang::Ja);
         assert_eq!(l.instructions.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), vec!["exact"]);
         assert!(l.notes.iter().any(|n| n.contains("`long`") && n.contains("上限")));
     }
@@ -353,7 +348,7 @@ mod tests {
             ("z-api", "<!-- paths: api/** -->\n入力検証\n"),
             ("a-sql", "<!-- paths: migrations/**, **/*.sql -->\n破壊的変更\n"),
             ("none", "<!-- paths: docs/** -->\n文書\n"),
-        ]));
+        ]), Lang::Ja);
         let changed: Vec<String> = ["api/v1/h.rs", "migrations/001.sql", "db/x.sql", "api/v1/h.rs", "src/main.rs"].iter().map(|s| s.to_string()).collect();
         let m = matching(&l, &changed);
         assert_eq!(m.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), vec!["a-sql", "z-api"], "id の昇順・当たらない指示は含まない");
@@ -425,7 +420,7 @@ mod tests {
         let got = instruction_files(&dir);
         std::fs::remove_dir_all(&dir).ok();
         assert!(got.iter().all(|(_, c)| !c.contains("SECRET-CONTENT")), "リンク先の中身は、読まない");
-        let l = load(&got);
+        let l = load(&got, Lang::Ja);
         assert_eq!(l.instructions.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), vec!["ok"]);
         assert!(l.notes.iter().any(|n| n.contains("`leak`") && n.contains("シンボリックリンク")), "{:?}", l.notes);
     }
@@ -448,5 +443,27 @@ mod tests {
         let pos = |needle: &str| block.find(needle).unwrap_or_else(|| panic!("{needle} が無い: {block}"));
         assert!(pos("`a-first`") < pos("`m-mid`") && pos("`m-mid`") < pos("`z-last`"), "見出しは id の昇順: {block}");
         assert!(pos("本文A") < pos("本文M") && pos("本文M") < pos("本文Z"));
+    }
+
+    #[test]
+    fn load_notes_in_english_have_no_japanese_and_are_the_same_notes_as_japanese() {
+        let ja_chars = |s: &str| s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c));
+        let long = "x".repeat(MAX_BODY_CHARS + 1);
+        let input = files(&[
+            ("nomark", "plain\n"),
+            ("noglob", "<!-- paths: , -->\nbody\n"),
+            ("nobody", "<!-- paths: a/** -->\n  \n"),
+            ("brace", "<!-- paths: {a,b}/** -->\nbody\n"),
+            ("long", &format!("<!-- paths: a/** -->\n{long}")),
+            ("link", SYMLINK_SENTINEL),
+        ]);
+        let ja = load(&input, Lang::Ja).notes;
+        let en = load(&input, Lang::En).notes;
+        assert_eq!(ja.len(), 6);
+        assert_eq!(ja.len(), en.len());
+        for n in &en {
+            assert!(!ja_chars(n), "{n}");
+        }
+        assert!(en.iter().any(|n| n.contains("`brace`") && n.contains("`{a,b}`")));
     }
 }

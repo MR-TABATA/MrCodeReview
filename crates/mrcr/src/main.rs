@@ -661,7 +661,7 @@ fn run_review(args: ReviewArgs) -> i32 {
         };
 
         let related_block = if r.needs_related {
-            related::render(&related::collect(&repo_path, &snap, &related::Limits::default()))
+            related::render(&related::collect(&repo_path, &snap, &related::Limits::default(), Lang::from_code(&args.lang).unwrap_or_default()))
         } else {
             String::new()
         };

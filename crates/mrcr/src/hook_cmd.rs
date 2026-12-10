@@ -321,7 +321,7 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool, lang: Lang) -> i3
         notes.extend(gate.conventions_blocked(lang));
     }
     if gate.allowed() {
-        notes.extend(mrcr_core::instructions::load(&gate.files.instructions).notes);
+        notes.extend(mrcr_core::instructions::load(&gate.files.instructions, lang).notes);
     }
     // 案内を hooks.log に書けなかった件数。フックだけを使う人は、ログでしか理由を追えないので、実行の結果にも添える
     let mut lost_notes = 0usize;

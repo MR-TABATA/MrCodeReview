@@ -1260,7 +1260,7 @@ fn run_review_with_specs(
         provider_info = provider.info();
         // 差分に出ていない関連コードも見る観点（`<!-- related -->`）は、使用箇所を集めて、差分の前に添える
         if recipe.needs_related {
-            let r = related::collect(Path::new(&snap.repo), &snap, &settings.related_limits());
+            let r = related::collect(Path::new(&snap.repo), &snap, &settings.related_limits(), i18n::Lang::from_code(resolved_lang).unwrap_or_default());
             related = Some(r);
         }
         let block = related.as_ref().map(related::render).unwrap_or_default();

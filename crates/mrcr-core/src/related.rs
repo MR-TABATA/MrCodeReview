@@ -9,6 +9,7 @@
 //! - 上限（合計のバイト数・名前の数・1 つの名前あたりの件数・前後の行数）は、すべて設定。
 //! - 送ったもの・送らなかったものは、レビューの記録に残す（何を根拠に見たのかを、あとから確かめられる）。
 
+use crate::i18n::{fill, Lang};
 use crate::carry;
 use crate::proc;
 use crate::snapshot::{FileDiff, Snapshot};
@@ -237,7 +238,8 @@ fn parse_grep_line(line: &str) -> Option<(String, u32)> {
 }
 
 /// 名前を含む行（単語として）を探す。追跡されている・未追跡（`.gitignore` 外）のテキストファイル。
-fn grep(root: &Path, name: &str) -> Result<Vec<(String, u32)>, String> {
+fn grep(root: &Path, name: &str, lang: Lang) -> Result<Vec<(String, u32)>, String> {
+    let t = &lang.texts().related;
     let child = proc::spawn(
         Command::new("git")
             .arg("-C")
@@ -247,9 +249,9 @@ fn grep(root: &Path, name: &str) -> Result<Vec<(String, u32)>, String> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped()),
     )
-    .map_err(|e| format!("git を起動できません: {e}"))?;
+    .map_err(|e| fill(t.git_spawn, &[("e", &e.to_string())]))?;
     let out = proc::wait_with_timeout(child, GREP_TIMEOUT).map_err(|e| match e {
-        proc::Wait::Timeout => format!("git grep が {} 秒で終わらなかった", GREP_TIMEOUT.as_secs()),
+        proc::Wait::Timeout => fill(t.grep_timeout, &[("secs", &GREP_TIMEOUT.as_secs().to_string())]),
         proc::Wait::Io(e) => e,
     })?;
     match out.status.code() {
@@ -287,12 +289,14 @@ fn merge_ranges(mut hits: Vec<u32>, ctx: u32, total: u32) -> Vec<(u32, u32)> {
 }
 
 /// 差分で変更した名前の、差分に出ていない使用箇所を集める。
-pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits) -> Related {
+pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits, lang: Lang) -> Related {
+    let t = &lang.texts().related;
     let mut rel = Related::default();
+    let mut search_failed = false;
     let shown = shown_ranges(&snap.files);
     let candidates = names(&snap.files);
     if candidates.is_empty() {
-        rel.notes.push("関連コード: 差分から、調べる名前が見つかりませんでした".into());
+        rel.notes.push(t.no_names.into());
         return rel;
     }
     let mut budget = limits.max_bytes;
@@ -300,10 +304,11 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits) -> Related {
 
     for (name, seen) in candidates.into_iter().take(limits.max_names) {
         let why = why(&seen);
-        let hits = match grep(root, &name) {
+        let hits = match grep(root, &name, lang) {
             Ok(h) => h,
             Err(e) => {
-                rel.notes.push(format!("関連コード: 「{name}」を探せませんでした（{e}）"));
+                search_failed = true;
+                rel.notes.push(fill(t.search_failed, &[("name", &name), ("e", &e)]));
                 continue;
             }
         };
@@ -326,7 +331,7 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits) -> Related {
         }
         if total > limits.skip_over_hits {
             report.status = "too_many".into();
-            rel.notes.push(format!("関連コード: 「{name}」は使用箇所が {total} か所と多く、手がかりにならないので除きました"));
+            rel.notes.push(fill(t.too_many, &[("name", &name), ("total", &total.to_string())]));
             rel.names.push(report);
             continue;
         }
@@ -365,11 +370,11 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits) -> Related {
         rel.names.push(report);
     }
     if budget_hit {
-        rel.notes.push(format!("関連コード: 合計の上限（{} バイト）に達したので、残りの使用箇所は送りませんでした", limits.max_bytes));
+        rel.notes.push(fill(t.budget, &[("max", &limits.max_bytes.to_string())]));
     }
     let sent = rel.snippets.len();
-    if sent == 0 && !rel.notes.iter().any(|n| n.contains("探せませんでした")) {
-        rel.notes.push("関連コード: 差分に出ていない使用箇所は見つかりませんでした".into());
+    if sent == 0 && !search_failed {
+        rel.notes.push(t.none_found.into());
     }
     rel
 }
@@ -483,7 +488,7 @@ mod tests {
         ]);
         std::fs::write(dir.join("lib.js"), "export function computeArea(size) {\n  return size * size;\n}\nconst MAX_SIZE = 3;\n").unwrap();
         let snap = snap_of(&dir);
-        let rel = collect(&dir, &snap, &Limits::default());
+        let rel = collect(&dir, &snap, &Limits::default(), Lang::Ja);
 
         let files: Vec<&str> = rel.snippets.iter().filter(|s| s.name == "computeArea").map(|s| s.file.as_str()).collect();
         assert_eq!(files, vec!["main.js", "report.js"], "差分に出ているファイル（lib.js）の、差分の範囲内は送らない");
@@ -512,7 +517,7 @@ mod tests {
         std::fs::write(dir.join("big_user.js"), big).unwrap();
         let snap = snap_of(&dir);
         assert!(snap.files.iter().any(|f| f.path == "small_user.js") && !snap.files.iter().any(|f| f.path == "big_user.js"));
-        let rel = collect(&dir, &snap, &Limits::default());
+        let rel = collect(&dir, &snap, &Limits::default(), Lang::Ja);
         let files: Vec<&str> = rel.snippets.iter().map(|s| s.file.as_str()).collect();
         assert!(files.contains(&"big_user.js"), "差分から外れた未追跡ファイルは探す: {files:?}");
         assert!(!files.contains(&"small_user.js"), "差分に全体が出ているファイルは、重ねて送らない: {files:?}");
@@ -528,14 +533,14 @@ mod tests {
             ("calls.js", &many),
         ]);
         std::fs::write(dir.join("lib.js"), "export function computeArea(size) {\n  return size * size;\n}\n").unwrap();
-        let rel = collect(&dir, &snap_of(&dir), &Limits::default());
+        let rel = collect(&dir, &snap_of(&dir), &Limits::default(), Lang::Ja);
         let r = rel.names.iter().find(|n| n.name == "computeArea").unwrap();
         assert_eq!(r.status, "too_many");
         assert_eq!(r.hits, 60);
         assert!(rel.snippets.iter().all(|s| s.name != "computeArea"));
         assert!(rel.notes.iter().any(|n| n.contains("computeArea") && n.contains("60 か所") && n.contains("除きました")), "{:?}", rel.notes);
         // 上限を上げれば、送る
-        let rel2 = collect(&dir, &snap_of(&dir), &Limits { skip_over_hits: 100, ..Limits::default() });
+        let rel2 = collect(&dir, &snap_of(&dir), &Limits { skip_over_hits: 100, ..Limits::default() }, Lang::Ja);
         assert!(rel2.snippets.iter().any(|s| s.name == "computeArea"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -550,15 +555,15 @@ mod tests {
         std::fs::write(dir.join("lib.js"), "export function computeArea(size) {\n  return size * size;\n}\n").unwrap();
         let snap = snap_of(&dir);
         // 1 つの名前あたり 2 件まで（離れているので、別々の範囲）
-        let rel = collect(&dir, &snap, &Limits { hits_per_name: 2, ..Limits::default() });
+        let rel = collect(&dir, &snap, &Limits { hits_per_name: 2, ..Limits::default() }, Lang::Ja);
         assert_eq!(rel.snippets.iter().filter(|s| s.name == "computeArea").count(), 2);
         // 合計の上限が小さければ、送らず、理由を残す
-        let tiny = collect(&dir, &snap, &Limits { max_bytes: 50, ..Limits::default() });
+        let tiny = collect(&dir, &snap, &Limits { max_bytes: 50, ..Limits::default() }, Lang::Ja);
         assert!(tiny.snippets.is_empty());
         assert!(tiny.notes.iter().any(|n| n.contains("上限（50 バイト）")), "{:?}", tiny.notes);
         assert!(tiny.names.iter().any(|n| n.status == "budget"), "{:?}", tiny.names);
         // 名前の数
-        let one = collect(&dir, &snap, &Limits { max_names: 1, ..Limits::default() });
+        let one = collect(&dir, &snap, &Limits { max_names: 1, ..Limits::default() }, Lang::Ja);
         assert_eq!(one.names.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -567,7 +572,7 @@ mod tests {
     fn a_name_used_nowhere_else_is_reported_as_none() {
         let dir = repo("none", &[("lib.js", "export function onlyHere(a) {\n  return a;\n}\n")]);
         std::fs::write(dir.join("lib.js"), "export function onlyHere(a, b) {\n  return a + b;\n}\n").unwrap();
-        let rel = collect(&dir, &snap_of(&dir), &Limits::default());
+        let rel = collect(&dir, &snap_of(&dir), &Limits::default(), Lang::Ja);
         assert!(rel.snippets.is_empty());
         assert_eq!(rel.names.iter().find(|n| n.name == "onlyHere").unwrap().status, "none");
         assert!(rel.notes.iter().any(|n| n.contains("見つかりませんでした")));

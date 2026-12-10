@@ -443,6 +443,27 @@ pub struct NotesTexts {
     pub write_done: &'static str,
 }
 
+/// 関連コード（`related.rs`）の集め方の注意。見出し・節の文は、プロンプトの一部なので、ここに無い。
+pub struct RelatedTexts {
+    pub no_names: &'static str,
+    pub search_failed: &'static str,
+    pub too_many: &'static str,
+    pub budget: &'static str,
+    pub none_found: &'static str,
+    pub git_spawn: &'static str,
+    pub grep_timeout: &'static str,
+}
+
+/// パスごとの指示（`instructions.rs`）を使わなかった理由。
+pub struct InstructionsTexts {
+    pub symlink: &'static str,
+    pub no_marker: &'static str,
+    pub no_globs: &'static str,
+    pub empty: &'static str,
+    pub too_long: &'static str,
+    pub unsupported_glob: &'static str,
+}
+
 /// Git フック（`mrcr hook`・`crates/mrcr/src/hook_cmd.rs`）の出力と、`hooks.log` に残す文。
 pub struct HookTexts {
     pub st_repo: &'static str,
@@ -916,6 +937,8 @@ pub struct Texts {
     pub app: AppTexts,
     pub run: RunTexts,
     pub hook: HookTexts,
+    pub related: RelatedTexts,
+    pub instr: InstructionsTexts,
     pub byok: ByokTexts,
     pub notes: NotesTexts,
     pub keychain: KeychainTexts,
@@ -1791,6 +1814,23 @@ pub static TEXTS_JA: Texts = Texts {
         write_memo: "メモを書けない: {cause}",
         write_done: "対応済みの印を書けない: {cause}",
     },
+    related: RelatedTexts {
+        no_names: "関連コード: 差分から、調べる名前が見つかりませんでした",
+        search_failed: "関連コード: 「{name}」を探せませんでした（{e}）",
+        too_many: "関連コード: 「{name}」は使用箇所が {total} か所と多く、手がかりにならないので除きました",
+        budget: "関連コード: 合計の上限（{max} バイト）に達したので、残りの使用箇所は送りませんでした",
+        none_found: "関連コード: 差分に出ていない使用箇所は見つかりませんでした",
+        git_spawn: "git を起動できません: {e}",
+        grep_timeout: "git grep が {secs} 秒で終わらなかった",
+    },
+    instr: InstructionsTexts {
+        symlink: "指示 `{id}` は使いませんでした（シンボリックリンクです。リンク先は読みません。通常のファイルにしてください）",
+        no_marker: "指示 `{id}` は使いませんでした（先頭に `<!-- paths: ... -->` のマーカーがありません。全体に当てることはしません）",
+        no_globs: "指示 `{id}` は使いませんでした（マーカーに glob がありません）",
+        empty: "指示 `{id}` は使いませんでした（本文が空です）",
+        too_long: "指示 `{id}` は使いませんでした（本文が {len} 文字で、上限の {max} 文字を超えています。切り詰めはしません）",
+        unsupported_glob: "指示 `{id}` の glob `{glob}` は対応しない記法です（{syntax}・`[abc]`・先頭の `!`・不正な `**`）。文字のまま照合するため、何にも当たりません。複数ほしいときは、カンマで glob を並べてください",
+    },
     hook: HookTexts {
         st_repo: "リポジトリ: {repo}",
         st_setting: "設定: {state}（観点: {recipes}）",
@@ -2463,6 +2503,23 @@ pub static TEXTS_EN: Texts = Texts {
         only_fix: "Only findings marked \"Fix\" can be marked as done (first set the triage to \"Fix\")",
         write_memo: "Cannot write the memo: {cause}",
         write_done: "Cannot write the done mark: {cause}",
+    },
+    related: RelatedTexts {
+        no_names: "Related code: no names to look up were found in the diff",
+        search_failed: "Related code: could not search for \"{name}\" ({e})",
+        too_many: "Related code: \"{name}\" has {total} usages, which is too many to be a clue, so it was left out",
+        budget: "Related code: the total limit ({max} bytes) was reached, so the remaining usages were not sent",
+        none_found: "Related code: no usages outside the diff were found",
+        git_spawn: "Cannot start git: {e}",
+        grep_timeout: "git grep did not finish in {secs} seconds",
+    },
+    instr: InstructionsTexts {
+        symlink: "The instruction `{id}` was not used (it is a symbolic link; the link target is not read. Make it a regular file)",
+        no_marker: "The instruction `{id}` was not used (it has no `<!-- paths: ... -->` marker at the top; it is not applied to everything)",
+        no_globs: "The instruction `{id}` was not used (the marker has no glob)",
+        empty: "The instruction `{id}` was not used (the body is empty)",
+        too_long: "The instruction `{id}` was not used (the body is {len} characters, over the limit of {max}; it is not truncated)",
+        unsupported_glob: "The glob `{glob}` of the instruction `{id}` uses unsupported syntax ({syntax}, `[abc]`, a leading `!`, an invalid `**`). It is matched literally, so it matches nothing. To specify several, list the globs separated by commas",
     },
     hook: HookTexts {
         st_repo: "Repository: {repo}",
@@ -3331,6 +3388,45 @@ mod builtin_recipe_tests {
             if !["in_file", "serialize"].contains(&name) {
                 assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
             }
+        }
+    }
+
+    #[test]
+    fn related_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().related, &Lang::En.texts().related);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("no_names", ja.no_names, en.no_names),
+            ("search_failed", ja.search_failed, en.search_failed),
+            ("too_many", ja.too_many, en.too_many),
+            ("budget", ja.budget, en.budget),
+            ("none_found", ja.none_found, en.none_found),
+            ("git_spawn", ja.git_spawn, en.git_spawn),
+            ("grep_timeout", ja.grep_timeout, en.grep_timeout),
+        ];
+        assert_eq!(all.len(), 7);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+        }
+    }
+
+    #[test]
+    fn instr_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().instr, &Lang::En.texts().instr);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("symlink", ja.symlink, en.symlink),
+            ("no_marker", ja.no_marker, en.no_marker),
+            ("no_globs", ja.no_globs, en.no_globs),
+            ("empty", ja.empty, en.empty),
+            ("too_long", ja.too_long, en.too_long),
+            ("unsupported_glob", ja.unsupported_glob, en.unsupported_glob),
+        ];
+        assert_eq!(all.len(), 6);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
         }
     }
 }
