@@ -1,5 +1,6 @@
 pub use mrcr_core::{agent_report, carry, db, findings, format, hooks, i18n, instructions, notes, proc, related, snapshot, spec, store, triage, trust, usage};
 
+mod applang;
 mod applock;
 mod byok;
 mod handoff;
@@ -260,12 +261,12 @@ async fn hook_set(state: tauri::State<'_, AppState>, repo: String, enabled: bool
 
 /// 入口の確認（登録済みか）つき。コマンドは、この 2 つだけを呼ぶ。
 fn hook_status_checked(data_dir: &Path, repo: &str) -> Result<hooks::Status, String> {
-    repos::require_registered(data_dir, repo)?;
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     hooks::status(data_dir, repo)
 }
 
 fn hook_set_checked(data_dir: &Path, repo: &str, enabled: bool, recipes: &[String], specs: &[String]) -> Result<hooks::Status, String> {
-    repos::require_registered(data_dir, repo)?;
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     hooks::set_specs(data_dir, repo, enabled, recipes, specs)
 }
 
@@ -517,6 +518,7 @@ async fn repo_data(state: tauri::State<'_, AppState>, paths: Vec<String>) -> Res
 async fn repos_load(state: tauri::State<'_, AppState>, legacy: Vec<repos::LegacyRepo>) -> Result<repos::RepoList, String> {
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || repos::import_legacy(&data_dir, &legacy)).await.map_err(|e| e.to_string())?
+        .map_err(|e| e.localized())
 }
 
 /// リポジトリを登録する。上限に達していて、新しい行が要るときは、何も変えず `limit_reached` を返す。
@@ -526,24 +528,28 @@ async fn repo_add(state: tauri::State<'_, AppState>, path: String, name: Option<
     tauri::async_runtime::spawn_blocking(move || repos::add_with(&data_dir, &path, name.as_deref(), confirm_move.unwrap_or(false)))
         .await
         .map_err(|e| e.to_string())?
+        .map_err(|e| e.localized())
 }
 
 #[tauri::command]
 async fn repo_rename(state: tauri::State<'_, AppState>, id: String, name: Option<String>) -> Result<repos::RepoList, String> {
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || repos::rename(&data_dir, &id, name.as_deref())).await.map_err(|e| e.to_string())?
+        .map_err(|e| e.localized())
 }
 
 #[tauri::command]
 async fn repo_restore(state: tauri::State<'_, AppState>, id: String) -> Result<repos::RepoList, String> {
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || repos::restore(&data_dir, &id)).await.map_err(|e| e.to_string())?
+        .map_err(|e| e.localized())
 }
 
 #[tauri::command]
 async fn repo_move(state: tauri::State<'_, AppState>, id: String, delta: i32) -> Result<repos::RepoList, String> {
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || repos::move_row(&data_dir, &id, delta)).await.map_err(|e| e.to_string())?
+        .map_err(|e| e.localized())
 }
 
 /// 解除する。履歴が 1 件もなければ登録ごと消え（枠が戻る）、あれば非表示にするだけ（枠は戻らない）。
@@ -551,6 +557,7 @@ async fn repo_move(state: tauri::State<'_, AppState>, id: String, delta: i32) ->
 async fn repo_unlink(state: tauri::State<'_, AppState>, id: String) -> Result<repos::UnlinkOutcome, String> {
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || repos::unlink(&data_dir, &id)).await.map_err(|e| e.to_string())?
+        .map_err(|e| e.localized())
 }
 
 #[derive(Serialize)]
@@ -570,6 +577,7 @@ async fn repo_delete_data(state: tauri::State<'_, AppState>, id: String) -> Resu
     tauri::async_runtime::spawn_blocking(move || repos::delete_data(&data_dir, &id).map(|(removed, list, unattributed_reviews)| DeleteOutcome { removed, list, unattributed_reviews }))
         .await
         .map_err(|e| e.to_string())?
+        .map_err(|e| e.localized())
 }
 
 /// BYOK の状態（キーの有無と末尾 4 文字・モデル名・最大出力トークン）。キーそのものは返さない。
@@ -671,7 +679,7 @@ fn state_label(st: &trust::State) -> &'static str {
 }
 
 fn repo_trust_checked(data_dir: &Path, repo: &str) -> Result<RepoTrust, String> {
-    repos::require_registered(data_dir, repo)?;
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     let key = trust::key_for(Path::new(repo));
     let gate = trust::Gate::open(data_dir, &key, Path::new(repo));
     let conventions = ConventionsTrust {
@@ -685,7 +693,7 @@ fn repo_trust_checked(data_dir: &Path, repo: &str) -> Result<RepoTrust, String> 
 
 /// 確認する。`expected_hash` は、画面に見せた内容のハッシュ。いま読み直した内容と違えば、記録せず、エラーにする（見せていない内容を、確認したことにしない）。
 fn repo_trust_confirm_checked(data_dir: &Path, repo: &str, expected_hash: &str) -> Result<RepoTrust, String> {
-    repos::require_registered(data_dir, repo)?;
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     let key = trust::key_for(Path::new(repo));
     let mut gate = trust::Gate::open(data_dir, &key, Path::new(repo));
     if gate.hash() != expected_hash {
@@ -697,7 +705,7 @@ fn repo_trust_confirm_checked(data_dir: &Path, repo: &str, expected_hash: &str) 
 
 /// 規約ファイルを送ってよいと確認する（観点・指示の確認とは別）。`expected_hash` は、画面に見せた規約ファイルのハッシュ。
 fn repo_trust_confirm_conventions_checked(data_dir: &Path, repo: &str, expected_hash: &str) -> Result<RepoTrust, String> {
-    repos::require_registered(data_dir, repo)?;
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     let key = trust::key_for(Path::new(repo));
     let mut gate = trust::Gate::open(data_dir, &key, Path::new(repo));
     if gate.conv_hash() != expected_hash {
@@ -708,13 +716,13 @@ fn repo_trust_confirm_conventions_checked(data_dir: &Path, repo: &str, expected_
 }
 
 fn repo_trust_revoke_conventions_checked(data_dir: &Path, repo: &str) -> Result<RepoTrust, String> {
-    repos::require_registered(data_dir, repo)?;
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     trust::Gate::revoke_conventions(data_dir, &trust::key_for(Path::new(repo)))?;
     repo_trust_checked(data_dir, repo)
 }
 
 fn repo_trust_revoke_checked(data_dir: &Path, repo: &str) -> Result<RepoTrust, String> {
-    repos::require_registered(data_dir, repo)?;
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     trust::Gate::revoke(data_dir, &trust::key_for(Path::new(repo)))?;
     repo_trust_checked(data_dir, repo)
 }
@@ -758,7 +766,7 @@ async fn list_bases(state: tauri::State<'_, AppState>, repo: String) -> Result<V
 
 /// 実行の入口の確認（登録済みか）つき。コマンドは、この関数だけを呼ぶ（配線の抜けを、テストで見つけるため）。
 fn list_bases_checked(data_dir: &Path, repo: &str) -> Result<Vec<snapshot::BaseOption>, String> {
-    repos::require_registered(data_dir, repo)?;
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     // 「前回のレビューの続き」。履歴が読めない・前回が無い・前回の HEAD がいまの履歴に無いときは、出さない（黙って全体を送らない）
     // 「履歴が無い」（None）と「履歴を読めない」（Err）は区別する。後者は、原因を残して、ほかの選択肢だけを出す
     let last = match snapshot::toplevel(repo) {
@@ -787,7 +795,7 @@ struct ContinueInfo {
 
 /// 前回が無い・前回の HEAD がいまの履歴に無い（rebase など）・別のブランチのときは `Ok(None)`（黙って全体を送らない。ボタンを出さないだけ）。
 fn continue_info_checked(data_dir: &Path, repo: &str, recipe_id: &str) -> Result<Option<ContinueInfo>, String> {
-    repos::require_registered(data_dir, repo)?;
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     let top = snapshot::toplevel(repo)?;
     let Some(prev) = store::recent_ok(data_dir, &top, recipe_id, 1).into_iter().next() else { return Ok(None) };
     let last = snapshot::LastReview { head: prev.snapshot.head.clone(), created_at: prev.created_at, covered: vec![recipe_id.to_string()] };
@@ -822,7 +830,7 @@ async fn preview_snapshot(state: tauri::State<'_, AppState>, repo: String, base:
 
 /// 実行の入口の確認（登録済みか）つき。
 fn preview_checked(data_dir: &Path, repo: &str, base: Option<&str>) -> Result<snapshot::Snapshot, String> {
-    repos::require_registered(data_dir, repo)?;
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     let p = Path::new(repo);
     if p.is_file() {
         return snapshot::take_file(p);
@@ -841,7 +849,7 @@ async fn list_spec_files(
 ) -> Result<Vec<String>, String> {
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        repos::require_registered(&data_dir, &repo)?;
+        repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
         let top = snapshot::toplevel(&repo)?;
         let mut out = Vec::new();
         collect_spec_files_rec(Path::new(&top), Path::new(&top), 0, &mut out);
@@ -885,7 +893,7 @@ async fn list_spec_sections(
 ) -> Result<Vec<spec::SectionMeta>, String> {
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        repos::require_registered(&data_dir, &repo)?;
+        repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
         let top = snapshot::toplevel(&repo)?;
         let safe_path = spec::safe_repo_relative_path(Path::new(&top), Path::new(&rel_path))?;
         if !spec::is_supported_spec_extension(&safe_path) {
@@ -908,7 +916,7 @@ async fn preview_spec(
 ) -> Result<SpecPreview, String> {
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        repos::require_registered(&data_dir, &repo)?;
+        repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
         let top = snapshot::toplevel(&repo)?;
         let ctx = build_spec_context(Path::new(&top), &param)?;
         let sections = if let spec::SpecSource::File { .. } = &ctx.source {
@@ -1044,7 +1052,7 @@ fn run_review_checked_with_specs(
     lang: Option<&str>,
     specs: &[SpecParam],
 ) -> Result<ReviewRecord, String> {
-    repos::require_registered(data_dir, repo)?;
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     run_review_with_specs(data_dir, repo, recipe_id, provider_id, base, lang, specs)
 }
 
@@ -2058,6 +2066,7 @@ fn schedule_localize_system_menus(app: &tauri::AppHandle, resolved: &str) -> Res
 #[tauri::command]
 async fn set_menu_language(app: tauri::AppHandle, lang: String) -> Result<(), String> {
     let resolved = resolve_lang_arg(Some(lang.as_str()))?;
+    applang::set(i18n::Lang::from_code(resolved).unwrap_or_default());
     let menu = build_menu_with_lang(&app, resolved).map_err(|e| e.to_string())?;
     app.set_menu(menu).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
@@ -2132,6 +2141,7 @@ pub fn run() {
                 eprintln!("{e}");
                 system_lang().code()
             });
+            applang::set(i18n::Lang::from_code(resolved_initial_lang).unwrap_or_default());
             if let Err(e) = build_menu_with_lang(app.handle(), resolved_initial_lang)
                 .and_then(|m| app.set_menu(m).map(|_| ()))
             {
