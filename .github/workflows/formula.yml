@@ -1,0 +1,32 @@
+# Homebrew の formula（homebrew/mrcr.rb）を変えたときだけ、書いた sha256 が、公開済みの配布物の実物と合うかを確かめる。
+#
+# 書き間違いや、別の版の値を貼ると、`brew install` が失敗し、利用者が入れられなくなる。
+# formula は、版を上げて公開した「あと」に更新する流れなので、url の配布物は、この時点で公開済みのはず。
+# 版や README の食い違い（ネットワーク不要）は、ci.yml の `cargo test`（formula_consistency）が見る。
+#
+# 注意: 見るのは、このリポジトリの formula（下書き）。brew が読む MR-TABATA/homebrew-tap の formula ではない。
+name: Formula
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - homebrew/mrcr.rb
+      - scripts/verify-formula.sh
+      - .github/workflows/formula.yml
+  pull_request:
+    paths:
+      - homebrew/mrcr.rb
+      - scripts/verify-formula.sh
+      - .github/workflows/formula.yml
+
+permissions:
+  contents: read
+
+jobs:
+  sha256:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 配布物の sha256 を、formula の値と照合する
+        run: scripts/verify-formula.sh
