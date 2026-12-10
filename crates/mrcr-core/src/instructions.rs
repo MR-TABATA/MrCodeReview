@@ -401,7 +401,7 @@ mod tests {
         let mut g = Gate::open(Path::new("/nonexistent-data"), "/r", Path::new("/nonexistent-repo"));
         g.files = RepoFiles { recipes: Vec::new(), instructions: files(&[("sql", "<!-- paths: **/*.sql -->\n破壊的変更\n"), ("nomark", "x")]) };
         let changed = vec!["db/a.sql".to_string()];
-        for st in [State::NeverConfirmed, State::Changed, State::Unreadable("x".into())] {
+        for st in [State::NeverConfirmed, State::Changed, State::Unreadable(crate::trust::TrustError::Serialize { cause: "x".into() })] {
             g.state = st;
             assert_eq!(block_for(&g, &changed, "ja"), (String::new(), Vec::new()));
         }

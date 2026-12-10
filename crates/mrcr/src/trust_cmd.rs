@@ -3,6 +3,7 @@
 //! 答えは、リポジトリの外（データの置き場の `trust.json`）に、リポジトリの絶対パスをキーにして保存する（`mrcr_core::trust`）。
 //! 確認の入口は、ここ（CLI）・フックを ON にするとき・Mac アプリ。フックは背景で動くので、その場では聞かない。
 
+use mrcr_core::i18n::{fill, Lang};
 use mrcr_core::trust::{Gate, State};
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -23,15 +24,16 @@ fn describe(gate: &Gate) -> String {
 }
 
 /// 「使ってよいか」を、端末で聞く。y / yes のときだけ true（Enter だけは、いいえ）。
-fn ask(gate: &Gate) -> bool {
+fn ask(gate: &Gate, lang: Lang) -> bool {
+    let t = &lang.texts().tcmd;
     let why = match &gate.state {
-        State::Changed => "確認したあとに、内容が変わりました。",
-        _ => "まだ確認していません。",
+        State::Changed => t.changed_since,
+        _ => t.not_yet,
     };
-    eprintln!("このリポジトリには、レビューの指示になるファイルがあります（{why}）:");
+    eprintln!("{}", fill(t.ask_header, &[("why", why)]));
     eprint!("{}", describe(gate));
-    eprintln!("これらの内容は、LLM に送るプロンプトに入ります。内容を信頼できるときだけ、使ってください（信頼しない場合は、組み込みの観点だけで、レビューします）。");
-    eprint!("使ってよいですか？ [y/N] ");
+    eprintln!("{}", t.ask_warn);
+    eprint!("{}", t.ask_prompt);
     let _ = std::io::stderr().flush();
     let mut line = String::new();
     if std::io::stdin().read_line(&mut line).is_err() {
@@ -41,17 +43,18 @@ fn ask(gate: &Gate) -> bool {
 }
 
 /// 規約ファイル（`conventions` 観点が送る）の確認を、端末で聞く。送るファイルの名前と文字数を見せる。
-fn ask_conventions(gate: &Gate) -> bool {
+fn ask_conventions(gate: &Gate, lang: Lang) -> bool {
+    let t = &lang.texts().tcmd;
     let why = match &gate.conv_state {
-        State::Changed => "確認したあとに、内容が変わりました。",
-        _ => "まだ確認していません。",
+        State::Changed => t.changed_since,
+        _ => t.not_yet,
     };
-    eprintln!("観点 conventions は、リポジトリの規約ファイルを、全文、LLM に送ります（{why}）:");
-    for d in gate.conv.describe() {
+    eprintln!("{}", fill(t.ask_conv_header, &[("why", why)]));
+    for d in gate.conv.describe(lang) {
         eprintln!("  - {d}");
     }
-    eprintln!("内容を信頼できるときだけ、使ってください（信頼しない場合は、この観点は走らせません）。");
-    eprint!("送ってよいですか？ [y/N] ");
+    eprintln!("{}", t.ask_conv_warn);
+    eprint!("{}", t.ask_conv_prompt);
     let _ = std::io::stderr().flush();
     let mut line = String::new();
     if std::io::stdin().read_line(&mut line).is_err() {
@@ -62,35 +65,38 @@ fn ask_conventions(gate: &Gate) -> bool {
 
 /// レビューを始めるときの確認。端末で人が答えられる（`ask_user`）ときだけ聞く。聞かなかった・「いいえ」のときは、使えない状態のまま返す。
 /// 呼び出し側は、`gate.notes()` を画面（標準エラー）に出す。
-pub fn open_for_review(dir: &Path, repo: &Path, ask_user: bool, wants_conventions: bool) -> Gate {
+pub fn open_for_review(dir: &Path, repo: &Path, ask_user: bool, wants_conventions: bool, lang: Lang) -> Gate {
+    let t = &lang.texts().tcmd;
     let key = key_for(repo);
     let mut gate = Gate::open(dir, &key, repo);
-    if matches!(gate.state, State::NeverConfirmed | State::Changed) && ask_user && interactive() && ask(&gate) {
+    if matches!(gate.state, State::NeverConfirmed | State::Changed) && ask_user && interactive() && ask(&gate, lang) {
         if let Err(e) = gate.confirm(dir) {
-            eprintln!("エラー: 確認を記録できませんでした: {e}");
+            eprintln!("{}", fill(t.record_failed, &[("e", &e.message(lang))]));
         }
     }
     // 規約ファイルの確認は、観点 conventions を選んだときだけ（観点・指示の確認とは別）
-    if wants_conventions && matches!(gate.conv_state, State::NeverConfirmed | State::Changed) && ask_user && interactive() && ask_conventions(&gate) {
+    if wants_conventions && matches!(gate.conv_state, State::NeverConfirmed | State::Changed) && ask_user && interactive() && ask_conventions(&gate, lang) {
         if let Err(e) = gate.confirm_conventions(dir) {
-            eprintln!("エラー: 規約ファイルの確認を記録できませんでした: {e}");
+            eprintln!("{}", fill(t.record_conv_failed, &[("e", &e.message(lang))]));
         }
     }
     gate
 }
 
 /// フックを ON にしたあとの案内。確認が要るのに済んでいなければ、端末では聞き、聞けなければ、方法を伝える。
-pub fn offer_after_hook_enable(dir: &Path, repo: &Path, wants_conventions: bool) {
-    let gate = open_for_review(dir, repo, true, wants_conventions);
-    for n in gate.notes() {
-        eprintln!("注意: {n}");
+pub fn offer_after_hook_enable(dir: &Path, repo: &Path, wants_conventions: bool, lang: Lang) {
+    let texts = lang.texts();
+    let t = &texts.tcmd;
+    let gate = open_for_review(dir, repo, true, wants_conventions, lang);
+    for n in gate.notes(lang) {
+        eprintln!("{}", fill(texts.run.notice, &[("n", &n)]));
     }
     if matches!(gate.state, State::NeverConfirmed | State::Changed) {
-        eprintln!("フックは背景で動くので、確認が済むまでは、組み込みの観点だけで動きます（使わなかったことは、hooks.log に残ります）。");
+        eprintln!("{}", t.hook_background);
     }
     if wants_conventions {
-        if let Some(why) = gate.conventions_blocked() {
-            eprintln!("注意: {why}（フックでは、確認が済むまで、観点 conventions は走りません。使わなかったことは、hooks.log に残ります）");
+        if let Some(why) = gate.conventions_blocked(lang) {
+            eprintln!("{}", fill(t.hook_conv_blocked, &[("why", &why)]));
         }
     }
 }
@@ -103,29 +109,31 @@ pub enum Ask {
 }
 
 /// `mrcr trust`。
-pub fn run(dir: &Path, repo: &Path, revoke: bool, yes: bool, status: bool, json: bool) -> i32 {
-    run_with(dir, repo, revoke, yes, status, json, interactive(), &mut |g, which| match which {
-        Ask::RecipesAndInstructions => ask(g),
-        Ask::Conventions => ask_conventions(g),
+pub fn run(dir: &Path, repo: &Path, revoke: bool, yes: bool, status: bool, json: bool, lang: Lang) -> i32 {
+    run_with(dir, repo, revoke, yes, status, json, lang, interactive(), &mut |g, which| match which {
+        Ask::RecipesAndInstructions => ask(g, lang),
+        Ask::Conventions => ask_conventions(g, lang),
     })
 }
 
 /// `run` の本体。端末で聞けるか（`tty`）と、聞いたときの答え（`answer`）を、外から渡せる（端末の無い試験で、断る分岐を確かめるため）。
 #[allow(clippy::too_many_arguments)]
-pub fn run_with(dir: &Path, repo: &Path, revoke: bool, yes: bool, status: bool, json: bool, tty: bool, answer: &mut dyn FnMut(&Gate, Ask) -> bool) -> i32 {
+pub fn run_with(dir: &Path, repo: &Path, revoke: bool, yes: bool, status: bool, json: bool, lang: Lang, tty: bool, answer: &mut dyn FnMut(&Gate, Ask) -> bool) -> i32 {
+    let texts = lang.texts();
+    let t = &texts.tcmd;
     let key = key_for(repo);
     if revoke {
         return match Gate::revoke(dir, &key) {
             Ok(true) => {
-                println!("確認を取り消しました: {key}");
+                println!("{}", fill(t.revoked, &[("key", &key)]));
                 0
             }
             Ok(false) => {
-                println!("確認の記録はありません: {key}");
+                println!("{}", fill(t.no_record, &[("key", &key)]));
                 0
             }
             Err(e) => {
-                eprintln!("エラー: {e}");
+                eprintln!("{}", fill(texts.run.err_plain, &[("e", &e.message(lang))]));
                 2
             }
         };
@@ -144,21 +152,21 @@ pub fn run_with(dir: &Path, repo: &Path, revoke: bool, yes: bool, status: bool, 
         let code = code.max(conv_code);
         if json {
             let v = serde_json::json!({
-                "repo": key, "state": label, "files": gate.files.paths(), "notes": gate.notes(),
-                "conventions": { "state": conv_label, "files": gate.conv.describe(), "notes": gate.conv.skipped_notes() },
+                "repo": key, "state": label, "files": gate.files.paths(), "notes": gate.notes(lang),
+                "conventions": { "state": conv_label, "files": gate.conv.describe(lang), "notes": gate.conv.skipped_notes(lang) },
             });
             println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
         } else {
             println!("{key}: {label}");
             print!("{}", describe(&gate));
-            for n in gate.notes() {
+            for n in gate.notes(lang) {
                 println!("{n}");
             }
-            println!("規約ファイル（観点 conventions が送る）: {conv_label}");
-            for d in gate.conv.describe() {
+            println!("{}", fill(t.conv_status, &[("state", conv_label)]));
+            for d in gate.conv.describe(lang) {
                 println!("  - {d}");
             }
-            for n in gate.conv.skipped_notes() {
+            for n in gate.conv.skipped_notes(lang) {
                 println!("{n}");
             }
         }
@@ -166,7 +174,7 @@ pub fn run_with(dir: &Path, repo: &Path, revoke: bool, yes: bool, status: bool, 
     }
     for st in [&gate.state, &gate.conv_state] {
         if let State::Unreadable(e) = st {
-            eprintln!("エラー: {e}");
+            eprintln!("{}", fill(texts.run.err_plain, &[("e", &e.message(lang))]));
             return 2;
         }
     }
@@ -174,27 +182,27 @@ pub fn run_with(dir: &Path, repo: &Path, revoke: bool, yes: bool, status: bool, 
     let pend_conv = matches!(gate.conv_state, State::NeverConfirmed | State::Changed);
     if !pend_main && !pend_conv {
         if gate.state == State::NoFiles && gate.conv_state == State::NoFiles {
-            println!("確認するファイルはありません（.mrcodereview/recipes/・.mrcodereview/instructions/ に .md が無く、規約ファイル（CLAUDE.md・AGENTS.md）も無い）: {key}");
-            for n in gate.conv.skipped_notes() {
+            println!("{}", fill(t.nothing, &[("key", &key)]));
+            for n in gate.conv.skipped_notes(lang) {
                 println!("{n}");
             }
         } else {
-            println!("確認済みです（内容は、確認したときと同じです）: {key}");
+            println!("{}", fill(t.approved, &[("key", &key)]));
             print!("{}", describe(&gate));
-            for d in gate.conv.describe() {
-                println!("  - {d}（規約ファイル）");
+            for d in gate.conv.describe(lang) {
+                println!("{}", fill(t.conv_item, &[("d", &d)]));
             }
         }
         return 0;
     }
     if !yes && !tty {
-        eprintln!("エラー: 端末ではないため、聞けません。内容を確かめたうえで、`mrcr trust --yes` を実行してください。対象:");
+        eprintln!("{}", t.no_tty);
         if pend_main {
             eprint!("{}", describe(&gate));
         }
         if pend_conv {
-            for d in gate.conv.describe() {
-                eprintln!("  - {d}（規約ファイル）");
+            for d in gate.conv.describe(lang) {
+                eprintln!("{}", fill(t.conv_item, &[("d", &d)]));
             }
         }
         return 2;
@@ -202,7 +210,7 @@ pub fn run_with(dir: &Path, repo: &Path, revoke: bool, yes: bool, status: bool, 
     let mut declined = false;
     if pend_main {
         let ok = if yes {
-            eprintln!("--yes のため、確認します。対象:");
+            eprintln!("{}", t.yes_confirm);
             eprint!("{}", describe(&gate));
             true
         } else {
@@ -210,7 +218,7 @@ pub fn run_with(dir: &Path, repo: &Path, revoke: bool, yes: bool, status: bool, 
         };
         if ok {
             if let Err(e) = gate.confirm(dir) {
-                eprintln!("エラー: {e}");
+                eprintln!("{}", fill(texts.run.err_plain, &[("e", &e.message(lang))]));
                 return 2;
             }
         } else {
@@ -219,8 +227,8 @@ pub fn run_with(dir: &Path, repo: &Path, revoke: bool, yes: bool, status: bool, 
     }
     if pend_conv {
         let ok = if yes {
-            eprintln!("--yes のため、規約ファイルを確認します。対象:");
-            for d in gate.conv.describe() {
+            eprintln!("{}", t.yes_confirm_conv);
+            for d in gate.conv.describe(lang) {
                 eprintln!("  - {d}");
             }
             true
@@ -229,7 +237,7 @@ pub fn run_with(dir: &Path, repo: &Path, revoke: bool, yes: bool, status: bool, 
         };
         if ok {
             if let Err(e) = gate.confirm_conventions(dir) {
-                eprintln!("エラー: {e}");
+                eprintln!("{}", fill(texts.run.err_plain, &[("e", &e.message(lang))]));
                 return 2;
             }
         } else {
@@ -237,10 +245,10 @@ pub fn run_with(dir: &Path, repo: &Path, revoke: bool, yes: bool, status: bool, 
         }
     }
     if declined {
-        println!("使わないことにしたものがあります（そのぶんの確認は記録していません）");
+        println!("{}", t.declined);
         return 1;
     }
-    println!("確認しました: {key}");
+    println!("{}", fill(t.done, &[("key", &key)]));
     0
 }
 
@@ -278,7 +286,7 @@ mod tests {
     /// 聞かれた順に、決めた答えを返す。聞かれた内容も控える。
     fn go(data: &Tmp, repo: &Tmp, answers: &[(Ask, bool)]) -> (i32, Vec<Ask>) {
         let mut asked = Vec::new();
-        let code = run_with(&data.0, &repo.0, false, false, false, false, true, &mut |_, which| {
+        let code = run_with(&data.0, &repo.0, false, false, false, false, Lang::Ja, true, &mut |_, which| {
             asked.push(which);
             answers.iter().find(|(a, _)| *a == which).map(|(_, y)| *y).unwrap_or(false)
         });
@@ -331,7 +339,7 @@ mod tests {
     fn without_a_terminal_and_without_yes_nothing_is_asked_or_recorded() {
         let (data, r) = (Tmp::new("data"), repo(true));
         let mut asked = 0;
-        let code = run_with(&data.0, &r.0, false, false, false, false, false, &mut |_, _| {
+        let code = run_with(&data.0, &r.0, false, false, false, false, Lang::Ja, false, &mut |_, _| {
             asked += 1;
             true
         });

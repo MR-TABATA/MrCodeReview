@@ -503,7 +503,7 @@ mod tests {
         assert_eq!(open.iter().find(|r| r.id == "bugs").unwrap().source, "repo");
         assert!(open.iter().any(|r| r.id == "mine"));
 
-        for st in [State::NeverConfirmed, State::Changed, State::Unreadable("x".into())] {
+        for st in [State::NeverConfirmed, State::Changed, State::Unreadable(crate::trust::TrustError::Serialize { cause: "x".into() })] {
             let (closed, skipped) = list_gated(&gate(st), "ja");
             assert_eq!(closed.iter().find(|r| r.id == "bugs").unwrap().source, "builtin", "組み込みと同じ id は、組み込みを使う");
             assert!(!closed.iter().any(|r| r.id == "mine"), "リポジトリにしかない id は、使わない");

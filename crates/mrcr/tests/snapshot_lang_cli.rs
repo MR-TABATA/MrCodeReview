@@ -107,3 +107,29 @@ fn hook_status_and_log_print_no_japanese_with_lang_en_and_the_hook_run_follows_s
     assert!(!has_japanese(&log), "hooks.log に日本語が混ざっています: {log}");
     let _ = std::fs::remove_dir_all(plain.parent().unwrap());
 }
+
+#[test]
+fn trust_status_and_the_no_terminal_error_print_no_japanese_with_lang_en() {
+    let (plain, data) = scratch("trust");
+    let repo = plain.join("r");
+    std::fs::create_dir_all(repo.join(".mrcodereview/recipes")).unwrap();
+    std::fs::write(repo.join(".mrcodereview/recipes/x.md"), "# x\n").unwrap();
+    std::fs::write(repo.join("CLAUDE.md"), "rules\n").unwrap();
+    let ok = Command::new("git").arg("-C").arg(&repo).args(["init", "-q"]).status().unwrap().success();
+    assert!(ok);
+    let r = repo.to_str().unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_mrcr")).args(args).env("MRCR_DATA_DIR", &data).stdin(std::process::Stdio::null()).output().unwrap();
+        format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    };
+    for extra in [&["--status"][..], &[][..]] {
+        let mut en = vec!["--lang", "en", "trust", "-C", r];
+        en.extend_from_slice(extra);
+        let out = run(&en);
+        assert!(!has_japanese(&out), "{extra:?}: 英語の出力に日本語が混ざっています: {out}");
+        let mut ja = vec!["--lang", "ja", "trust", "-C", r];
+        ja.extend_from_slice(extra);
+        assert!(has_japanese(&run(&ja)), "{extra:?}");
+    }
+    let _ = std::fs::remove_dir_all(plain.parent().unwrap());
+}

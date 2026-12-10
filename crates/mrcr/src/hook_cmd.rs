@@ -8,7 +8,7 @@
 
 use crate::args::HookAction;
 use mrcr_core::hooks;
-use mrcr_core::i18n::{self, fill, HookTexts, Lang, RunTexts};
+use mrcr_core::i18n::{fill, HookTexts, Lang, RunTexts};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -25,7 +25,7 @@ pub fn run(action: HookAction, lang: &str) -> i32 {
             let r = hooks::set_specs(&dir, &repo.to_string_lossy(), true, &recipes, &spec, human);
             if r.is_ok() {
                 let wants_conv = recipes.iter().any(|r| r == mrcr_core::conventions::RECIPE_ID);
-                crate::trust_cmd::offer_after_hook_enable(&dir, &repo, wants_conv);
+                crate::trust_cmd::offer_after_hook_enable(&dir, &repo, wants_conv, human);
             }
             report(human, r)
         }
@@ -316,9 +316,9 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool, lang: Lang) -> i3
     // リポジトリ内の観点・指示を、確認が済んでいないため使わないときは、そのことを、この実行に添えて残す（黙って捨てない）。
     // ここでは聞かない（フックは背景で動く）。レビュー本体（`review`）が、同じ規則で、使うか使わないかを決める。
     let gate = mrcr_core::trust::Gate::open(dir, &key, Path::new(&key));
-    let mut notes = gate.notes();
+    let mut notes = gate.notes(lang);
     if entry.recipes.iter().any(|r| r == mrcr_core::conventions::RECIPE_ID) {
-        notes.extend(gate.conventions_blocked());
+        notes.extend(gate.conventions_blocked(lang));
     }
     if gate.allowed() {
         notes.extend(mrcr_core::instructions::load(&gate.files.instructions).notes);

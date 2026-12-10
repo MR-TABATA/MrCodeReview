@@ -117,7 +117,7 @@ fn main() {
         Some(Commands::Handoff { action }) => handoff_cmd::run(action),
         Some(Commands::Mcp { action }) => mcp_cmd::run(action),
         Some(Commands::Hook { action }) => hook_cmd::run(action, &cli.review.lang),
-        Some(Commands::Trust { repo, revoke, yes, status, json }) => trust_cmd::run(&resolve_data_dir(), &repo, revoke, yes, status, json),
+        Some(Commands::Trust { repo, revoke, yes, status, json }) => trust_cmd::run(&resolve_data_dir(), &repo, revoke, yes, status, json, Lang::from_code(&cli.review.lang).unwrap_or_default()),
         Some(Commands::Review(args)) => run_review(args),
         None => run_review(cli.review),
     };
@@ -481,8 +481,8 @@ fn run_review(args: ReviewArgs) -> i32 {
     // フック（--trigger hook）は背景で動くので、その場では聞かない（確認は、フックを ON にするときに聞く）。
     // 規約ファイルの確認は、`conventions` を選んだときだけ聞く（選んでいなければ、規約ファイルには触れない）
     let wants_conventions = !is_file_mode && !args.all && recipe_str.split(',').any(|s| normalize_recipe_id(s) == mrcr_core::conventions::RECIPE_ID);
-    let gate = trust_cmd::open_for_review(&data_dir, &repo_path, args.trigger.as_deref() != Some("hook"), wants_conventions);
-    for n in gate.notes() {
+    let gate = trust_cmd::open_for_review(&data_dir, &repo_path, args.trigger.as_deref() != Some("hook"), wants_conventions, Lang::from_code(&args.lang).unwrap_or_default());
+    for n in gate.notes(Lang::from_code(&args.lang).unwrap_or_default()) {
         eprintln!("{}", fill(t.notice, &[("n", &n.to_string())]));
     }
     let (all_recipes, skipped_recipes) = recipe::list_gated(&gate, &args.lang);
@@ -530,14 +530,14 @@ fn run_review(args: ReviewArgs) -> i32 {
     // `conventions`: 規約ファイルが無い・読めない・未確認のときは、走らせず、理由を出して飛ばす（黙って空のレビューにしない）
     let mut target_recipes = target_recipes;
     let conv_ctxs: Vec<mrcr_core::spec::SpecContext> = if target_recipes.iter().any(|r| r.id == mrcr_core::conventions::RECIPE_ID) {
-        match gate.conventions_blocked() {
+        match gate.conventions_blocked(Lang::from_code(&args.lang).unwrap_or_default()) {
             Some(why) => {
                 eprintln!("{}", fill(t.conventions_skipped, &[("id", mrcr_core::conventions::RECIPE_ID), ("why", &why.to_string())]));
                 target_recipes.retain(|r| r.id != mrcr_core::conventions::RECIPE_ID);
                 Vec::new()
             }
             None => {
-                for n in gate.conv.skipped_notes() {
+                for n in gate.conv.skipped_notes(Lang::from_code(&args.lang).unwrap_or_default()) {
                     eprintln!("{}", fill(t.notice, &[("n", &n.to_string())]));
                 }
                 match mrcr_core::conventions::contexts(&gate.conv) {

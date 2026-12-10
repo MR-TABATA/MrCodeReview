@@ -690,11 +690,11 @@ fn repo_trust_checked(data_dir: &Path, repo: &str) -> Result<RepoTrust, String> 
     let gate = trust::Gate::open(data_dir, &key, Path::new(repo));
     let conventions = ConventionsTrust {
         state: state_label(&gate.conv_state).into(),
-        files: gate.conv.describe(),
-        notes: gate.conv.skipped_notes(),
+        files: gate.conv.describe(applang::get()),
+        notes: gate.conv.skipped_notes(applang::get()),
         hash: gate.conv_hash().to_string(),
     };
-    Ok(RepoTrust { repo: key, state: state_label(&gate.state).into(), files: gate.files.paths(), notes: gate.notes(), hash: gate.hash().to_string(), conventions })
+    Ok(RepoTrust { repo: key, state: state_label(&gate.state).into(), files: gate.files.paths(), notes: gate.notes(applang::get()), hash: gate.hash().to_string(), conventions })
 }
 
 /// 確認する。`expected_hash` は、画面に見せた内容のハッシュ。いま読み直した内容と違えば、記録せず、エラーにする（見せていない内容を、確認したことにしない）。
@@ -705,7 +705,7 @@ fn repo_trust_confirm_checked(data_dir: &Path, repo: &str, expected_hash: &str) 
     if gate.hash() != expected_hash {
         return Err(tx().file_changed.into());
     }
-    gate.confirm(data_dir)?;
+    gate.confirm(data_dir).map_err(applang::trust_error)?;
     repo_trust_checked(data_dir, repo)
 }
 
@@ -717,19 +717,19 @@ fn repo_trust_confirm_conventions_checked(data_dir: &Path, repo: &str, expected_
     if gate.conv_hash() != expected_hash {
         return Err(tx().conventions_changed.into());
     }
-    gate.confirm_conventions(data_dir)?;
+    gate.confirm_conventions(data_dir).map_err(applang::trust_error)?;
     repo_trust_checked(data_dir, repo)
 }
 
 fn repo_trust_revoke_conventions_checked(data_dir: &Path, repo: &str) -> Result<RepoTrust, String> {
     repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
-    trust::Gate::revoke_conventions(data_dir, &trust::key_for(Path::new(repo)))?;
+    trust::Gate::revoke_conventions(data_dir, &trust::key_for(Path::new(repo))).map_err(applang::trust_error)?;
     repo_trust_checked(data_dir, repo)
 }
 
 fn repo_trust_revoke_checked(data_dir: &Path, repo: &str) -> Result<RepoTrust, String> {
     repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
-    trust::Gate::revoke(data_dir, &trust::key_for(Path::new(repo)))?;
+    trust::Gate::revoke(data_dir, &trust::key_for(Path::new(repo))).map_err(applang::trust_error)?;
     repo_trust_checked(data_dir, repo)
 }
 
@@ -1233,7 +1233,7 @@ fn run_review_with_specs(
         if is_file {
             return Err(tx().conventions_in_file_mode.into());
         }
-        if let Some(why) = gate.conventions_blocked() {
+        if let Some(why) = gate.conventions_blocked(applang::get()) {
             return Err(i18n::fill(tx().recipe_cannot_run, &[("id", &recipe_id), ("why", &why)]));
         }
         let mut all = mrcr_core::conventions::contexts(&gate.conv)?;
@@ -1272,7 +1272,7 @@ fn run_review_with_specs(
         let prompt = recipe::compose_checked(&recipe, &block, &spec_block, &instructions_block, &snap.diff_text, resolved_lang)?;
         let result = provider.run(&prompt);
         let mut notes = related.as_ref().map(|r| r.notes.clone()).unwrap_or_default();
-        notes.extend(gate.notes());
+        notes.extend(gate.notes(i18n::Lang::from_code(resolved_lang).unwrap_or_default()));
         notes.extend(instruction_notes);
         (prompt, result, notes)
     };

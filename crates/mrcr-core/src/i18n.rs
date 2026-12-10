@@ -278,6 +278,68 @@ pub fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
     out
 }
 
+/// 規約ファイル（`conventions.rs`）の、読まなかった理由と案内。
+pub struct ConventionsTexts {
+    pub skip_stat: &'static str,
+    pub skip_symlink: &'static str,
+    pub skip_not_file: &'static str,
+    pub skip_empty: &'static str,
+    pub skip_read: &'static str,
+    pub describe: &'static str,
+    pub note: &'static str,
+    pub names_sep: &'static str,
+    pub unavailable: &'static str,
+    pub unavailable_with: &'static str,
+    pub unavailable_sep: &'static str,
+}
+
+/// 信頼の確認（`trust.rs`）の失敗と、使わなかったことの案内。
+pub struct TrustTexts {
+    pub read_store: &'static str,
+    pub bad_store: &'static str,
+    pub mkdir: &'static str,
+    pub serialize: &'static str,
+    pub write: &'static str,
+    pub replace: &'static str,
+    pub how: &'static str,
+    pub conv_never: &'static str,
+    pub conv_changed: &'static str,
+    pub conv_unreadable: &'static str,
+    pub what_recipes: &'static str,
+    pub what_instructions: &'static str,
+    pub what_both: &'static str,
+    pub never: &'static str,
+    pub changed: &'static str,
+    pub unreadable: &'static str,
+}
+
+/// `mrcr trust`（`trust_cmd.rs`）の質問と出力。
+pub struct TrustCmdTexts {
+    pub changed_since: &'static str,
+    pub not_yet: &'static str,
+    pub ask_header: &'static str,
+    pub ask_warn: &'static str,
+    pub ask_prompt: &'static str,
+    pub ask_conv_header: &'static str,
+    pub ask_conv_warn: &'static str,
+    pub ask_conv_prompt: &'static str,
+    pub record_failed: &'static str,
+    pub record_conv_failed: &'static str,
+    pub hook_background: &'static str,
+    pub hook_conv_blocked: &'static str,
+    pub revoked: &'static str,
+    pub no_record: &'static str,
+    pub conv_status: &'static str,
+    pub nothing: &'static str,
+    pub approved: &'static str,
+    pub conv_item: &'static str,
+    pub no_tty: &'static str,
+    pub yes_confirm: &'static str,
+    pub yes_confirm_conv: &'static str,
+    pub declined: &'static str,
+    pub done: &'static str,
+}
+
 /// Git フック（`mrcr hook`・`crates/mrcr/src/hook_cmd.rs`）の出力と、`hooks.log` に残す文。
 pub struct HookTexts {
     pub st_repo: &'static str,
@@ -751,6 +813,9 @@ pub struct Texts {
     pub app: AppTexts,
     pub run: RunTexts,
     pub hook: HookTexts,
+    pub conv: ConventionsTexts,
+    pub trust: TrustTexts,
+    pub tcmd: TrustCmdTexts,
     pub hook_err: HookErrTexts,
     pub cli: CliTexts,
 }
@@ -1470,6 +1535,62 @@ pub static TEXTS_JA: Texts = Texts {
         log_open: "ログを開けません（{path}）: {cause}",
         log_write: "ログを書けません: {cause}",
     },
+    conv: ConventionsTexts {
+        skip_stat: "調べられません（{cause}）",
+        skip_symlink: "シンボリックリンクのため、読みません",
+        skip_not_file: "ファイルではないため、読みません",
+        skip_empty: "空のため、読みません",
+        skip_read: "読めません（{cause}）",
+        describe: "{name}（{n} 文字）",
+        note: "規約ファイル {name} は、{why}",
+        names_sep: "・",
+        unavailable: "リポジトリの根に、読める規約ファイル（{files}）がありません",
+        unavailable_with: "{base}（{skipped}）",
+        unavailable_sep: "、",
+    },
+    trust: TrustTexts {
+        read_store: "信頼の記録を読めません（{path}）: {cause}。このファイルの権限を確かめてください",
+        bad_store: "信頼の記録 {path} が正しくありません: {cause}。直せないときは、このファイルを消すか、名前を変えてください（作り直されます。ただし、すべてのリポジトリで、確認がやり直しになります）",
+        mkdir: "データの置き場を作れません（{path}）: {cause}",
+        serialize: "信頼の記録を書き出せません: {cause}",
+        write: "信頼の記録を書けません（{path}）: {cause}",
+        replace: "信頼の記録を置き換えられません（{path}）: {cause}",
+        how: "使ってよいか確認するには、`mrcr trust` を実行するか、Mac アプリで確認してください",
+        conv_never: "規約ファイル（{names}）は、まだ確認していないため、送りません。{how}",
+        conv_changed: "規約ファイル（{names}）は、確認したあとに内容が変わったため、確認が取り消されました。送りません。{how}",
+        conv_unreadable: "規約ファイル（{names}）は、信頼の記録を読めないため、送りません: {cause}",
+        what_recipes: "このリポジトリの観点（{dir}/ の {n} 件）",
+        what_instructions: "このリポジトリのパスごとの指示（{dir}/ の {n} 件）",
+        what_both: "このリポジトリの観点（{r} 件）とパスごとの指示（{i} 件）",
+        never: "{what}は、まだ確認していないため使いませんでした（組み込みと同じ id の観点は、組み込みを使います。リポジトリにしかない観点は、飛ばします）。{how}",
+        changed: "{what}は、確認したあとに内容が変わったため、確認が取り消されました。使いませんでした。{how}",
+        unreadable: "{what}は、信頼の記録を読めないため使いませんでした: {cause}",
+    },
+    tcmd: TrustCmdTexts {
+        changed_since: "確認したあとに、内容が変わりました。",
+        not_yet: "まだ確認していません。",
+        ask_header: "このリポジトリには、レビューの指示になるファイルがあります（{why}）:",
+        ask_warn: "これらの内容は、LLM に送るプロンプトに入ります。内容を信頼できるときだけ、使ってください（信頼しない場合は、組み込みの観点だけで、レビューします）。",
+        ask_prompt: "使ってよいですか？ [y/N] ",
+        ask_conv_header: "観点 conventions は、リポジトリの規約ファイルを、全文、LLM に送ります（{why}）:",
+        ask_conv_warn: "内容を信頼できるときだけ、使ってください（信頼しない場合は、この観点は走らせません）。",
+        ask_conv_prompt: "送ってよいですか？ [y/N] ",
+        record_failed: "エラー: 確認を記録できませんでした: {e}",
+        record_conv_failed: "エラー: 規約ファイルの確認を記録できませんでした: {e}",
+        hook_background: "フックは背景で動くので、確認が済むまでは、組み込みの観点だけで動きます（使わなかったことは、hooks.log に残ります）。",
+        hook_conv_blocked: "注意: {why}（フックでは、確認が済むまで、観点 conventions は走りません。使わなかったことは、hooks.log に残ります）",
+        revoked: "確認を取り消しました: {key}",
+        no_record: "確認の記録はありません: {key}",
+        conv_status: "規約ファイル（観点 conventions が送る）: {state}",
+        nothing: "確認するファイルはありません（.mrcodereview/recipes/・.mrcodereview/instructions/ に .md が無く、規約ファイル（CLAUDE.md・AGENTS.md）も無い）: {key}",
+        approved: "確認済みです（内容は、確認したときと同じです）: {key}",
+        conv_item: "  - {d}（規約ファイル）",
+        no_tty: "エラー: 端末ではないため、聞けません。内容を確かめたうえで、`mrcr trust --yes` を実行してください。対象:",
+        yes_confirm: "--yes のため、確認します。対象:",
+        yes_confirm_conv: "--yes のため、規約ファイルを確認します。対象:",
+        declined: "使わないことにしたものがあります（そのぶんの確認は記録していません）",
+        done: "確認しました: {key}",
+    },
     hook: HookTexts {
         st_repo: "リポジトリ: {repo}",
         st_setting: "設定: {state}（観点: {recipes}）",
@@ -1995,6 +2116,62 @@ pub static TEXTS_EN: Texts = Texts {
         log_serialize: "Cannot serialize the log: {cause}",
         log_open: "Cannot open the log ({path}): {cause}",
         log_write: "Cannot write the log: {cause}",
+    },
+    conv: ConventionsTexts {
+        skip_stat: "cannot be checked ({cause})",
+        skip_symlink: "is a symbolic link, so it is not read",
+        skip_not_file: "is not a file, so it is not read",
+        skip_empty: "is empty, so it is not read",
+        skip_read: "cannot be read ({cause})",
+        describe: "{name} ({n} characters)",
+        note: "The convention file {name} {why}",
+        names_sep: ", ",
+        unavailable: "The repository root has no readable convention file ({files})",
+        unavailable_with: "{base} ({skipped})",
+        unavailable_sep: "; ",
+    },
+    trust: TrustTexts {
+        read_store: "Cannot read the trust record ({path}): {cause}. Check the permissions of this file",
+        bad_store: "The trust record {path} is invalid: {cause}. If you cannot fix it, delete the file or rename it (it will be recreated, but every repository will have to be approved again)",
+        mkdir: "Cannot create the data folder ({path}): {cause}",
+        serialize: "Cannot serialize the trust record: {cause}",
+        write: "Cannot write the trust record ({path}): {cause}",
+        replace: "Cannot replace the trust record ({path}): {cause}",
+        how: "To approve it, run `mrcr trust` or approve it in the Mac app",
+        conv_never: "The convention files ({names}) have not been approved yet, so they are not sent. {how}",
+        conv_changed: "The convention files ({names}) changed after they were approved, so the approval was revoked. They are not sent. {how}",
+        conv_unreadable: "The convention files ({names}) are not sent because the trust record cannot be read: {cause}",
+        what_recipes: "The aspects of this repository ({n} in {dir}/)",
+        what_instructions: "The per-path instructions of this repository ({n} in {dir}/)",
+        what_both: "The aspects ({r}) and per-path instructions ({i}) of this repository",
+        never: "{what} have not been approved yet, so they were not used (an aspect with the same id as a built-in one uses the built-in; aspects that exist only in the repository are skipped). {how}",
+        changed: "{what} changed after they were approved, so the approval was revoked. They were not used. {how}",
+        unreadable: "{what} were not used because the trust record cannot be read: {cause}",
+    },
+    tcmd: TrustCmdTexts {
+        changed_since: "The content changed after it was approved.",
+        not_yet: "It has not been approved yet.",
+        ask_header: "This repository has files that become review instructions ({why}):",
+        ask_warn: "Their contents go into the prompt sent to the LLM. Use them only if you trust them (if you do not, the review uses only the built-in aspects).",
+        ask_prompt: "Use them? [y/N] ",
+        ask_conv_header: "The aspect conventions sends the repository's convention files to the LLM in full ({why}):",
+        ask_conv_warn: "Use them only if you trust them (if you do not, this aspect is not run).",
+        ask_conv_prompt: "Send them? [y/N] ",
+        record_failed: "Error: could not record the approval: {e}",
+        record_conv_failed: "Error: could not record the approval of the convention files: {e}",
+        hook_background: "The hook runs in the background, so until the approval is done it uses only the built-in aspects (what was not used is recorded in hooks.log).",
+        hook_conv_blocked: "Note: {why} (in the hook, the aspect conventions does not run until it is approved. What was not used is recorded in hooks.log)",
+        revoked: "Approval revoked: {key}",
+        no_record: "There is no approval record: {key}",
+        conv_status: "Convention files (sent by the aspect conventions): {state}",
+        nothing: "There are no files to approve (no .md in .mrcodereview/recipes/ or .mrcodereview/instructions/, and no convention files (CLAUDE.md, AGENTS.md)): {key}",
+        approved: "Already approved (the content is the same as when it was approved): {key}",
+        conv_item: "  - {d} (convention file)",
+        no_tty: "Error: this is not a terminal, so I cannot ask. After checking the content, run `mrcr trust --yes`. Targets:",
+        yes_confirm: "Because of --yes, approving. Targets:",
+        yes_confirm_conv: "Because of --yes, approving the convention files. Targets:",
+        declined: "Some items were declined (their approval was not recorded)",
+        done: "Approved: {key}",
     },
     hook: HookTexts {
         st_repo: "Repository: {repo}",
@@ -2605,6 +2782,101 @@ mod builtin_recipe_tests {
                 assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
             }
             assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+        }
+    }
+
+    #[test]
+    fn conv_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().conv, &Lang::En.texts().conv);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("skip_stat", ja.skip_stat, en.skip_stat),
+            ("skip_symlink", ja.skip_symlink, en.skip_symlink),
+            ("skip_not_file", ja.skip_not_file, en.skip_not_file),
+            ("skip_empty", ja.skip_empty, en.skip_empty),
+            ("skip_read", ja.skip_read, en.skip_read),
+            ("describe", ja.describe, en.describe),
+            ("note", ja.note, en.note),
+            ("names_sep", ja.names_sep, en.names_sep),
+            ("unavailable", ja.unavailable, en.unavailable),
+            ("unavailable_with", ja.unavailable_with, en.unavailable_with),
+            ("unavailable_sep", ja.unavailable_sep, en.unavailable_sep),
+        ];
+        assert_eq!(all.len(), 11);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+            if !["names_sep", "unavailable_sep", "unavailable_with"].contains(&name) {
+                assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            }
+        }
+    }
+
+    #[test]
+    fn trust_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().trust, &Lang::En.texts().trust);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("read_store", ja.read_store, en.read_store),
+            ("bad_store", ja.bad_store, en.bad_store),
+            ("mkdir", ja.mkdir, en.mkdir),
+            ("serialize", ja.serialize, en.serialize),
+            ("write", ja.write, en.write),
+            ("replace", ja.replace, en.replace),
+            ("how", ja.how, en.how),
+            ("conv_never", ja.conv_never, en.conv_never),
+            ("conv_changed", ja.conv_changed, en.conv_changed),
+            ("conv_unreadable", ja.conv_unreadable, en.conv_unreadable),
+            ("what_recipes", ja.what_recipes, en.what_recipes),
+            ("what_instructions", ja.what_instructions, en.what_instructions),
+            ("what_both", ja.what_both, en.what_both),
+            ("never", ja.never, en.never),
+            ("changed", ja.changed, en.changed),
+            ("unreadable", ja.unreadable, en.unreadable),
+        ];
+        assert_eq!(all.len(), 16);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+            if !["names_sep", "unavailable_sep", "unavailable_with"].contains(&name) {
+                assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            }
+        }
+    }
+
+    #[test]
+    fn trust_cmd_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().tcmd, &Lang::En.texts().tcmd);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("changed_since", ja.changed_since, en.changed_since),
+            ("not_yet", ja.not_yet, en.not_yet),
+            ("ask_header", ja.ask_header, en.ask_header),
+            ("ask_warn", ja.ask_warn, en.ask_warn),
+            ("ask_prompt", ja.ask_prompt, en.ask_prompt),
+            ("ask_conv_header", ja.ask_conv_header, en.ask_conv_header),
+            ("ask_conv_warn", ja.ask_conv_warn, en.ask_conv_warn),
+            ("ask_conv_prompt", ja.ask_conv_prompt, en.ask_conv_prompt),
+            ("record_failed", ja.record_failed, en.record_failed),
+            ("record_conv_failed", ja.record_conv_failed, en.record_conv_failed),
+            ("hook_background", ja.hook_background, en.hook_background),
+            ("hook_conv_blocked", ja.hook_conv_blocked, en.hook_conv_blocked),
+            ("revoked", ja.revoked, en.revoked),
+            ("no_record", ja.no_record, en.no_record),
+            ("conv_status", ja.conv_status, en.conv_status),
+            ("nothing", ja.nothing, en.nothing),
+            ("approved", ja.approved, en.approved),
+            ("conv_item", ja.conv_item, en.conv_item),
+            ("no_tty", ja.no_tty, en.no_tty),
+            ("yes_confirm", ja.yes_confirm, en.yes_confirm),
+            ("yes_confirm_conv", ja.yes_confirm_conv, en.yes_confirm_conv),
+            ("declined", ja.declined, en.declined),
+            ("done", ja.done, en.done),
+        ];
+        assert_eq!(all.len(), 23);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+            if !["names_sep", "unavailable_sep", "unavailable_with"].contains(&name) {
+                assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            }
         }
     }
 }
