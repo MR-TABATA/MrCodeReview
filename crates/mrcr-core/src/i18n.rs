@@ -266,6 +266,62 @@ pub fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
     out
 }
 
+/// GUI のコマンド（`app/src-tauri/src/lib.rs`）が、画面へ返すエラー・メッセージの文。アプリの言語の状態（`applang`）で選ぶ。
+pub struct AppTexts {
+    pub review_not_found: &'static str,
+    pub review_not_found_long: &'static str,
+    pub recipe_file_bad_name: &'static str,
+    pub recipe_dir_open: &'static str,
+    pub recipe_file_missing: &'static str,
+    pub recipe_file_outside: &'static str,
+    pub open_failed: &'static str,
+    pub open_failed_code: &'static str,
+    pub os_unsupported: &'static str,
+    pub usage_unreadable: &'static str,
+    pub save_path_absolute: &'static str,
+    pub save_ext: &'static str,
+    pub save_is_dir: &'static str,
+    pub save_dir_missing: &'static str,
+    pub unknown_format: &'static str,
+    pub write_failed: &'static str,
+    pub print_failed: &'static str,
+    pub file_changed: &'static str,
+    pub conventions_changed: &'static str,
+    pub spec_ext: &'static str,
+    pub file_read_failed: &'static str,
+    pub spec_path_missing: &'static str,
+    pub spec_read_failed: &'static str,
+    pub paste_empty: &'static str,
+    pub spec_kind_unknown: &'static str,
+    pub paste_one_only: &'static str,
+    pub tool_recipe_unrunnable: &'static str,
+    pub file_mode_recipes: &'static str,
+    pub bad_language: &'static str,
+    pub recipe_untrusted: &'static str,
+    pub recipe_not_found: &'static str,
+    pub no_diff: &'static str,
+    pub conventions_in_file_mode: &'static str,
+    pub recipe_cannot_run: &'static str,
+    pub need_spec: &'static str,
+    pub provider_missing: &'static str,
+    pub note_repo_override: &'static str,
+    pub note_spec: &'static str,
+    pub agent_empty: &'static str,
+    pub agent_bad_id: &'static str,
+    pub agent_bad_command: &'static str,
+    pub agent_load_failed: &'static str,
+    pub agent_not_registered: &'static str,
+    pub agent_command_missing: &'static str,
+    pub osascript_failed: &'static str,
+    pub terminal_failed: &'static str,
+    pub agent_launch_macos_only: &'static str,
+    pub agent_started: &'static str,
+    pub updater_unavailable: &'static str,
+    pub update_check_failed: &'static str,
+    pub no_update: &'static str,
+    pub update_install_failed: &'static str,
+}
+
 /// LLM の返事の読み取り（`findings.rs`）のエラー文。記録に保存されるので、実行の言語で作る。
 pub struct FindingsTexts {
     pub no_findings_array: &'static str,
@@ -540,6 +596,7 @@ pub struct Texts {
     pub db: DbTexts,
     pub store: StoreTexts,
     pub findings: FindingsTexts,
+    pub app: AppTexts,
     pub cli: CliTexts,
 }
 
@@ -1219,6 +1276,60 @@ pub static TEXTS_JA: Texts = Texts {
         ("方法", 16.0),
         ("そのときの HEAD", 16.0),
     ],
+    app: AppTexts {
+        review_not_found: "レビューが見つからない: {id}",
+        review_not_found_long: "レビュー {id} が見つかりません",
+        recipe_file_bad_name: "観点のファイル名が正しくありません: {file}",
+        recipe_dir_open: "観点の置き場を開けません（{dir}）: {e}",
+        recipe_file_missing: "観点のファイルが見つかりません（{file}）: {e}",
+        recipe_file_outside: "観点の置き場の外のファイルは開けません: {file}",
+        open_failed: "開けませんでした: {e}",
+        open_failed_code: "開けませんでした（{program} の終了コード {code}）",
+        os_unsupported: "この OS では、まだ対応していません",
+        usage_unreadable: "トークン使用量の元になる記録を読み取れませんでした（{cause}）",
+        save_path_absolute: "保存先は、絶対パスで指定してください: {path}",
+        save_ext: "保存先の拡張子は .{ext} にしてください: {path}",
+        save_is_dir: "保存先がフォルダです: {path}",
+        save_dir_missing: "保存先のフォルダが見つかりません: {path}",
+        unknown_format: "未知の形式: {other}（md か xlsx）",
+        write_failed: "書き込めません: {path}: {e}",
+        print_failed: "印刷を開けません: {e}",
+        file_changed: "画面に出した内容から、ファイルが変わりました。もう一度、内容を確かめてください",
+        conventions_changed: "画面に出した内容から、規約ファイルが変わりました。もう一度、内容を確かめてください",
+        spec_ext: "基準の文書は .md または .txt のみ対応しています",
+        file_read_failed: "ファイルを読み込めません: {path}: {e}",
+        spec_path_missing: "基準のファイルパスが指定されていません",
+        spec_read_failed: "基準文書を読み込めません: {path}: {e}",
+        paste_empty: "貼り付けた基準の文書が空です",
+        spec_kind_unknown: "未知の基準文書指定種別です: {other}",
+        paste_one_only: "貼り付けた基準の文書は、1 件までです",
+        tool_recipe_unrunnable: "{title} は、LLM を使わない観点ですが、この版には実行できるものがありません",
+        file_mode_recipes: "ファイル直接指定（.md / .txt）では文書レビュー観点（{list}）のみ実行できます。'{id}' は指定できません。",
+        bad_language: "不正な言語設定: {code}（{list} のいずれか）",
+        recipe_untrusted: "観点「{id}」は、このリポジトリの観点で、使ってよいか確認していないため、実行できません。設定の「Git フック」タブにある「このリポジトリのファイルを、レビューに使う」で確認してください",
+        recipe_not_found: "レシピが見つからない: {id}",
+        no_diff: "送る差分がありません（HEAD からの変更が無い、または全部が対象外）",
+        conventions_in_file_mode: "ファイル直接指定（.md / .txt）では、観点 conventions は実行できません",
+        recipe_cannot_run: "観点「{id}」は、実行できません: {why}",
+        need_spec: "この観点には基準の文書（設計書・仕様書）が必要です。ファイルを選択するか、テキストを貼り付けてください。",
+        provider_missing: "プロバイダが見つからない: {id}",
+        note_repo_override: "このリポジトリの設定（{file}）で、次の項目を上書きしています: {keys}",
+        note_spec: "基準の文書: {name}（{chars} 文字、ハッシュ: {hash}）",
+        agent_empty: "エージェント定義が空です",
+        agent_bad_id: "エージェントID `{id}` に不正な文字が含まれています",
+        agent_bad_command: "コマンド名 `{command}` に不正な文字が含まれています（英数字・ハイフン・アンダースコア・ドットのみ使用可能）",
+        agent_load_failed: "エージェント設定の読み込みに失敗しました: {e}",
+        agent_not_registered: "エージェント `{id}` は登録されていません",
+        agent_command_missing: "コマンド `{command}` が見つかりません。インストールされているか、PATH を確認してください",
+        osascript_failed: "osascript の実行に失敗しました: {e}",
+        terminal_failed: "Terminal.app の起動に失敗しました: {stderr}",
+        agent_launch_macos_only: "エージェントの自動起動は現在 macOS（Terminal.app）のみ対応しています",
+        agent_started: "{name} を起動しました",
+        updater_unavailable: "更新の仕組みを使えません: {e}",
+        update_check_failed: "更新を確認できませんでした: {e}",
+        no_update: "更新はありません",
+        update_install_failed: "更新を入れられませんでした: {e}",
+    },
     findings: FindingsTexts {
         no_findings_array: "`findings` の配列が無い",
         not_json: "JSON として読めない: {cause}",
@@ -1557,6 +1668,60 @@ pub static TEXTS_EN: Texts = Texts {
         ("Method", 16.0),
         ("HEAD at time", 16.0),
     ],
+    app: AppTexts {
+        review_not_found: "Review not found: {id}",
+        review_not_found_long: "Review {id} was not found",
+        recipe_file_bad_name: "The aspect file name is not valid: {file}",
+        recipe_dir_open: "Cannot open the aspects folder ({dir}): {e}",
+        recipe_file_missing: "The aspect file was not found ({file}): {e}",
+        recipe_file_outside: "Files outside the aspects folder cannot be opened: {file}",
+        open_failed: "Could not open it: {e}",
+        open_failed_code: "Could not open it (exit code {code} from {program})",
+        os_unsupported: "This OS is not supported yet",
+        usage_unreadable: "Could not read the records behind the token usage ({cause})",
+        save_path_absolute: "Specify the destination as an absolute path: {path}",
+        save_ext: "The destination's extension must be .{ext}: {path}",
+        save_is_dir: "The destination is a folder: {path}",
+        save_dir_missing: "The destination folder was not found: {path}",
+        unknown_format: "Unknown format: {other} (md or xlsx)",
+        write_failed: "Cannot write: {path}: {e}",
+        print_failed: "Cannot open the print dialog: {e}",
+        file_changed: "The file has changed since it was shown. Please check the contents again",
+        conventions_changed: "The conventions file has changed since it was shown. Please check the contents again",
+        spec_ext: "Only .md or .txt files are supported as reference documents",
+        file_read_failed: "Cannot read the file: {path}: {e}",
+        spec_path_missing: "The reference file path is missing",
+        spec_read_failed: "Cannot read the reference document: {path}: {e}",
+        paste_empty: "The pasted reference document is empty",
+        spec_kind_unknown: "Unknown reference document kind: {other}",
+        paste_one_only: "Only one pasted reference document is allowed",
+        tool_recipe_unrunnable: "{title} is an aspect that does not use an LLM, but this version has nothing that can run it",
+        file_mode_recipes: "With a file given directly (.md / .txt), only the document review aspects ({list}) can run. '{id}' cannot be specified.",
+        bad_language: "Invalid language setting: {code} (one of {list})",
+        recipe_untrusted: "The aspect \"{id}\" belongs to this repository and has not been approved for use, so it cannot run. Approve it with \"Use this repository's files for reviews\" on the Git hook tab in Settings",
+        recipe_not_found: "Aspect not found: {id}",
+        no_diff: "There is no diff to send (no changes from HEAD, or everything is excluded)",
+        conventions_in_file_mode: "The conventions aspect cannot run with a file given directly (.md / .txt)",
+        recipe_cannot_run: "The aspect \"{id}\" cannot run: {why}",
+        need_spec: "This aspect needs a reference document (design or specification). Choose a file or paste the text.",
+        provider_missing: "Provider not found: {id}",
+        note_repo_override: "These items are overridden by this repository's settings ({file}): {keys}",
+        note_spec: "Reference document: {name} ({chars} characters, hash: {hash})",
+        agent_empty: "The agent definition is empty",
+        agent_bad_id: "The agent ID `{id}` contains invalid characters",
+        agent_bad_command: "The command name `{command}` contains invalid characters (only letters, digits, hyphens, underscores and dots are allowed)",
+        agent_load_failed: "Failed to load the agent settings: {e}",
+        agent_not_registered: "The agent `{id}` is not registered",
+        agent_command_missing: "The command `{command}` was not found. Check that it is installed and on your PATH",
+        osascript_failed: "Failed to run osascript: {e}",
+        terminal_failed: "Failed to start Terminal.app: {stderr}",
+        agent_launch_macos_only: "Starting an agent automatically is currently supported only on macOS (Terminal.app)",
+        agent_started: "Started {name}",
+        updater_unavailable: "The updater is not available: {e}",
+        update_check_failed: "Could not check for updates: {e}",
+        no_update: "No update is available",
+        update_install_failed: "Could not install the update: {e}",
+    },
     findings: FindingsTexts {
         no_findings_array: "The `findings` array is missing",
         not_json: "Cannot read it as JSON: {cause}",
@@ -1737,6 +1902,94 @@ mod builtin_recipe_tests {
             let (ident_hint, effect_hint) = if name == "ja" { ("内部の用語", "ユーザーの画面や結果") } else { ("internal terms", "what the user sees") };
             assert!(fmt.contains(ident_hint) && fmt.contains(effect_hint), "{name}: 内部の用語を避ける・画面で起きることを書く、の指示が無い");
             assert!(fmt.contains("{\"findings\":[]}"), "{name}: 指摘が無いときの返し方が無い");
+        }
+    }
+
+    // ── AppTexts（GUI のコマンドが画面へ返す文）の検査 ──
+
+    fn placeholders(s: &str) -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        let mut rest = s;
+        while let Some(i) = rest.find('{') {
+            if let Some(j) = rest[i..].find('}') {
+                v.push(rest[i + 1..i + j].to_string());
+                rest = &rest[i + j + 1..];
+            } else {
+                break;
+            }
+        }
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    fn has_japanese_text(s: &str) -> bool {
+        s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn app_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().app, &Lang::En.texts().app);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("review_not_found", ja.review_not_found, en.review_not_found),
+            ("review_not_found_long", ja.review_not_found_long, en.review_not_found_long),
+            ("recipe_file_bad_name", ja.recipe_file_bad_name, en.recipe_file_bad_name),
+            ("recipe_dir_open", ja.recipe_dir_open, en.recipe_dir_open),
+            ("recipe_file_missing", ja.recipe_file_missing, en.recipe_file_missing),
+            ("recipe_file_outside", ja.recipe_file_outside, en.recipe_file_outside),
+            ("open_failed", ja.open_failed, en.open_failed),
+            ("open_failed_code", ja.open_failed_code, en.open_failed_code),
+            ("os_unsupported", ja.os_unsupported, en.os_unsupported),
+            ("usage_unreadable", ja.usage_unreadable, en.usage_unreadable),
+            ("save_path_absolute", ja.save_path_absolute, en.save_path_absolute),
+            ("save_ext", ja.save_ext, en.save_ext),
+            ("save_is_dir", ja.save_is_dir, en.save_is_dir),
+            ("save_dir_missing", ja.save_dir_missing, en.save_dir_missing),
+            ("unknown_format", ja.unknown_format, en.unknown_format),
+            ("write_failed", ja.write_failed, en.write_failed),
+            ("print_failed", ja.print_failed, en.print_failed),
+            ("file_changed", ja.file_changed, en.file_changed),
+            ("conventions_changed", ja.conventions_changed, en.conventions_changed),
+            ("spec_ext", ja.spec_ext, en.spec_ext),
+            ("file_read_failed", ja.file_read_failed, en.file_read_failed),
+            ("spec_path_missing", ja.spec_path_missing, en.spec_path_missing),
+            ("spec_read_failed", ja.spec_read_failed, en.spec_read_failed),
+            ("paste_empty", ja.paste_empty, en.paste_empty),
+            ("spec_kind_unknown", ja.spec_kind_unknown, en.spec_kind_unknown),
+            ("paste_one_only", ja.paste_one_only, en.paste_one_only),
+            ("tool_recipe_unrunnable", ja.tool_recipe_unrunnable, en.tool_recipe_unrunnable),
+            ("file_mode_recipes", ja.file_mode_recipes, en.file_mode_recipes),
+            ("bad_language", ja.bad_language, en.bad_language),
+            ("recipe_untrusted", ja.recipe_untrusted, en.recipe_untrusted),
+            ("recipe_not_found", ja.recipe_not_found, en.recipe_not_found),
+            ("no_diff", ja.no_diff, en.no_diff),
+            ("conventions_in_file_mode", ja.conventions_in_file_mode, en.conventions_in_file_mode),
+            ("recipe_cannot_run", ja.recipe_cannot_run, en.recipe_cannot_run),
+            ("need_spec", ja.need_spec, en.need_spec),
+            ("provider_missing", ja.provider_missing, en.provider_missing),
+            ("note_repo_override", ja.note_repo_override, en.note_repo_override),
+            ("note_spec", ja.note_spec, en.note_spec),
+            ("agent_empty", ja.agent_empty, en.agent_empty),
+            ("agent_bad_id", ja.agent_bad_id, en.agent_bad_id),
+            ("agent_bad_command", ja.agent_bad_command, en.agent_bad_command),
+            ("agent_load_failed", ja.agent_load_failed, en.agent_load_failed),
+            ("agent_not_registered", ja.agent_not_registered, en.agent_not_registered),
+            ("agent_command_missing", ja.agent_command_missing, en.agent_command_missing),
+            ("osascript_failed", ja.osascript_failed, en.osascript_failed),
+            ("terminal_failed", ja.terminal_failed, en.terminal_failed),
+            ("agent_launch_macos_only", ja.agent_launch_macos_only, en.agent_launch_macos_only),
+            ("agent_started", ja.agent_started, en.agent_started),
+            ("updater_unavailable", ja.updater_unavailable, en.updater_unavailable),
+            ("update_check_failed", ja.update_check_failed, en.update_check_failed),
+            ("no_update", ja.no_update, en.no_update),
+            ("update_install_failed", ja.update_install_failed, en.update_install_failed),
+        ];
+        assert_eq!(all.len(), 52);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+            assert!(!e.trim().is_empty(), "{name}");
         }
     }
 }
