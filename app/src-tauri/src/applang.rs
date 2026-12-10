@@ -30,6 +30,16 @@ pub fn get() -> Lang {
     lang_at(CURRENT.load(Ordering::Relaxed))
 }
 
+/// スナップショットの失敗を、アプリのいまの表示言語で文にする（画面へ返す境目で使う）。
+/// 枠の文に入れて文にする（枠も、いまの表示言語で組み立てる）。
+pub fn snapshot_framed(e: mrcr_core::snapshot::SnapshotError, frame: mrcr_core::snapshot::Frame) -> String {
+    e.framed(get(), frame)
+}
+
+pub fn snapshot_error(e: mrcr_core::snapshot::SnapshotError) -> String {
+    e.message(get())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -489,7 +489,8 @@ pub fn staleness(rec: &ReviewRecord, limits: &Limits) -> Staleness {
     match snapshot::take_with_base(&rec.repo, limits, Some(&base)) {
         Ok(s) if s.diff_hash == rec.snapshot.diff_hash => Staleness::Same,
         Ok(_) => Staleness::Changed,
-        Err(e) => Staleness::Unknown(e),
+        // エージェントが読む出力（`mrcr handoff`）に出る。この出力は日本語で固定する（設計書 ja-literals で範囲外と決定）
+        Err(e) => Staleness::Unknown(e.message(crate::i18n::Lang::Ja)),
     }
 }
 
@@ -1270,6 +1271,11 @@ mod tests {
 
         rec.repo = d.join("missing").to_string_lossy().to_string();
         assert!(matches!(staleness(&rec, &lim), Staleness::Unknown(_)), "調べられないときは、同じと言わない");
+        // エージェント向けの出力は、日本語で固定する（設計書 ja-literals で範囲外と決定）。言語の設定が何でも、日本語
+        match staleness(&rec, &lim) {
+            Staleness::Unknown(m) => assert!(m.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c)), "日本語の文であること: {m}"),
+            other => panic!("Unknown のはず: {other:?}"),
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

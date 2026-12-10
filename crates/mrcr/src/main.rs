@@ -149,6 +149,11 @@ struct AiOpts {
 
 /// `mrcr recipes check [id]`。`--ai` を付けなければ、LLM は呼ばない。終了コード: エラーがあれば 1・警告だけなら 0（`strict` で 1）・検査できないとき 2。
 /// `--ai` の指摘は警告として数える。LLM の呼び出しが失敗したら、結果は出さず、理由を標準エラーに出して 2。
+/// スナップショットの失敗を、`--lang` で、枠の文に入れて文にする（枠も同じ言語）。
+fn snap_framed(e: &snapshot::SnapshotError, lang: &str, frame: snapshot::Frame) -> String {
+    e.framed(Lang::from_code(lang).unwrap_or_default(), frame)
+}
+
 fn run_recipes_check(repo: &Path, lang: &str, only: Option<&str>, strict: bool, json: bool, ai: Option<AiOpts>) -> i32 {
     let lang = Lang::from_code(lang).unwrap_or_default();
     let repo = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
@@ -294,17 +299,17 @@ const DOC_RECIPES: &[&str] = &["doc-core", "doc-claims", "doc-reality", "doc-ste
 const DOC_DEFAULT_RECIPES: &[&str] = &["doc-core", "doc-claims", "doc-reality", "doc-steps"];
 
 /// 対象リポジトリの解決（パス優先 ➔ 履歴からの名前解決 ➔ カレントディレクトリ）
-fn resolve_target_repo(data_dir: &Path, raw_repo: &Path) -> Result<PathBuf, (String, i32)> {
+fn resolve_target_repo(data_dir: &Path, raw_repo: &Path, lang: &str) -> Result<PathBuf, (String, i32)> {
     let raw_str = raw_repo.to_string_lossy();
     if raw_str == "." {
         // カレントディレクトリ
-        let top = snapshot::toplevel(".").map_err(|e| (format!("エラー: カレントディレクトリは Git リポジトリではありません: {e}"), 2))?;
+        let top = snapshot::toplevel(".").map_err(|e| (snap_framed(&e, lang, snapshot::Frame::CliCwd), 2))?;
         return Ok(PathBuf::from(top));
     }
 
     // パスとして実在するか？
     if raw_repo.exists() {
-        let top = snapshot::toplevel(&raw_str).map_err(|e| (format!("エラー: 指定されたパス ({}) は有効な Git リポジトリではありません: {e}", raw_repo.display()), 2))?;
+        let top = snapshot::toplevel(&raw_str).map_err(|e| (snap_framed(&e, lang, snapshot::Frame::CliPath(&raw_repo.display().to_string())), 2))?;
         return Ok(PathBuf::from(top));
     }
 
@@ -328,7 +333,7 @@ fn resolve_target_repo(data_dir: &Path, raw_repo: &Path) -> Result<PathBuf, (Str
         msg.push_str("案内: パス（-C <絶対パス>）で明示的に指定してください。");
         return Err((msg, 2));
     } else if matches.len() == 1 {
-        let top = snapshot::toplevel(&matches[0]).map_err(|e| (format!("エラー: 履歴のリポジトリ ({}) を開けません: {e}", matches[0]), 2))?;
+        let top = snapshot::toplevel(&matches[0]).map_err(|e| (snap_framed(&e, lang, snapshot::Frame::CliHistory(&matches[0])), 2))?;
         return Ok(PathBuf::from(top));
     }
 
@@ -346,14 +351,14 @@ fn run_review(args: ReviewArgs) -> i32 {
         let snap = match snapshot::take_file(file_path) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("エラー: {e}");
+                eprintln!("{}", snap_framed(&e, &args.lang, snapshot::Frame::CliError));
                 return 2;
             }
         };
         let repo_dir = PathBuf::from(&snap.repo);
         (repo_dir, snap, "ファイル直接指定".to_string(), None)
     } else {
-        let repo_path = match resolve_target_repo(&data_dir, &args.repo) {
+        let repo_path = match resolve_target_repo(&data_dir, &args.repo, &args.lang) {
             Ok(p) => p,
             Err((msg, code)) => {
                 eprintln!("{msg}");
@@ -392,7 +397,7 @@ fn run_review(args: ReviewArgs) -> i32 {
                             return 2;
                         }
                         Err(e) => {
-                            eprintln!("エラー: 前回レビューの検証に失敗しました: {e}");
+                            eprintln!("{}", snap_framed(&e, &args.lang, snapshot::Frame::CliLastReview));
                             return 2;
                         }
                     }
@@ -421,7 +426,7 @@ fn run_review(args: ReviewArgs) -> i32 {
         let snap = match taken {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("エラー: 差分の取得に失敗しました: {e}");
+                eprintln!("{}", snap_framed(&e, &args.lang, snapshot::Frame::CliDiff));
                 return 2;
             }
         };

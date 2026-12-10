@@ -55,6 +55,8 @@ pub enum RepoError {
     Unlinked { repo: String },
     Unregistered { repo: String },
     /// 他のモジュール（`db`・`snapshot` など）が、すでに文にして返したエラー。
+    /// 画面のスナップショット（`snapshot.rs`）の失敗。文にするときは、同じ言語で組み立てる
+    Snapshot(snapshot::SnapshotError),
     Other(String),
 }
 
@@ -96,6 +98,7 @@ impl RepoError {
             RepoError::Unverified(e) => fill(t.unverified, &[("e", &e.message(lang))]),
             RepoError::Unlinked { repo } => fill(t.unlinked, &[("repo", repo)]),
             RepoError::Unregistered { repo } => fill(t.unregistered, &[("repo", repo)]),
+            RepoError::Snapshot(e) => e.message(lang),
             RepoError::Other(s) => s.clone(),
         }
     }
@@ -103,6 +106,12 @@ impl RepoError {
     /// アプリの、いまの表示言語（`applang`）で文にする。画面へ返す境目で使う。
     pub fn localized(&self) -> String {
         self.message(crate::applang::get())
+    }
+}
+
+impl From<snapshot::SnapshotError> for RepoError {
+    fn from(e: snapshot::SnapshotError) -> Self {
+        RepoError::Snapshot(e)
     }
 }
 
@@ -1643,7 +1652,11 @@ mod tests {
         let head = head.trim();
         std::fs::remove_file(Path::new(&broken).join(".git/objects").join(&head[..2]).join(&head[2..])).unwrap();
         let e = snapshot::first_commit(&broken).unwrap_err();
-        assert!(e.contains("最初のコミットを調べられません"), "{e}");
+        assert!(e.message(Lang::Ja).contains("最初のコミットを調べられません"), "{e:?}");
+        // 型のまま RepoError に包まれ、英語で組み立てると、英語になる（文字列に直されて日本語が混ざらない）
+        let en = RepoError::from(e).message(Lang::En);
+        assert!(en.contains("Cannot determine the first commit"), "{en}");
+        assert!(!has_japanese(&en), "{en}");
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -1843,7 +1856,7 @@ mod tests {
         let r = snapshot::first_commit(&p);
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         let e = r.unwrap_err();
-        assert!(e.contains("最初のコミットを調べられません"), "{e}");
+        assert!(e.message(Lang::Ja).contains("最初のコミットを調べられません"), "{e:?}");
         // 元に戻せば、読める。git でないフォルダと、無いフォルダは、いままでどおり「無い」
         assert!(snapshot::first_commit(&p).unwrap().is_some());
         let plain = base.join("plain");
@@ -2120,6 +2133,7 @@ mod tests {
             RepoError::Unverified(_) => 31,
             RepoError::Unlinked { .. } => 32,
             RepoError::Unregistered { .. } => 33,
+            RepoError::Snapshot(_) => 35,
             RepoError::Other(_) => 34,
         }
     }
@@ -2129,7 +2143,7 @@ mod tests {
         let mut ids: Vec<usize> = every_error().iter().map(kind).collect();
         ids.sort_unstable();
         let want: Vec<usize> = (0..34).collect();
-        assert_eq!(ids, want, "`every_error()` に、足し忘れ・重複があります（`Other` は入れない）");
+        assert_eq!(ids, want, "`every_error()` に、足し忘れ・重複があります（`Other`・`Snapshot` は入れない）");
     }
 
     #[test]

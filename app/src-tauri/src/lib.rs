@@ -176,9 +176,9 @@ fn current_diff_in(data_dir: &Path, id: &str) -> Result<CurrentDiff, String> {
     // 比較元は、レビューのときに解決した**コミットのハッシュ**で固定する（`HEAD` のままだと、あいだにコミットすると、基準が動く）。
     // ハッシュの無い古い記録は、そのときの HEAD で代える（そのころは、いつも HEAD との比較だった）。
     let base = if rec.snapshot.base.hash.is_empty() { rec.snapshot.head.clone() } else { rec.snapshot.base.hash.clone() };
-    let top = snapshot::toplevel(&rec.repo).map_err(|e| format!("リポジトリを開けません（{}）: {e}", rec.repo))?;
+    let top = snapshot::toplevel(&rec.repo).map_err(|e| applang::snapshot_framed(e, snapshot::Frame::OpenRepoAt(&rec.repo)))?;
     let eff = settings::load_effective(data_dir, Some(Path::new(&top)))?;
-    let snap = snapshot::take_with_base(&rec.repo, &eff.settings.snapshot_limits(), Some(&base))?;
+    let snap = snapshot::take_with_base(&rec.repo, &eff.settings.snapshot_limits(), Some(&base)).map_err(applang::snapshot_error)?;
     Ok(CurrentDiff {
         same_as_review: snap.diff_hash == rec.snapshot.diff_hash,
         diff_hash: snap.diff_hash,
@@ -355,7 +355,7 @@ async fn open_recipe_file(repo: String, file: String, reveal: bool) -> Result<()
 }
 
 fn open_recipe_file_checked(repo: String, file: String, reveal: bool) -> Result<(), String> {
-    let root = snapshot::toplevel(&repo).map_err(|e| format!("リポジトリを開けません: {e}"))?;
+    let root = snapshot::toplevel(&repo).map_err(|e| applang::snapshot_framed(e, snapshot::Frame::OpenRepo))?;
     let p = recipe_file_path(Path::new(&root), &file)?;
     #[cfg(target_os = "macos")]
     {
@@ -779,7 +779,7 @@ fn list_bases_checked(data_dir: &Path, repo: &str) -> Result<Vec<snapshot::BaseO
         },
         Err(_) => None, // リポジトリを解決できない理由は、この後の一覧の取得が、エラーとして返す
     };
-    snapshot::list_bases_with_last(repo, i18n::Lang::default().code(), last.as_ref())
+    snapshot::list_bases_with_last(repo, applang::get().code(), last.as_ref()).map_err(applang::snapshot_error)
 }
 
 /// 「前回の続きから」の材料。**この観点の**前回（同じリポジトリ・同じ観点で、成功した直前のレビュー）と、そこからの続きの比較元。
@@ -796,10 +796,10 @@ struct ContinueInfo {
 /// 前回が無い・前回の HEAD がいまの履歴に無い（rebase など）・別のブランチのときは `Ok(None)`（黙って全体を送らない。ボタンを出さないだけ）。
 fn continue_info_checked(data_dir: &Path, repo: &str, recipe_id: &str) -> Result<Option<ContinueInfo>, String> {
     repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
-    let top = snapshot::toplevel(repo)?;
+    let top = snapshot::toplevel(repo).map_err(applang::snapshot_error)?;
     let Some(prev) = store::recent_ok(data_dir, &top, recipe_id, 1).into_iter().next() else { return Ok(None) };
     let last = snapshot::LastReview { head: prev.snapshot.head.clone(), created_at: prev.created_at, covered: vec![recipe_id.to_string()] };
-    let Some(opt) = snapshot::last_review_option(Path::new(&top), &last, i18n::Lang::default().code())? else { return Ok(None) };
+    let Some(opt) = snapshot::last_review_option(Path::new(&top), &last, applang::get().code()).map_err(applang::snapshot_error)? else { return Ok(None) };
     Ok(Some(ContinueInfo { id: prev.id.clone(), seq: prev.seq, findings: prev.findings.len(), created_at: prev.created_at, base: opt.value }))
 }
 
@@ -833,12 +833,12 @@ fn preview_checked(data_dir: &Path, repo: &str, base: Option<&str>) -> Result<sn
     repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     let p = Path::new(repo);
     if p.is_file() {
-        return snapshot::take_file(p);
+        return snapshot::take_file(p).map_err(applang::snapshot_error);
     }
     // 個人の設定に、このリポジトリ側の設定を重ねたもので、取り込む
-    let top = snapshot::toplevel(repo)?;
+    let top = snapshot::toplevel(repo).map_err(applang::snapshot_error)?;
     let eff = settings::load_effective(data_dir, Some(Path::new(&top)))?;
-    snapshot::take_with_base(repo, &eff.settings.snapshot_limits(), base)
+    snapshot::take_with_base(repo, &eff.settings.snapshot_limits(), base).map_err(applang::snapshot_error)
 }
 
 /// リポジトリ内の基準文書（.md / .txt）の一覧を取得する。
@@ -850,7 +850,7 @@ async fn list_spec_files(
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
-        let top = snapshot::toplevel(&repo)?;
+        let top = snapshot::toplevel(&repo).map_err(applang::snapshot_error)?;
         let mut out = Vec::new();
         collect_spec_files_rec(Path::new(&top), Path::new(&top), 0, &mut out);
         out.sort();
@@ -894,7 +894,7 @@ async fn list_spec_sections(
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
-        let top = snapshot::toplevel(&repo)?;
+        let top = snapshot::toplevel(&repo).map_err(applang::snapshot_error)?;
         let safe_path = spec::safe_repo_relative_path(Path::new(&top), Path::new(&rel_path))?;
         if !spec::is_supported_spec_extension(&safe_path) {
             return Err("基準の文書は .md または .txt のみ対応しています".into());
@@ -917,7 +917,7 @@ async fn preview_spec(
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
-        let top = snapshot::toplevel(&repo)?;
+        let top = snapshot::toplevel(&repo).map_err(applang::snapshot_error)?;
         let ctx = build_spec_context(Path::new(&top), &param)?;
         let sections = if let spec::SpecSource::File { .. } = &ctx.source {
             spec::parse_markdown_sections(&ctx.content)
@@ -1184,16 +1184,16 @@ fn run_review_with_specs(
         if !DOC_RECIPES.contains(&recipe_id) {
             return Err(format!("ファイル直接指定（.md / .txt）では文書レビュー観点（{}）のみ実行できます。'{}' は指定できません。", DOC_RECIPES.join(", "), recipe_id));
         }
-        snapshot::take_file(Path::new(repo))?
+        snapshot::take_file(Path::new(repo)).map_err(applang::snapshot_error)?
     } else {
-        let top = snapshot::toplevel(repo)?;
+        let top = snapshot::toplevel(repo).map_err(applang::snapshot_error)?;
         let effective = settings::load_effective(data_dir, Some(Path::new(&top)))?;
-        snapshot::take_with_base(repo, &effective.settings.snapshot_limits(), base)?
+        snapshot::take_with_base(repo, &effective.settings.snapshot_limits(), base).map_err(applang::snapshot_error)?
     };
     let top = if is_file {
         Path::new(repo).parent().unwrap_or(Path::new(".")).to_string_lossy().to_string()
     } else {
-        snapshot::toplevel(repo)?
+        snapshot::toplevel(repo).map_err(applang::snapshot_error)?
     };
     let effective = settings::load_effective(data_dir, Some(Path::new(&top)))?;
     let settings = effective.settings;
@@ -3497,7 +3497,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mrcr-e2e-nogit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let err = snapshot::take(dir.to_str().unwrap()).err().unwrap();
-        assert!(err.contains("git のリポジトリではありません"));
+        assert!(err.message(i18n::Lang::Ja).contains("git のリポジトリではありません"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
