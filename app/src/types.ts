@@ -175,8 +175,21 @@ export interface SectionMeta {
   line_start: number;
 }
 
+/** 設計書フォルダ（リポジトリの外）の、いまの状態と、中の設計書の一覧（バックエンドの `SpecFolderListing`） */
+export interface SpecFolderListing {
+  /** 保存した設計書フォルダ（未設定なら null） */
+  folder: string | null;
+  /** 設計書（フォルダからの相対パス） */
+  files: string[];
+  /** 読めなくて飛ばした場所（フォルダからの相対パス）。あれば、一覧に出ていない設計書がありうる */
+  skipped: string[];
+  /** フォルダを読めない理由（文）。あれば、files は空 */
+  error: string | null;
+}
+
 export interface SpecParam {
-  source_type: 'file' | 'paste';
+  /** file: リポジトリ内 ／ folder: 設計書フォルダ（リポジトリの外） ／ paste: 貼り付け */
+  source_type: 'file' | 'folder' | 'paste';
   file_path?: string | null;
   section?: string | null;
   paste_text?: string | null;

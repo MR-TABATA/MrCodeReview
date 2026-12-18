@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { SpecView, MAX_SPEC_CHARS, MAX_SPEC_FILES } from './specview';
 import { MESSAGES } from './locales';
-import type { SpecParam } from './types';
+import type { SpecFolderListing, SpecParam } from './types';
 
 const messages = MESSAGES.ja;
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -238,5 +238,225 @@ describe('SpecView', () => {
     view.setMessages(MESSAGES.en);
     expect((view.root.querySelector('.spec-file-count') as HTMLElement).textContent).toBe('1 / 5 files selected');
     expect((view.root.querySelector('.spec-file-remove-btn') as HTMLButtonElement).textContent).toBe('Remove');
+  });
+});
+
+describe('SpecView: 設計書フォルダ（リポジトリの外）', () => {
+  const listing = (over: Partial<SpecFolderListing> = {}): SpecFolderListing => ({
+    folder: '/docs/MyDocs',
+    files: ['design.md', 'sub/req.md', 'sub/tasks.md'],
+    skipped: [],
+    error: null,
+    ...over,
+  });
+  const q = (view: SpecView, sel: string) => view.root.querySelector(sel) as HTMLElement;
+  const qa = (view: SpecView, sel: string) => Array.from(view.root.querySelectorAll(sel)) as HTMLElement[];
+  const shown = (el: HTMLElement) => el.style.display !== 'none';
+  const makeFolder = (opts: Partial<ConstructorParameters<typeof SpecView>[0]> = {}) => {
+    const seen: { params: SpecParam[]; valid: boolean } = { params: [], valid: true };
+    const view = new SpecView({ messages, onChange: (params, valid) => { seen.params = params; seen.valid = valid; }, ...opts });
+    view.setEnabled(true);
+    // チェックボックスの change は、ドキュメントにつながっている要素でだけ出る（jsdom も、仕様どおり）
+    document.body.appendChild(view.root);
+    return { view, seen };
+  };
+
+  it('shows "未設定" and hides the add/clear buttons until a folder is set', () => {
+    const { view } = makeFolder();
+    expect(q(view, '.spec-folder-label').textContent).toContain(messages.specView.folderNotSet);
+    expect(shown(q(view, '.spec-folder-add-btn'))).toBe(false);
+    expect(shown(q(view, '.spec-folder-clear-btn'))).toBe(false);
+    view.setFolder(listing());
+    expect(q(view, '.spec-folder-label').textContent).toContain('/docs/MyDocs');
+    expect(shown(q(view, '.spec-folder-add-btn'))).toBe(true);
+    expect(shown(q(view, '.spec-folder-clear-btn'))).toBe(true);
+    expect(view.currentFolder()).toBe('/docs/MyDocs');
+  });
+
+  it('adds several files from the folder at once, marks them, and sends them as source_type folder', async () => {
+    const { view, seen } = makeFolder();
+    view.setFolder(listing());
+    q(view, '.spec-folder-add-btn').click();
+    const boxes = qa(view, '.spec-folder-check input') as HTMLInputElement[];
+    expect(boxes).toHaveLength(3);
+    boxes[0].click();
+    boxes[2].click();
+    expect(q(view, '.spec-folder-add-selected-btn').textContent).toBe(messages.specView.folderAddSelected(2));
+    q(view, '.spec-folder-add-selected-btn').click();
+    await flush();
+    expect(names(view)).toEqual(['design.md', 'sub/tasks.md']);
+    expect(qa(view, '.spec-file-origin').map((e) => e.textContent)).toEqual([messages.specView.folderBadge, messages.specView.folderBadge]);
+    expect(seen.params).toEqual([
+      { source_type: 'folder', file_path: 'design.md', section: null },
+      { source_type: 'folder', file_path: 'sub/tasks.md', section: null },
+    ]);
+    expect(seen.valid).toBe(true);
+    // 追加したものは、次に開いたとき、チェック済みで押せない
+    q(view, '.spec-folder-add-btn').click();
+    const again = qa(view, '.spec-folder-check input') as HTMLInputElement[];
+    expect(again.map((b) => [b.checked, b.disabled])).toEqual([[true, true], [false, false], [true, true]]);
+  });
+
+  it('keeps repo files and folder files apart, even with the same relative path, and counts them together against the limit', async () => {
+    const { view, seen } = makeFolder();
+    view.setFiles(['design.md']);
+    view.setFolder(listing());
+    await view.addFile('design.md');
+    await view.addFile('design.md', 'folder');
+    expect(seen.params.map((p) => p.source_type)).toEqual(['file', 'folder']);
+    await view.addFile('a.md');
+    await view.addFile('b.md');
+    await view.addFile('c.md', 'folder');
+    expect(seen.params).toHaveLength(MAX_SPEC_FILES);
+    await view.addFile('d.md', 'folder');
+    expect(seen.params).toHaveLength(MAX_SPEC_FILES);
+    expect(q(view, '.spec-file-count').textContent).toBe(messages.specView.maxFilesReached(MAX_SPEC_FILES));
+  });
+
+  it('disables the remaining checkboxes when the checked ones would fill the limit', () => {
+    const { view } = makeFolder();
+    view.setFolder(listing({ files: ['a.md', 'b.md', 'c.md', 'd.md', 'e.md', 'f.md', 'g.md'] }));
+    q(view, '.spec-folder-add-btn').click();
+    for (let i = 0; i < MAX_SPEC_FILES; i++) (qa(view, '.spec-folder-check input')[i] as HTMLInputElement).click();
+    const boxes = qa(view, '.spec-folder-check input') as HTMLInputElement[];
+    expect(boxes.filter((b) => b.checked)).toHaveLength(MAX_SPEC_FILES);
+    expect(boxes.filter((b) => !b.checked).every((b) => b.disabled)).toBe(true);
+  });
+
+  it('uses the folder section loader, not the repo one, for folder files', async () => {
+    const repoSel = vi.fn().mockResolvedValue([]);
+    const folderSel = vi.fn().mockResolvedValue([{ level: 1, title: '認証', line_start: 1 }]);
+    const { view } = makeFolder({ onFileSelect: repoSel, onFolderFileSelect: folderSel });
+    view.setFolder(listing());
+    await view.addFile('design.md', 'folder');
+    await flush();
+    expect(folderSel).toHaveBeenCalledWith('design.md');
+    expect(repoSel).not.toHaveBeenCalled();
+    expect(qa(view, '.spec-section-select option').map((o) => o.textContent)).toContain('認証');
+  });
+
+  it('does not drop folder files when the repo file list is refreshed', async () => {
+    const { view, seen } = makeFolder();
+    view.setFolder(listing());
+    await view.addFile('design.md', 'folder');
+    await view.addFile('docs/a.md');
+    view.setFiles(['other.md']);
+    expect(seen.params.map((p) => `${p.source_type}:${p.file_path}`)).toEqual(['folder:design.md']);
+  });
+
+  it('drops folder files when the folder changes or is unset, prunes missing ones, and keeps them (with the reason) when the folder cannot be read', async () => {
+    const { view, seen } = makeFolder();
+    view.setFolder(listing());
+    await view.addFile('design.md', 'folder');
+    await view.addFile('sub/req.md', 'folder');
+    // 同じフォルダで、一覧から消えたものは外れる
+    view.setFolder(listing({ files: ['design.md'] }));
+    expect(seen.params.map((p) => p.file_path)).toEqual(['design.md']);
+    // 読めないとき: 外さず、理由を出し、追加は押せない
+    view.setFolder(listing({ files: [], error: 'フォルダを読めません: gone' }));
+    expect(seen.params).toHaveLength(1);
+    expect(q(view, '.spec-folder-note').textContent).toContain('フォルダを読めません: gone');
+    expect((q(view, '.spec-folder-add-btn') as HTMLButtonElement).disabled).toBe(true);
+    // 別のフォルダに変えたら、外れる
+    view.setFolder(listing({ folder: '/other' }));
+    expect(seen.params).toEqual([]);
+    // 解除したときも、外れる
+    await view.addFile('x.md', 'folder');
+    view.setFolder({ folder: null, files: [], skipped: [], error: null });
+    expect(seen.params).toEqual([]);
+    expect(q(view, '.spec-folder-label').textContent).toContain(messages.specView.folderNotSet);
+  });
+
+  it('tells the user which places could not be read and when the folder has no documents', () => {
+    const { view } = makeFolder();
+    view.setFolder(listing({ skipped: ['locked', 'a/b'] }));
+    expect(q(view, '.spec-folder-note').textContent).toContain(messages.specView.folderSkipped(2, 'locked, a/b'));
+    view.setFolder(listing({ files: [] }));
+    expect(q(view, '.spec-folder-note').textContent).toContain(messages.specView.folderListEmpty);
+  });
+
+  it('applies the listing returned by choosing/unsetting the folder, ignores a cancel, and shows a failure', async () => {
+    const pick = vi.fn<() => Promise<SpecFolderListing | null>>();
+    const clear = vi.fn<() => Promise<SpecFolderListing>>();
+    const { view } = makeFolder({ onPickFolder: pick, onClearFolder: clear });
+    pick.mockResolvedValueOnce(null);
+    q(view, '.spec-folder-pick-btn').click();
+    await flush();
+    expect(view.currentFolder()).toBeNull();
+    pick.mockResolvedValueOnce(listing());
+    q(view, '.spec-folder-pick-btn').click();
+    await flush();
+    expect(view.currentFolder()).toBe('/docs/MyDocs');
+    pick.mockRejectedValueOnce('設計書フォルダがフォルダではありません');
+    q(view, '.spec-folder-pick-btn').click();
+    await flush();
+    expect(q(view, '.spec-folder-note').textContent).toContain('設計書フォルダがフォルダではありません');
+    expect(view.currentFolder()).toBe('/docs/MyDocs');
+    clear.mockResolvedValueOnce({ folder: null, files: [], skipped: [], error: null });
+    q(view, '.spec-folder-clear-btn').click();
+    await flush();
+    expect(view.currentFolder()).toBeNull();
+  });
+
+  it('keeps the folder and shows the reason when unsetting fails', async () => {
+    const clear = vi.fn<() => Promise<SpecFolderListing>>().mockRejectedValue('設定を書けません');
+    const { view } = makeFolder({ onClearFolder: clear });
+    view.setFolder(listing());
+    await view.addFile('design.md', 'folder');
+    q(view, '.spec-folder-clear-btn').click();
+    await flush();
+    expect(view.currentFolder()).toBe('/docs/MyDocs');
+    expect(q(view, '.spec-folder-note').textContent).toContain('設定を書けません');
+    expect(names(view)).toEqual(['design.md']);
+  });
+
+  it('adds only what fits when the limit was reached after checking, and says so', async () => {
+    const { view, seen } = makeFolder();
+    view.setFolder(listing({ files: ['a.md', 'b.md', 'c.md'] }));
+    await view.addFile('r1.md');
+    await view.addFile('r2.md');
+    await view.addFile('r3.md');
+    q(view, '.spec-folder-add-btn').click();
+    const boxes = qa(view, '.spec-folder-check input') as HTMLInputElement[];
+    boxes[0].click();
+    boxes[1].click();
+    // チェックしたあとに、別の設計書が増えて、残り枠が 1 になる
+    await view.addFile('r4.md');
+    q(view, '.spec-folder-add-selected-btn').click();
+    await flush();
+    expect(seen.params).toHaveLength(MAX_SPEC_FILES);
+    expect(seen.params.filter((p) => p.source_type === 'folder').map((p) => p.file_path)).toEqual(['a.md']);
+    expect(q(view, '.spec-folder-note').textContent).toContain(messages.specView.folderAddTruncated(1, 2, MAX_SPEC_FILES));
+  });
+
+  it('tells the user when the headings of a folder file could not be read, and keeps the file', async () => {
+    const { view, seen } = makeFolder({ onFolderFileSelect: vi.fn().mockRejectedValue('読めません') });
+    view.setFolder(listing());
+    await view.addFile('design.md', 'folder');
+    await flush();
+    expect(seen.params.map((p) => p.file_path)).toEqual(['design.md']);
+    expect(q(view, '.spec-folder-note').textContent).toContain(messages.specView.folderSectionsFailed('design.md', '読めません'));
+  });
+
+  it('ignores the sections of a file that was removed (folder unset) while they were loading', async () => {
+    let release: (v: never[]) => void = () => {};
+    const slow = new Promise<never[]>((r) => { release = r; });
+    const { view, seen } = makeFolder({ onFolderFileSelect: () => slow });
+    view.setFolder(listing());
+    const adding = view.addFile('design.md', 'folder');
+    view.setFolder({ folder: null, files: [], skipped: [], error: null });
+    release([]);
+    await adding;
+    expect(seen.params).toEqual([]);
+    expect(names(view)).toEqual([]);
+  });
+
+  it('follows a language switch for the folder row', () => {
+    const { view } = makeFolder();
+    view.setFolder(listing());
+    view.setMessages(MESSAGES.en);
+    expect(q(view, '.spec-folder-label').textContent).toContain(MESSAGES.en.specView.folderLabel);
+    expect(q(view, '.spec-folder-pick-btn').textContent).toBe(MESSAGES.en.specView.folderPick);
+    expect(q(view, '.spec-folder-clear-btn').textContent).toBe(MESSAGES.en.specView.folderClear);
   });
 });

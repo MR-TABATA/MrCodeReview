@@ -77,6 +77,8 @@ converters! {
     trust_error, trust_error_with: mrcr_core::trust::TrustError;
     /// 基準の文書の失敗を、アプリのいまの表示言語で文にする。
     spec_error, spec_error_with: mrcr_core::spec::SpecError;
+    /// 設計書フォルダの設定の失敗を、アプリのいまの表示言語で文にする。
+    spec_folder_error, spec_folder_error_with: mrcr_core::spec_folder::SpecFolderError;
     /// API キーの保管の失敗を、アプリのいまの表示言語で文にする。
     keychain_error, keychain_error_with: crate::keychain::KeychainError;
     /// 履歴の集計・削除の失敗を、アプリのいまの表示言語で文にする。
@@ -142,6 +144,7 @@ mod tests {
                 hook_error_with(cur, HookError::NoRecipes),
                 trust_error_with(cur, TrustError::Serialize { cause: "x".into() }),
                 spec_error_with(cur, SpecError::Empty),
+                spec_folder_error_with(cur, mrcr_core::spec_folder::SpecFolderError::NotDirectory { path: "x".into() }),
                 keychain_error_with(cur, KeychainError::Empty),
                 repodata_error_with(cur, RepoDataError::ReadHistory { cause: "x".into() }),
                 byok_error_with(cur, ByokError::ModelLen),
@@ -150,7 +153,7 @@ mod tests {
             ]
         };
         let ja = all(&cur);
-        assert_eq!(ja.len(), 11);
+        assert_eq!(ja.len(), 12);
         assert!(ja.iter().all(|m| has_japanese(m)), "日本語: {ja:?}");
         cur.set(Lang::En);
         assert_eq!(cur.get(), Lang::En);

@@ -1,4 +1,4 @@
-pub use mrcr_core::{agent_report, carry, db, findings, format, hooks, i18n, instructions, notes, proc, related, snapshot, spec, store, triage, trust, usage};
+pub use mrcr_core::{agent_report, carry, db, findings, format, hooks, i18n, instructions, notes, proc, related, snapshot, spec, spec_folder, store, triage, trust, usage};
 
 mod applang;
 mod applock;
@@ -29,7 +29,7 @@ fn tx() -> &'static i18n::AppTexts {
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct SpecParam {
-    /// "file" | "paste"
+    /// "file"（リポジトリ内）| "folder"（設計書フォルダ。リポジトリの外）| "paste"
     pub source_type: String,
     pub file_path: Option<String>,
     pub section: Option<String>,
@@ -914,6 +914,110 @@ async fn list_spec_sections(
     .map_err(|e| e.to_string())?
 }
 
+/// 設計書フォルダ（リポジトリの外）の、いまの状態と、中の設計書の一覧。
+#[derive(Serialize, Debug, Clone, Default)]
+pub struct SpecFolderListing {
+    /// 保存した設計書フォルダ（未設定なら `None`）
+    pub folder: Option<String>,
+    /// 設計書（フォルダからの相対パス。並べ替え済み）
+    pub files: Vec<String>,
+    /// 読めなくて飛ばした場所（フォルダからの相対パス）。空でないとき、一覧に出ていない設計書がありうる
+    pub skipped: Vec<String>,
+    /// フォルダを読めないときの理由（文）。あれば、`files` は空
+    pub error: Option<String>,
+}
+
+/// このリポジトリの、設計書フォルダと、その中の設計書の一覧を取る。
+#[tauri::command]
+async fn list_spec_folder(state: tauri::State<'_, AppState>, repo: String) -> Result<SpecFolderListing, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
+        let top = snapshot::toplevel(&repo).map_err(applang::snapshot_error)?;
+        spec_folder_listing(&data_dir, &top)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn spec_folder_listing(data_dir: &Path, top: &str) -> Result<SpecFolderListing, String> {
+    let Some(folder) = saved_spec_folder(data_dir, top)? else {
+        return Ok(SpecFolderListing::default());
+    };
+    let mut out = SpecFolderListing { folder: Some(folder.display().to_string()), ..Default::default() };
+    match spec::list_folder_spec_files(&folder) {
+        Ok(l) => {
+            out.files = l.files;
+            out.skipped = l.skipped;
+        }
+        Err(e) => out.error = Some(applang::spec_error(e)),
+    }
+    Ok(out)
+}
+
+/// このリポジトリの設計書フォルダを、**Rust 側のダイアログ**で選んで保存し、一覧を返す（やめたら `None`）。
+/// 画面から、保存するフォルダのパスを渡す口は作らない（画面で動いた不正なスクリプトが、任意のフォルダを設計書フォルダにして、
+/// 中の文書を読み出す・外部の LLM へ送らせることを防ぐ）。選ぶのは、利用者が、ダイアログで操作したときだけ。
+#[tauri::command]
+async fn pick_spec_folder(app: tauri::AppHandle, state: tauri::State<'_, AppState>, repo: String) -> Result<Option<SpecFolderListing>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let data_dir = state.data_dir.clone();
+    let title = tx().spec_folder_dialog.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
+        let top = snapshot::toplevel(&repo).map_err(applang::snapshot_error)?;
+        let mut dialog = app.dialog().file().set_title(title);
+        if let Some(current) = saved_spec_folder(&data_dir, &top).ok().flatten() {
+            dialog = dialog.set_directory(current);
+        }
+        let Some(picked) = dialog.blocking_pick_folder() else {
+            return Ok(None);
+        };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        save_spec_folder(&data_dir, &top, &path).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 選んだ設計書フォルダを、このリポジトリの設定として保存し、一覧を返す（実在するフォルダだけ）。
+fn save_spec_folder(data_dir: &Path, top: &str, folder: &Path) -> Result<SpecFolderListing, String> {
+    spec_folder::set(data_dir, &spec_folder_key(top), folder).map_err(applang::spec_folder_error)?;
+    spec_folder_listing(data_dir, top)
+}
+
+/// このリポジトリの設計書フォルダの設定を消す。
+#[tauri::command]
+async fn clear_spec_folder(state: tauri::State<'_, AppState>, repo: String) -> Result<(), String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
+        let top = snapshot::toplevel(&repo).map_err(applang::snapshot_error)?;
+        spec_folder::clear(&data_dir, &spec_folder_key(&top)).map(|_| ()).map_err(applang::spec_folder_error)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 設計書フォルダの中の 1 ファイルの、見出し一覧（節）。
+#[tauri::command]
+async fn list_spec_folder_sections(state: tauri::State<'_, AppState>, repo: String, rel_path: String) -> Result<Vec<spec::SectionMeta>, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
+        let top = snapshot::toplevel(&repo).map_err(applang::snapshot_error)?;
+        spec_folder_sections(&data_dir, &top, &rel_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn spec_folder_sections(data_dir: &Path, top: &str, rel_path: &str) -> Result<Vec<spec::SectionMeta>, String> {
+    let folder = saved_spec_folder(data_dir, top)?.ok_or_else(|| applang::spec_error(spec::SpecError::FolderNotSet))?;
+    let ctx = spec::load_folder_spec_part(&folder, rel_path, None).map_err(applang::spec_error)?;
+    Ok(spec::parse_markdown_sections(&ctx.content))
+}
+
 /// 基準文書の内容・文字数・推定トークン数のプレビューを取得する。
 #[tauri::command]
 async fn preview_spec(
@@ -925,7 +1029,8 @@ async fn preview_spec(
     tauri::async_runtime::spawn_blocking(move || {
         repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
         let top = snapshot::toplevel(&repo).map_err(applang::snapshot_error)?;
-        let ctx = build_spec_context(Path::new(&top), &param)?;
+        let folder = saved_spec_folder_if_used(&data_dir, &top, std::slice::from_ref(&param))?;
+        let ctx = build_spec_context(Path::new(&top), folder.as_deref(), &param)?;
         let sections = if let spec::SpecSource::File { .. } = &ctx.source {
             spec::parse_markdown_sections(&ctx.content)
         } else {
@@ -944,8 +1049,36 @@ async fn preview_spec(
     .map_err(|e| e.to_string())?
 }
 
-fn build_spec_context(repo_root: &Path, param: &SpecParam) -> Result<spec::SpecContext, String> {
+/// 保存した設計書フォルダのキー（CLI・フックと同じ。リポジトリの正規化したパス）。
+fn spec_folder_key(top: &str) -> String {
+    Path::new(top).canonicalize().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| top.to_string())
+}
+
+/// 指定に設計書フォルダのもの（`"folder"`）があるときだけ、保存した設計書フォルダを読む。
+/// 使わない実行は、設定のファイルが壊れていても、巻き込まれない。
+fn saved_spec_folder_if_used(data_dir: &Path, top: &str, params: &[SpecParam]) -> Result<Option<PathBuf>, String> {
+    if params.iter().any(|p| p.source_type == "folder") {
+        saved_spec_folder(data_dir, top)
+    } else {
+        Ok(None)
+    }
+}
+
+/// そのリポジトリの、保存した設計書フォルダ（未設定なら `None`）。
+fn saved_spec_folder(data_dir: &Path, top: &str) -> Result<Option<PathBuf>, String> {
+    spec_folder::get(data_dir, &spec_folder_key(top)).map_err(applang::spec_folder_error)
+}
+
+fn build_spec_context(repo_root: &Path, folder: Option<&Path>, param: &SpecParam) -> Result<spec::SpecContext, String> {
     match param.source_type.as_str() {
+        "folder" => {
+            let rel = param.file_path.as_deref().unwrap_or("").trim();
+            if rel.is_empty() {
+                return Err(tx().spec_path_missing.into());
+            }
+            let folder = folder.ok_or_else(|| applang::spec_error(spec::SpecError::FolderNotSet))?;
+            spec::load_folder_spec_part(folder, rel, param.section.as_deref()).map_err(applang::spec_error)
+        }
         "file" => {
             let rel = param.file_path.as_deref().unwrap_or("").trim();
             if rel.is_empty() {
@@ -996,12 +1129,26 @@ fn build_spec_context(repo_root: &Path, param: &SpecParam) -> Result<spec::SpecC
 ///
 /// CLI（`spec::load_spec_set`）と同じ規則: 1 件でも読めなければ全体を失敗にする／同じファイル・同じ節は 1 件にまとめる／
 /// 貼り付けは 1 件まで／件数と合計の文字数は `spec::check_spec_set` で確かめる（超えたら切り捨てずにエラー）。
-fn build_spec_set(repo_root: &Path, params: &[SpecParam]) -> Result<Vec<spec::SpecContext>, String> {
+fn build_spec_set(repo_root: &Path, folder: Option<&Path>, params: &[SpecParam]) -> Result<Vec<spec::SpecContext>, String> {
     let mut out: Vec<spec::SpecContext> = Vec::new();
     let mut seen: Vec<(PathBuf, Option<String>)> = Vec::new();
+    let mut seen_folder: Vec<(PathBuf, Option<String>)> = Vec::new();
     let mut pasted = false;
     for p in params {
         match p.source_type.as_str() {
+            "folder" => {
+                let rel = p.file_path.as_deref().unwrap_or("").trim();
+                // パスが空なら、読み込み（`build_spec_context`）が「パスが無い」と断る。パスがあるのに、フォルダが未設定なら、ここで断る
+                if !rel.is_empty() {
+                    let f = folder.ok_or_else(|| applang::spec_error(spec::SpecError::FolderNotSet))?;
+                    let section = p.section.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+                    let key = (spec::safe_folder_relative_path(f, Path::new(rel)).map_err(applang::spec_error)?, section);
+                    if seen_folder.contains(&key) {
+                        continue;
+                    }
+                    seen_folder.push(key);
+                }
+            }
             "file" => {
                 let rel = p.file_path.as_deref().unwrap_or("").trim();
                 if !rel.is_empty() {
@@ -1021,7 +1168,7 @@ fn build_spec_set(repo_root: &Path, params: &[SpecParam]) -> Result<Vec<spec::Sp
             }
             _ => {}
         }
-        out.push(build_spec_context(repo_root, p)?);
+        out.push(build_spec_context(repo_root, folder, p)?);
     }
     spec::check_spec_set(&out).map_err(applang::spec_error)?;
     Ok(out)
@@ -1228,7 +1375,8 @@ fn run_review_with_specs(
     }
 
     // 基準文書（設計書・仕様書）のコンテキスト構築
-    let mut spec_ctxs = build_spec_set(Path::new(&top), spec_params)?;
+    let folder = saved_spec_folder_if_used(data_dir, &top, spec_params)?;
+    let mut spec_ctxs = build_spec_set(Path::new(&top), folder.as_deref(), spec_params)?;
     // 観点 `conventions`: 規約ファイル（根の CLAUDE.md・AGENTS.md）を基準にする。確認が済んでいなければ、送らず、理由つきで止める。
     // 指定された設計書は、規約ファイルに足す（件数・文字数は合わせて数える）。規約ファイルは、ほかの観点には渡さない
     let is_conventions = recipe.id == mrcr_core::conventions::RECIPE_ID;
@@ -2189,6 +2337,10 @@ pub fn run() {
             continue_info,
             list_spec_files,
             list_spec_sections,
+            list_spec_folder,
+            pick_spec_folder,
+            clear_spec_folder,
+            list_spec_folder_sections,
             preview_spec,
             duration_stats,
             list_providers,
@@ -3712,6 +3864,217 @@ mod tests {
         assert_eq!(quoted[3], (None, Some(false)), "どの文書にも無い引用は、不一致で、出典なし");
         let _ = std::fs::remove_dir_all(&repo);
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    fn spec_folder_param(path: &str, section: Option<&str>) -> SpecParam {
+        SpecParam { source_type: "folder".into(), file_path: Some(path.into()), section: section.map(Into::into), paste_text: None }
+    }
+
+    /// 設計書フォルダの試験用の道具立て: 架空のリポジトリ・データ置き場・設計書フォルダ（`MyDocs`）。終わると、全部消す。
+    struct FolderFx {
+        repo: PathBuf,
+        data: PathBuf,
+        docs: PathBuf,
+        top: String,
+    }
+
+    impl FolderFx {
+        /// `saved` なら、設計書フォルダを、このリポジトリの設定として保存した状態にする。
+        fn new(tag: &str, saved: bool) -> FolderFx {
+            let (repo, data) = repo_with_specs(&format!("gui-folder-{tag}"));
+            let docs = std::env::temp_dir().join(format!("mrcr-gui-folder-docs-{tag}-{}", std::process::id())).join("MyDocs");
+            let _ = std::fs::remove_dir_all(docs.parent().unwrap());
+            std::fs::create_dir_all(docs.join("sub")).unwrap();
+            std::fs::write(docs.join("sub/ext.md"), "# 外\n外の本文GF1\n## 節\n節の本文GF2\n").unwrap();
+            std::fs::write(docs.join("other.md"), "別の本文GF3").unwrap();
+            let top = snapshot::toplevel(repo.to_str().unwrap()).unwrap();
+            if saved {
+                spec_folder::set(&data, &spec_folder_key(&top), &docs).unwrap();
+            }
+            FolderFx { repo, data, docs, top }
+        }
+
+        fn run(&self, specs: &[SpecParam]) -> Result<ReviewRecord, String> {
+            run_review_with_specs(&self.data, self.repo.to_str().unwrap(), "spec", "mock", None, Some("ja"), specs)
+        }
+
+        fn records(&self) -> usize {
+            store::load_all(&self.data).len()
+        }
+    }
+
+    impl Drop for FolderFx {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.docs.parent().unwrap());
+            let _ = std::fs::remove_dir_all(&self.repo);
+            let _ = std::fs::remove_dir_all(&self.data);
+        }
+    }
+
+    #[test]
+    fn a_spec_from_the_design_folder_reaches_the_prompt_and_the_record_named_by_its_folder() {
+        let fx = FolderFx::new("reach", true);
+        let listing = spec_folder_listing(&fx.data, &fx.top).unwrap();
+        assert_eq!(listing.files, vec!["other.md", "sub/ext.md"]);
+        assert!(listing.skipped.is_empty() && listing.error.is_none());
+        assert_eq!(listing.folder.as_deref(), Some(fx.docs.canonicalize().unwrap().to_str().unwrap()));
+        // リポジトリ内の設計書と、フォルダの設計書を混ぜて送れる（指定した順。節も効く）
+        let rec = fx.run(&[spec_file("docs/req.md", None), spec_folder_param("sub/ext.md", Some("節"))]).unwrap();
+        let names: Vec<&str> = rec.specs.iter().map(|c| c.display_name.as_str()).collect();
+        assert_eq!(names, ["docs/req.md", "MyDocs/sub/ext.md # 節"]);
+        assert!(rec.prompt.contains("節の本文GF2") && rec.prompt.contains("要件の本文GG1"));
+        assert!(!rec.prompt.contains("外の本文GF1"), "節の指定は効く");
+        // プレビューも、フォルダの設計書を読める
+        let ctx = build_spec_context(Path::new(&fx.top), Some(&fx.docs), &spec_folder_param("other.md", None)).unwrap();
+        assert_eq!(ctx.display_name, "MyDocs/other.md");
+    }
+
+    #[test]
+    fn without_a_saved_folder_a_folder_spec_is_refused_with_the_reason_and_leaves_no_record() {
+        let fx = FolderFx::new("unset", false);
+        assert!(spec_folder_listing(&fx.data, &fx.top).unwrap().folder.is_none());
+        let not_set = "設計書フォルダが設定されていません";
+        assert!(fx.run(&[spec_folder_param("sub/ext.md", None)]).unwrap_err().contains(not_set));
+        assert!(spec_folder_sections(&fx.data, &fx.top, "sub/ext.md").unwrap_err().contains(not_set), "節の一覧も、未設定を理由つきで断る");
+        // 同じ指定を重ねても、重複の判定に頼らず、未設定で断る
+        assert!(fx.run(&[spec_folder_param("a.md", None), spec_folder_param("a.md", None)]).unwrap_err().contains(not_set));
+        // リポジトリ内だけの指定は、フォルダ未設定でも、これまでどおり動く
+        assert!(fx.run(&[spec_file("docs/req.md", None)]).is_ok());
+        assert_eq!(fx.records(), 1, "断った分は、記録を増やさない");
+    }
+
+    #[test]
+    fn a_folder_spec_with_an_empty_path_is_refused_before_the_llm_whether_or_not_a_folder_is_saved() {
+        for saved in [false, true] {
+            let fx = FolderFx::new(if saved { "empty-saved" } else { "empty-unset" }, saved);
+            let missing = tx().spec_path_missing;
+            let none = SpecParam { source_type: "folder".into(), file_path: None, section: None, paste_text: None };
+            for p in [none, spec_folder_param("", None), spec_folder_param("   ", None)] {
+                let e = fx.run(&[spec_file("docs/req.md", None), p]).unwrap_err();
+                assert_eq!(e, missing, "saved={saved}");
+            }
+            assert_eq!(fx.records(), 0, "saved={saved}: 断ったときは、記録を増やさない");
+        }
+    }
+
+    #[test]
+    fn choosing_a_folder_that_is_a_file_or_missing_fails_with_a_sentence_and_saves_nothing() {
+        let fx = FolderFx::new("choose-bad", false);
+        let key_empty = || spec_folder::get(&fx.data, &spec_folder_key(&fx.top)).unwrap().is_none();
+        let file = fx.docs.join("other.md");
+        let e = save_spec_folder(&fx.data, &fx.top, &file).unwrap_err();
+        assert!(e.contains("設計書フォルダがフォルダではありません"), "{e}");
+        let e = save_spec_folder(&fx.data, &fx.top, &fx.docs.join("nope")).unwrap_err();
+        assert!(e.contains("設計書フォルダを確かめられません"), "{e}");
+        assert!(key_empty(), "断ったときは、設定を保存しない");
+        let ok = save_spec_folder(&fx.data, &fx.top, &fx.docs).unwrap();
+        assert_eq!(ok.files, vec!["other.md", "sub/ext.md"]);
+        assert!(!key_empty());
+        // あとから、ファイルを選び直そうとして失敗しても、前の設定は残る
+        assert!(save_spec_folder(&fx.data, &fx.top, &file).is_err());
+        assert!(!key_empty());
+    }
+
+    #[test]
+    fn the_same_folder_spec_written_differently_is_used_once_but_another_section_or_origin_is_kept() {
+        let fx = FolderFx::new("dedupe", true);
+        let n = |specs: &[SpecParam]| fx.run(specs).unwrap().specs.len();
+        assert_eq!(n(&[spec_folder_param("other.md", None), spec_folder_param("./other.md", None)]), 1);
+        // 節の有無が違えば、別。節が空白だけなら、節なしと同じ
+        assert_eq!(n(&[spec_folder_param("sub/ext.md", None), spec_folder_param("sub/ext.md", Some("節"))]), 2);
+        assert_eq!(n(&[spec_folder_param("sub/ext.md", None), spec_folder_param("sub/ext.md", Some("   "))]), 1);
+        assert_eq!(n(&[spec_folder_param("sub/ext.md", Some("節")), spec_folder_param("./sub/ext.md", Some(" 節 "))]), 1);
+        // リポジトリ内の同じ相対パスの設計書とは、別のものとして残る
+        std::fs::write(fx.docs.join("docs-req.md"), "x").unwrap();
+        assert_eq!(n(&[spec_file("docs/req.md", None), spec_folder_param("docs-req.md", None)]), 2);
+        // 別名（シンボリックリンク）で書いても、同じファイルは 1 件
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(fx.docs.join("other.md"), fx.docs.join("alias.md")).unwrap();
+            assert_eq!(n(&[spec_folder_param("other.md", None), spec_folder_param("alias.md", None)]), 1);
+        }
+    }
+
+    #[test]
+    fn folder_specs_count_together_with_repo_specs_against_the_limit_and_a_refusal_adds_no_record() {
+        let fx = FolderFx::new("limit", true);
+        std::fs::write(fx.repo.join("docs/d1.md"), "d1").unwrap();
+        std::fs::write(fx.docs.join("third.md"), "t").unwrap();
+        let five = [spec_file("docs/req.md", None), spec_file("docs/design.md", None), spec_file("docs/d1.md", None), spec_folder_param("other.md", None), spec_folder_param("sub/ext.md", None)];
+        assert_eq!(fx.run(&five).unwrap().specs.len(), 5, "ちょうど 5 件は通る");
+        let before = fx.records();
+        let six: Vec<SpecParam> = five.iter().cloned().chain([spec_folder_param("third.md", None)]).collect();
+        let e = fx.run(&six).unwrap_err();
+        assert!(e.contains("多すぎます"), "{e}");
+        assert_eq!(fx.records(), before, "断ったときは、記録を増やさない");
+    }
+
+    #[test]
+    fn a_bad_folder_spec_fails_the_whole_set_with_its_own_reason() {
+        let fx = FolderFx::new("bad", true);
+        std::fs::write(fx.docs.join("x.rs"), "x").unwrap();
+        let outside = fx.docs.parent().unwrap().join("outside.md");
+        std::fs::write(&outside, "外のファイル").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, fx.docs.join("link.md")).unwrap();
+            std::os::unix::fs::symlink(fx.docs.join("sub"), fx.docs.join("linkdir")).unwrap();
+        }
+        let mut cases: Vec<(String, &str)> = vec![
+            ("../outside.md".into(), "設計書フォルダの外を指すパス（..）は指定できません"),
+            ("/etc/passwd.md".into(), "設計書フォルダからの相対パスを指定してください"),
+            ("missing.md".into(), "指定されたファイルが見つかりません"),
+            ("x.rs".into(), "基準の文書は .md または .txt のみ対応しています"),
+        ];
+        #[cfg(unix)]
+        {
+            cases.push(("link.md".into(), "設計書フォルダの外へのシンボリックリンクは指定できません"));
+            cases.push(("linkdir/ext.md".into(), "設計書フォルダの中のフォルダへのシンボリックリンクを経由するパスは指定できません"));
+        }
+        let before = fx.records();
+        for (bad, sentence) in &cases {
+            let e = fx.run(&[spec_file("docs/req.md", None), spec_folder_param(bad, None)]).unwrap_err();
+            assert!(e == *sentence || e.starts_with(&format!("{sentence}:")), "{bad}: {e}");
+        }
+        assert_eq!(fx.records(), before, "1 件でも失敗したら、全体を失敗にし、記録を増やさない");
+    }
+
+    #[test]
+    fn when_the_folder_disappears_the_listing_reports_it_and_a_run_is_refused_without_the_spec() {
+        let fx = FolderFx::new("gone", true);
+        std::fs::remove_dir_all(&fx.docs).unwrap();
+        let gone = spec_folder_listing(&fx.data, &fx.top).unwrap();
+        assert!(gone.files.is_empty() && gone.folder.is_some(), "設定は残る（選び直せるように、場所を見せる）: {gone:?}");
+        assert!(gone.error.as_deref().is_some_and(|e| e.contains("設計書フォルダを読めません")), "{gone:?}");
+        let e = fx.run(&[spec_folder_param("other.md", None)]).unwrap_err();
+        assert!(e.contains("設計書フォルダを読めません"), "{e}");
+        let e = fx.run(&[spec_folder_param("other.md", None), spec_folder_param("other.md", None)]).unwrap_err();
+        assert!(e.contains("設計書フォルダを読めません"), "重ねた指定でも、同じ理由で断る: {e}");
+        assert_eq!(fx.records(), 0);
+    }
+
+    #[test]
+    fn clearing_the_folder_returns_to_unset() {
+        let fx = FolderFx::new("clear", true);
+        assert!(spec_folder_listing(&fx.data, &fx.top).unwrap().folder.is_some());
+        spec_folder::clear(&fx.data, &spec_folder_key(&fx.top)).unwrap();
+        assert!(spec_folder_listing(&fx.data, &fx.top).unwrap().folder.is_none());
+        assert!(fx.run(&[spec_folder_param("other.md", None)]).unwrap_err().contains("設計書フォルダが設定されていません"));
+    }
+
+    #[test]
+    fn a_broken_folder_setting_stops_only_runs_that_use_the_folder_and_names_the_file() {
+        let fx = FolderFx::new("broken", false);
+        std::fs::write(fx.data.join(spec_folder::FILE), "{ not json").unwrap();
+        // 設計書フォルダを使わない実行は、巻き込まれない
+        assert!(fx.run(&[spec_file("docs/req.md", None)]).is_ok());
+        // 使う実行は、どの設定ファイルが原因かを含めて、断る
+        let e = fx.run(&[spec_folder_param("other.md", None)]).unwrap_err();
+        assert!(e.contains("設計書フォルダの設定") && e.contains(spec_folder::FILE) && e.contains("正しくありません"), "{e}");
+        // プレビューも、同じ
+        let p = spec_folder_param("other.md", None);
+        assert!(saved_spec_folder_if_used(&fx.data, &fx.top, std::slice::from_ref(&p)).is_err());
+        assert!(saved_spec_folder_if_used(&fx.data, &fx.top, &[spec_file("docs/req.md", None)]).unwrap().is_none());
     }
 
     #[test]

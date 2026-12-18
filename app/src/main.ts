@@ -61,6 +61,7 @@ function unattributedNote(n: number): string {
 import { recipeBar } from './recipebar';
 import { groupSkipped, launchOf, needsSpecOf, notCovered, planRun, type RunPlan } from './runplan';
 import { SpecView } from './specview';
+import { createSpecFolderApi } from './specfolder-api';
 import { fixAllBySeverity as runFixAllBySeverity, fixAllSeverityButtons } from './fixall';
 import { newReportState, reportFileName, reportOptions, reportPanel, reportRange, htmlNodes, type ReportState } from './reportview';
 import { periodSince, usagePanel, type Period, type UsageState } from './usageview';
@@ -283,7 +284,9 @@ const state = {
 
 const getRoot = (): HTMLElement | null => (typeof document !== 'undefined' ? document.getElementById('app') : null);
 
-const specViewInstance =
+const specFolderApi = createSpecFolderApi(invoke, () => state.repo);
+
+const specViewInstance: SpecView | null =
   typeof document !== 'undefined'
     ? new SpecView({
         messages: msg(getAppLang()),
@@ -292,6 +295,9 @@ const specViewInstance =
           state.specValid = valid;
           render();
         },
+        onPickFolder: () => specFolderApi.pick(),
+        onClearFolder: () => specFolderApi.clear(),
+        onFolderFileSelect: (filePath: string) => specFolderApi.sections(filePath),
         onFileSelect: async (filePath: string) => {
           if (!state.repo || !filePath) return [];
           try {
@@ -326,6 +332,11 @@ const specViewInstance =
         },
       })
     : null;
+
+/** 設計書フォルダ（リポジトリの外）の状態と一覧を読み直して、設計書の指定の画面に反映する */
+async function refreshSpecFolder(): Promise<void> {
+  specViewInstance?.setFolder(await specFolderApi.list());
+}
 
 async function refreshSpecFiles(): Promise<void> {
   if (!state.repo) {
@@ -4069,6 +4080,7 @@ async function boot(): Promise<void> {
   render();
   loadAllRepoIcons();
   await refreshSpecFiles();
+  await refreshSpecFolder();
   await refreshHistory();
   await refreshPreview();
   void refreshStats();

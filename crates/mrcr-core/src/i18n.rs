@@ -697,6 +697,7 @@ pub struct AppTexts {
     pub file_changed: &'static str,
     pub conventions_changed: &'static str,
     pub spec_ext: &'static str,
+    pub spec_folder_dialog: &'static str,
     pub file_read_failed: &'static str,
     pub spec_path_missing: &'static str,
     pub spec_read_failed: &'static str,
@@ -2085,6 +2086,7 @@ pub static TEXTS_JA: Texts = Texts {
         file_changed: "画面に出した内容から、ファイルが変わりました。もう一度、内容を確かめてください",
         conventions_changed: "画面に出した内容から、規約ファイルが変わりました。もう一度、内容を確かめてください",
         spec_ext: "基準の文書は .md または .txt のみ対応しています",
+        spec_folder_dialog: "設計書フォルダを選択",
         file_read_failed: "ファイルを読み込めません: {path}: {e}",
         spec_path_missing: "基準のファイルパスが指定されていません",
         spec_read_failed: "基準文書を読み込めません: {path}: {e}",
@@ -2837,6 +2839,7 @@ pub static TEXTS_EN: Texts = Texts {
         file_changed: "The file has changed since it was shown. Please check the contents again",
         conventions_changed: "The conventions file has changed since it was shown. Please check the contents again",
         spec_ext: "Only .md or .txt files are supported as reference documents",
+        spec_folder_dialog: "Choose the design folder",
         file_read_failed: "Cannot read the file: {path}: {e}",
         spec_path_missing: "The reference file path is missing",
         spec_read_failed: "Cannot read the reference document: {path}: {e}",
@@ -3100,6 +3103,7 @@ mod builtin_recipe_tests {
             ("file_changed", ja.file_changed, en.file_changed),
             ("conventions_changed", ja.conventions_changed, en.conventions_changed),
             ("spec_ext", ja.spec_ext, en.spec_ext),
+            ("spec_folder_dialog", ja.spec_folder_dialog, en.spec_folder_dialog),
             ("file_read_failed", ja.file_read_failed, en.file_read_failed),
             ("spec_path_missing", ja.spec_path_missing, en.spec_path_missing),
             ("spec_read_failed", ja.spec_read_failed, en.spec_read_failed),
@@ -3134,7 +3138,7 @@ mod builtin_recipe_tests {
             ("update_install_failed", ja.update_install_failed, en.update_install_failed),
             ("menu_lang_failed", ja.menu_lang_failed, en.menu_lang_failed),
         ];
-        assert_eq!(all.len(), 53);
+        assert_eq!(all.len(), 54);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");

@@ -70,6 +70,22 @@ export interface Messages {
     addedCount: (n: number, max: number) => string;
     removeFile: string;
     maxFilesReached: (max: number) => string;
+    folderLabel: string;
+    folderNotSet: string;
+    folderPick: string;
+    folderPickTitle: string;
+    folderPickDialog: string;
+    folderClear: string;
+    folderClearTitle: string;
+    folderAdd: string;
+    folderAddTitle: string;
+    folderListEmpty: string;
+    folderSkipped: (n: number, places: string) => string;
+    folderBadge: string;
+    folderAddSelected: (n: number) => string;
+    folderClose: string;
+    folderSectionsFailed: (path: string, cause: string) => string;
+    folderAddTruncated: (added: number, wanted: number, max: number) => string;
   };
 
   // recipeinfo.ts
@@ -795,6 +811,22 @@ export const MESSAGES: Record<Lang, Messages> = {
       addedCount: (n, max) => `${n} / ${max} 件を指定中`,
       removeFile: '外す',
       maxFilesReached: (max) => `設計書は最大 ${max} 件までです`,
+      folderLabel: '設計書フォルダ（リポジトリの外）',
+      folderNotSet: '未設定',
+      folderPick: 'フォルダを選ぶ...',
+      folderPickTitle: 'このリポジトリで使う設計書のフォルダを選びます（リポジトリごとに保存されます。フォルダの中は、読むだけで、書き換えません）',
+      folderPickDialog: '設計書フォルダを選択',
+      folderClear: '解除',
+      folderClearTitle: 'このリポジトリの設計書フォルダの設定を解除します（フォルダの中身は変わりません）',
+      folderAdd: 'フォルダから追加...',
+      folderAddTitle: '設計書フォルダの中の設計書を、まとめて選んで追加します',
+      folderListEmpty: 'このフォルダには、設計書（.md / .markdown / .txt）がありません',
+      folderSkipped: (n, places) => `読めなかった場所が ${n} 件あります（一覧に出ていない設計書があるかもしれません）: ${places}`,
+      folderBadge: '設計書フォルダ',
+      folderAddSelected: (n) => `選んだ ${n} 件を追加`,
+      folderClose: '閉じる',
+      folderSectionsFailed: (path, cause) => `${path} の見出しを読めませんでした（節は選べません。実行のときに、読めなければ断られます）: ${cause}`,
+      folderAddTruncated: (added, wanted, max) => `上限（${max} 件）のため、選んだ ${wanted} 件のうち ${added} 件だけ追加しました`,
     },
 
     recipeSummaryMap: {
@@ -1549,6 +1581,22 @@ export const MESSAGES: Record<Lang, Messages> = {
       addedCount: (n, max) => `${n} / ${max} files selected`,
       removeFile: 'Remove',
       maxFilesReached: (max) => `Up to ${max} spec files can be used`,
+      folderLabel: 'Design folder (outside the repository)',
+      folderNotSet: 'Not set',
+      folderPick: 'Choose a folder...',
+      folderPickTitle: 'Choose the folder of design documents to use for this repository (saved per repository. Files inside are only read, never changed)',
+      folderPickDialog: 'Choose the design folder',
+      folderClear: 'Unset',
+      folderClearTitle: 'Unset the design folder for this repository (the folder itself is not changed)',
+      folderAdd: 'Add from the folder...',
+      folderAddTitle: 'Choose several design documents in the design folder and add them',
+      folderListEmpty: 'This folder has no design documents (.md / .markdown / .txt)',
+      folderSkipped: (n, places) => `${n} place(s) could not be read (some design documents may be missing from the list): ${places}`,
+      folderBadge: 'Design folder',
+      folderAddSelected: (n) => `Add the ${n} selected`,
+      folderClose: 'Close',
+      folderSectionsFailed: (path, cause) => `Could not read the headings of ${path} (sections cannot be chosen; a run will be refused if it cannot be read): ${cause}`,
+      folderAddTruncated: (added, wanted, max) => `Only ${added} of the ${wanted} selected were added (limit: ${max})`,
     },
 
     recipeSummaryMap: {

@@ -388,6 +388,12 @@ fn folder_display_prefix(folder: &Path) -> String {
         .unwrap_or_else(|| FOLDER_FALLBACK_NAME.to_string())
 }
 
+/// 設計書フォルダの中のファイル 1 つ（任意で節）を、基準の文書として読む。パスと節を別々に受ける形（画面用。パスに `:` があっても、節と取り違えない）。
+pub fn load_folder_spec_part(folder: &Path, rel: &str, section: Option<&str>) -> Result<SpecContext, SpecError> {
+    let section = section.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    load_file_parts(folder, rel.trim().to_string(), section, safe_folder_relative_path, Some(&folder_display_prefix(folder)))
+}
+
 /// `load_spec_file`・`load_folder_spec_file` の本体。`resolve` が、根（リポジトリか設計書フォルダ）の外へ出ないことを確かめる。
 fn load_file_in(
     root: &Path,
@@ -396,6 +402,16 @@ fn load_file_in(
     name_prefix: Option<&str>,
 ) -> Result<SpecContext, SpecError> {
     let (rel, section) = split_spec_arg(arg);
+    load_file_parts(root, rel, section, resolve, name_prefix)
+}
+
+fn load_file_parts(
+    root: &Path,
+    rel: String,
+    section: Option<String>,
+    resolve: fn(&Path, &Path) -> Result<PathBuf, SpecError>,
+    name_prefix: Option<&str>,
+) -> Result<SpecContext, SpecError> {
     let safe_path = resolve(root, Path::new(&rel))?;
     if !is_supported_spec_extension(&safe_path) {
         return Err(SpecError::BadExt);
@@ -907,6 +923,23 @@ JWTを使用。
         assert!(matches!(list_folder_spec_files(&d.join("file.md")), Err(SpecError::ResolveFolder { .. })));
         let _ = fs::remove_dir_all(&d);
     }
+    #[test]
+    fn load_folder_spec_part_takes_path_and_section_separately_even_with_a_colon_in_the_name() {
+        let d = fdir("part");
+        let root = d.join("specs");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a:b.md"), "# 題\n## 認証\nJWT\n## 他\nx\n").unwrap();
+        let whole = load_folder_spec_part(&root, "a:b.md", None).unwrap();
+        assert_eq!(whole.display_name, "specs/a:b.md");
+        let sec = load_folder_spec_part(&root, "a:b.md", Some("認証")).unwrap();
+        assert_eq!(sec.display_name, "specs/a:b.md # 認証");
+        assert_eq!(sec.content, "## 認証\nJWT");
+        // 節が空・空白だけなら、全体
+        assert_eq!(load_folder_spec_part(&root, " a:b.md ", Some("  ")).unwrap().display_name, "specs/a:b.md");
+        assert_eq!(load_folder_spec_part(&root, "../x.md", None).unwrap_err(), SpecError::FolderParentDir);
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn load_folder_spec_set_keeps_order_dedups_and_fails_as_a_whole() {
         let d = fdir("set");
