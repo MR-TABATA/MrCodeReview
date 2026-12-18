@@ -389,6 +389,11 @@ pub struct SpecTexts {
     pub stdin_once: &'static str,
     pub stdin_read: &'static str,
     pub stdin_name: &'static str,
+    pub folder_not_relative: &'static str,
+    pub folder_parent_dir: &'static str,
+    pub resolve_folder: &'static str,
+    pub folder_symlink_outside: &'static str,
+    pub folder_linked_dir: &'static str,
 }
 
 /// API キーの保管（GUI の `keychain.rs`）の失敗。
@@ -1850,6 +1855,11 @@ pub static TEXTS_JA: Texts = Texts {
         stdin_once: "標準入力（--spec -）は 1 回までです",
         stdin_read: "標準入力からの読み込みに失敗しました: {cause}",
         stdin_name: "標準入力の要件（{count}文字）",
+        folder_not_relative: "設計書フォルダからの相対パスを指定してください",
+        folder_parent_dir: "設計書フォルダの外を指すパス（..）は指定できません",
+        resolve_folder: "設計書フォルダを読めません: {cause}",
+        folder_symlink_outside: "設計書フォルダの外へのシンボリックリンクは指定できません",
+        folder_linked_dir: "設計書フォルダの中のフォルダへのシンボリックリンクを経由するパスは指定できません",
     },
     keychain: KeychainTexts {
         empty: "キーが空です",
@@ -2595,6 +2605,11 @@ pub static TEXTS_EN: Texts = Texts {
         stdin_once: "Standard input (--spec -) can be used only once",
         stdin_read: "Failed to read from standard input: {cause}",
         stdin_name: "Requirements from standard input ({count} characters)",
+        folder_not_relative: "Specify a path relative to the design folder",
+        folder_parent_dir: "A path that points outside the design folder (..) cannot be specified",
+        resolve_folder: "Cannot read the design folder: {cause}",
+        folder_symlink_outside: "A symbolic link to outside the design folder cannot be specified",
+        folder_linked_dir: "A path through a symbolic link to a folder cannot be specified",
     },
     keychain: KeychainTexts {
         empty: "The key is empty",
@@ -3491,8 +3506,13 @@ mod builtin_recipe_tests {
             ("stdin_once", ja.stdin_once, en.stdin_once),
             ("stdin_read", ja.stdin_read, en.stdin_read),
             ("stdin_name", ja.stdin_name, en.stdin_name),
+            ("folder_not_relative", ja.folder_not_relative, en.folder_not_relative),
+            ("folder_parent_dir", ja.folder_parent_dir, en.folder_parent_dir),
+            ("resolve_folder", ja.resolve_folder, en.resolve_folder),
+            ("folder_symlink_outside", ja.folder_symlink_outside, en.folder_symlink_outside),
+            ("folder_linked_dir", ja.folder_linked_dir, en.folder_linked_dir),
         ];
-        assert_eq!(all.len(), 17);
+        assert_eq!(all.len(), 22);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");

@@ -52,6 +52,13 @@ pub enum SpecError {
     TotalTooLong { total: usize, max: usize, breakdown: Vec<(String, usize)> },
     StdinOnce,
     StdinRead { cause: String },
+    /// 設計書フォルダ（リポジトリの外）に対する、`NotRelative`・`ParentDir`・`ResolveRepo`・`SymlinkOutside` に当たるもの。
+    FolderNotRelative,
+    FolderParentDir,
+    ResolveFolder { cause: String },
+    FolderSymlinkOutside,
+    /// 設計書フォルダの中の、フォルダへのシンボリックリンクを経由するパス（一覧に出ないものを、読めないようにそろえる）。
+    FolderLinkedDir,
 }
 
 impl SpecError {
@@ -75,6 +82,11 @@ impl SpecError {
             }
             SpecError::StdinOnce => t.stdin_once.to_string(),
             SpecError::StdinRead { cause } => fill(t.stdin_read, &[("cause", cause)]),
+            SpecError::FolderNotRelative => t.folder_not_relative.to_string(),
+            SpecError::FolderParentDir => t.folder_parent_dir.to_string(),
+            SpecError::ResolveFolder { cause } => fill(t.resolve_folder, &[("cause", cause)]),
+            SpecError::FolderSymlinkOutside => t.folder_symlink_outside.to_string(),
+            SpecError::FolderLinkedDir => t.folder_linked_dir.to_string(),
         }
     }
 
@@ -147,6 +159,107 @@ pub fn safe_repo_relative_path(repo_root: &Path, rel_path: &Path) -> Result<Path
         return Err(SpecError::SymlinkOutside);
     }
     Ok(canonical_target)
+}
+
+/// 設計書フォルダ（リポジトリの外）の中の相対パスを安全に解決する。
+/// 検査の本体は `safe_repo_relative_path` と同じ（根になるフォルダを引数で受ける）。違いは 2 つ:
+/// - エラーが「設計書フォルダ」のものになる。
+/// - 途中のフォルダが、シンボリックリンクなら断る（`FolderLinkedDir`）。一覧（`list_folder_spec_files`）は、リンクのフォルダを辿らないので、
+///   読める範囲を、一覧に出るものとそろえる。最後のファイルが、フォルダの中を指すリンクなのは、一覧と同じく許す。
+pub fn safe_folder_relative_path(folder_root: &Path, rel_path: &Path) -> Result<PathBuf, SpecError> {
+    let resolved = safe_repo_relative_path(folder_root, rel_path).map_err(|e| match e {
+        SpecError::NotRelative => SpecError::FolderNotRelative,
+        SpecError::ParentDir => SpecError::FolderParentDir,
+        SpecError::ResolveRepo { cause } => SpecError::ResolveFolder { cause },
+        SpecError::SymlinkOutside => SpecError::FolderSymlinkOutside,
+        other => other,
+    })?;
+    let parts: Vec<Component> = rel_path.components().collect();
+    let mut cur = folder_root.to_path_buf();
+    for c in parts.iter().take(parts.len().saturating_sub(1)) {
+        if let Component::Normal(n) = c {
+            cur.push(n);
+            if std::fs::symlink_metadata(&cur).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+                return Err(SpecError::FolderLinkedDir);
+            }
+        }
+    }
+    Ok(resolved)
+}
+
+/// 設計書フォルダの一覧で辿る、下の階層の深さの上限（根を 0 として）。
+pub const FOLDER_LIST_MAX_DEPTH: usize = 5;
+
+/// 設計書フォルダの一覧。`files` は設計書、`skipped` は、読めなくて飛ばした場所（フォルダからの相対パス。権限がない、など）。
+/// `skipped` が空でないとき、一覧に出ていない設計書がありうる。呼び出し側は、利用者に知らせる。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FolderSpecList {
+    pub files: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
+/// 設計書フォルダの中の設計書（`.md`・`.markdown`・`.txt`）を、フォルダからの相対パスの、平らな一覧にする（並べ替えあり）。
+/// - 下の階層も、根の下 `FOLDER_LIST_MAX_DEPTH`（5）階層のフォルダの中まで辿る（今の画面の一覧と同じ深さ）。`.` で始まる名前と `node_modules`・`target`・`vendor` は飛ばす。
+/// - シンボリックリンクは、フォルダの中のファイルを指すものだけ出す。フォルダの外を指すもの、リンクのフォルダは、出さず、辿らない。
+/// - UTF-8 でない名前は出さない（あとで読み戻せないため）。
+/// - 読めない下の階層は、飛ばして続け、`skipped` に残す（黙って消さない）。
+/// - 設計書フォルダ自体が読めないときは、エラー（`ResolveFolder`）。
+pub fn list_folder_spec_files(folder: &Path) -> Result<FolderSpecList, SpecError> {
+    let root = folder.canonicalize().map_err(|e| SpecError::ResolveFolder { cause: e.to_string() })?;
+    std::fs::read_dir(&root).map_err(|e| SpecError::ResolveFolder { cause: e.to_string() })?;
+    let mut out = FolderSpecList::default();
+    collect_folder_spec_files(&root, &root, 0, &mut out);
+    out.files.sort();
+    out.skipped.sort();
+    Ok(out)
+}
+
+fn collect_folder_spec_files(root: &Path, current: &Path, depth: usize, out: &mut FolderSpecList) {
+    if depth > FOLDER_LIST_MAX_DEPTH {
+        return;
+    }
+    let rel_of = |p: &Path| p.strip_prefix(root).ok().and_then(|r| r.to_str()).map(str::to_string).unwrap_or_else(|| p.display().to_string());
+    let entries = match std::fs::read_dir(current) {
+        Ok(e) => e,
+        Err(_) => {
+            out.skipped.push(rel_of(current));
+            return;
+        }
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            out.skipped.push(rel_of(current));
+            continue;
+        };
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name == "node_modules" || name == "target" || name == "vendor" {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else {
+            out.skipped.push(rel_of(&path));
+            continue;
+        };
+        if ft.is_dir() {
+            collect_folder_spec_files(root, &path, depth + 1, out);
+            continue;
+        }
+        if !is_supported_spec_extension(&path) {
+            continue;
+        }
+        if ft.is_symlink() {
+            // 中のファイルを指すものだけ。外を指す・リンクのフォルダ・壊れたリンクは出さない
+            match path.canonicalize() {
+                Ok(real) if real.starts_with(root) && real.is_file() && is_supported_spec_extension(&real) => {}
+                _ => continue,
+            }
+        } else if !ft.is_file() {
+            continue;
+        }
+        if let Some(rel) = path.strip_prefix(root).ok().and_then(|r| r.to_str()) {
+            out.files.push(rel.to_string());
+        }
+    }
 }
 
 /// 拡張子が `.md` または `.txt` か判定する。
@@ -245,18 +358,53 @@ pub fn split_spec_arg(arg: &str) -> (String, Option<String>) {
 
 /// リポジトリ内のファイル 1 つ（任意で節）を、基準の文書として読む。
 pub fn load_spec_file(repo_root: &Path, arg: &str) -> Result<SpecContext, SpecError> {
+    load_file_in(repo_root, arg, safe_repo_relative_path, None)
+}
+
+/// 設計書フォルダ（リポジトリの外）の中のファイル 1 つ（任意で節）を、基準の文書として読む。読むだけ。
+/// `arg` は、設計書フォルダからの相対パス（`PATH` または `PATH:##節`）。
+/// 名前（`display_name`・`SpecSource::File` の `path`）は、リポジトリ内の同じ名前のファイルと区別できるよう、`<フォルダ名>/<相対パス>` にする。
+pub fn load_folder_spec_file(folder: &Path, arg: &str) -> Result<SpecContext, SpecError> {
+    load_file_in(folder, arg, safe_folder_relative_path, Some(&folder_display_prefix(folder)))
+}
+
+/// フォルダ名が取れないとき（`/` など）に使う名前。名前を空にしない（リポジトリ内の同名ファイルと、区別できなくなるため）。
+pub const FOLDER_FALLBACK_NAME: &str = "(folder)";
+
+/// 設計書の名前の先頭に付ける、設計書フォルダの名前。`..` や `.` で終わるパスも、実際の名前にそろえるため、`canonicalize` した末尾の名前を使う。
+fn folder_display_prefix(folder: &Path) -> String {
+    let name_of = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty());
+    folder
+        .canonicalize()
+        .ok()
+        .and_then(|c| name_of(&c))
+        .or_else(|| name_of(folder))
+        .unwrap_or_else(|| FOLDER_FALLBACK_NAME.to_string())
+}
+
+/// `load_spec_file`・`load_folder_spec_file` の本体。`resolve` が、根（リポジトリか設計書フォルダ）の外へ出ないことを確かめる。
+fn load_file_in(
+    root: &Path,
+    arg: &str,
+    resolve: fn(&Path, &Path) -> Result<PathBuf, SpecError>,
+    name_prefix: Option<&str>,
+) -> Result<SpecContext, SpecError> {
     let (rel, section) = split_spec_arg(arg);
-    let safe_path = safe_repo_relative_path(repo_root, Path::new(&rel))?;
+    let safe_path = resolve(root, Path::new(&rel))?;
     if !is_supported_spec_extension(&safe_path) {
         return Err(SpecError::BadExt);
     }
     let full_text = std::fs::read_to_string(&safe_path)
         .map_err(|e| SpecError::ReadFailed { path: safe_path.display().to_string(), cause: e.to_string() })?;
-    let (content, display_name) = match section.as_deref().filter(|s| !s.is_empty()) {
-        Some(sec) => (extract_section_content(&full_text, sec)?, format!("{rel} # {sec}")),
-        None => (full_text, rel.clone()),
+    let name = match name_prefix {
+        Some(p) => format!("{p}/{rel}"),
+        None => rel.clone(),
     };
-    SpecContext::new(SpecSource::File { path: rel, section }, display_name, content)
+    let (content, display_name) = match section.as_deref().filter(|s| !s.is_empty()) {
+        Some(sec) => (extract_section_content(&full_text, sec)?, format!("{name} # {sec}")),
+        None => (full_text, name.clone()),
+    };
+    SpecContext::new(SpecSource::File { path: name, section }, display_name, content)
 }
 
 /// 複数の基準の文書の、件数と合計の文字数を確かめる。超えたら、切り捨てずにエラー（内訳つき）。
@@ -315,6 +463,14 @@ pub fn load_spec_set(
 mod tests {
     use super::*;
     use std::fs;
+
+    /// 設計書フォルダの試験用の、空の一時フォルダ（タグごとに別）。
+    fn fdir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("spec-folder-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
 
     #[test]
     fn parses_headings_and_skips_code_blocks() {
@@ -573,5 +729,197 @@ JWTを使用。
     fn split_spec_arg_separates_the_section() {
         assert_eq!(split_spec_arg("docs/a.md"), ("docs/a.md".into(), None));
         assert_eq!(split_spec_arg(" docs/a.md : ## 認証 "), ("docs/a.md".into(), Some("認証".into())));
+    }
+    #[test]
+    fn folder_relative_path_resolves_inside_and_rejects_escapes_with_folder_errors() {
+        let d = fdir("safe");
+        let root = d.join("specs");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("sub/a.md"), "x").unwrap();
+        assert_eq!(safe_folder_relative_path(&root, Path::new("sub/a.md")).unwrap(), root.join("sub/a.md").canonicalize().unwrap());
+        assert_eq!(safe_folder_relative_path(&root, Path::new("/etc/hosts")).unwrap_err(), SpecError::FolderNotRelative);
+        assert_eq!(safe_folder_relative_path(&root, Path::new("../x.md")).unwrap_err(), SpecError::FolderParentDir);
+        assert_eq!(safe_folder_relative_path(&root, Path::new("sub/../../x.md")).unwrap_err(), SpecError::FolderParentDir);
+        assert!(matches!(safe_folder_relative_path(&root, Path::new("nope.md")).unwrap_err(), SpecError::FileNotFound { .. }));
+        assert!(matches!(safe_folder_relative_path(&d.join("missing"), Path::new("a.md")).unwrap_err(), SpecError::ResolveFolder { .. }));
+        // 文は「設計書フォルダ」のもの（リポジトリのものではない）
+        for e in [SpecError::FolderNotRelative, SpecError::FolderParentDir, SpecError::ResolveFolder { cause: "c".into() }, SpecError::FolderSymlinkOutside, SpecError::FolderLinkedDir] {
+            assert!(!e.message(Lang::Ja).contains("リポジトリ"), "{e:?}");
+            assert!(!e.message(Lang::En).to_lowercase().contains("repository"), "{e:?}");
+        }
+        // リポジトリ用の検査は、これまでの文のまま
+        assert_eq!(safe_repo_relative_path(&root, Path::new("../x.md")).unwrap_err(), SpecError::ParentDir);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_relative_path_rejects_a_symlink_that_points_outside() {
+        let d = fdir("safe-link");
+        let (root, outside) = (d.join("specs"), d.join("outside"));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.md"), "secret").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.md"), root.join("link.md")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("dirlink")).unwrap();
+        assert_eq!(safe_folder_relative_path(&root, Path::new("link.md")).unwrap_err(), SpecError::FolderSymlinkOutside);
+        assert_eq!(safe_folder_relative_path(&root, Path::new("dirlink/secret.md")).unwrap_err(), SpecError::FolderSymlinkOutside);
+        assert_eq!(load_folder_spec_file(&root, "link.md").unwrap_err(), SpecError::FolderSymlinkOutside);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn load_folder_spec_file_reads_nested_files_with_sections_and_names_them_by_folder() {
+        let d = fdir("load");
+        let root = d.join("MyProject");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("sub/design.md"), "# 設計\n本文\n## 認証\nJWT\n## 他\nx\n").unwrap();
+        fs::write(root.join("notes.txt"), "メモ").unwrap();
+        fs::write(root.join("a.bin"), "x").unwrap();
+        fs::write(root.join("empty.md"), "  \n").unwrap();
+        let c = load_folder_spec_file(&root, "sub/design.md").unwrap();
+        assert_eq!(c.display_name, "MyProject/sub/design.md");
+        assert_eq!(c.source, SpecSource::File { path: "MyProject/sub/design.md".into(), section: None });
+        assert!(c.content.contains("JWT"));
+        let s = load_folder_spec_file(&root, "sub/design.md:##認証").unwrap();
+        assert_eq!(s.display_name, "MyProject/sub/design.md # 認証");
+        assert_eq!(s.content, "## 認証\nJWT");
+        assert!(load_folder_spec_file(&root, "notes.txt").is_ok());
+        assert_eq!(load_folder_spec_file(&root, "a.bin").unwrap_err(), SpecError::BadExt);
+        assert_eq!(load_folder_spec_file(&root, "empty.md").unwrap_err(), SpecError::Empty);
+        assert_eq!(load_folder_spec_file(&root, "../x.md").unwrap_err(), SpecError::FolderParentDir);
+        // リポジトリ内の読み込みは、名前に何も足さない（これまでどおり）
+        let r = load_spec_file(&root, "sub/design.md").unwrap();
+        assert_eq!(r.display_name, "sub/design.md");
+        // 読み取り専用: 読んだあとも、中身は変わらない
+        assert!(fs::read_to_string(root.join("notes.txt")).unwrap() == "メモ");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn folder_list_is_flat_sorted_recursive_and_only_markdown_or_text() {
+        let d = fdir("list");
+        let root = d.join("specs");
+        for dir in ["a/b", ".hidden", "node_modules/x", "target", "vendor", "empty"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for f in ["z.md", "a/one.markdown", "a/b/two.txt", "a/skip.rs", "a/b/img.png", ".hidden/h.md", "node_modules/x/n.md", "target/t.md", "vendor/v.md", ".dot.md", "UP.MD"] {
+            fs::write(root.join(f), "x").unwrap();
+        }
+        let listed = list_folder_spec_files(&root).unwrap();
+        assert_eq!(listed.files, vec!["UP.MD", "a/b/two.txt", "a/one.markdown", "z.md"]);
+        assert!(listed.skipped.is_empty());
+        // 一覧に出たものは、すべて読み込める（一覧と読み込みの検査が、食い違わない）
+        for rel in &listed.files {
+            assert!(load_folder_spec_file(&root, rel).is_ok(), "{rel}");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn folder_list_stops_at_the_depth_limit() {
+        let d = fdir("depth");
+        let root = d.join("specs");
+        let mut deep = root.clone();
+        let mut ok_rel = String::new();
+        for i in 0..=FOLDER_LIST_MAX_DEPTH + 1 {
+            deep = deep.join(format!("d{i}"));
+            fs::create_dir_all(&deep).unwrap();
+            fs::write(deep.join("f.md"), "x").unwrap();
+            if i == FOLDER_LIST_MAX_DEPTH - 1 {
+                ok_rel = (0..=i).map(|n| format!("d{n}")).collect::<Vec<_>>().join("/") + "/f.md";
+            }
+        }
+        let list = list_folder_spec_files(&root).unwrap().files;
+        assert!(list.contains(&ok_rel), "{list:?}");
+        // 根の下 5 階層のフォルダ（d0〜d4）の中まで。d5 の中は出さない
+        assert_eq!(list.len(), FOLDER_LIST_MAX_DEPTH, "上限より深いものは出さない: {list:?}");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_list_skips_links_to_outside_and_link_folders_but_keeps_links_to_inside_files() {
+        let d = fdir("list-link");
+        let (root, outside) = (d.join("specs"), d.join("outside"));
+        fs::create_dir_all(root.join("real")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.md"), "s").unwrap();
+        fs::write(root.join("real/in.md"), "x").unwrap();
+        fs::write(root.join("real/data.bin"), "x").unwrap();
+        use std::os::unix::fs::symlink;
+        symlink(outside.join("secret.md"), root.join("out-file.md")).unwrap(); // 外のファイル
+        symlink(&outside, root.join("out-dir")).unwrap(); // 外のフォルダ
+        symlink(&root, root.join("loop")).unwrap(); // 自分自身へ（辿ると、同じものが何度も出る）
+        symlink(root.join("real"), root.join("link-dir.md")).unwrap(); // フォルダなのに、名前が .md
+        symlink(root.join("real/data.bin"), root.join("to-bin.md")).unwrap(); // 中身が対象外
+        symlink(root.join("gone.md"), root.join("broken.md")).unwrap(); // 壊れたリンク
+        symlink(root.join("real/in.md"), root.join("alias.md")).unwrap(); // 中のファイル
+        let listed = list_folder_spec_files(&root).unwrap();
+        assert_eq!(listed.files, vec!["alias.md", "real/in.md"]);
+        // 一覧に出たものは、リンク経由の alias.md も含めて、すべて読み込める
+        for rel in &listed.files {
+            assert!(load_folder_spec_file(&root, rel).is_ok(), "{rel}");
+        }
+        let alias = load_folder_spec_file(&root, "alias.md").unwrap();
+        assert_eq!(alias.content, load_folder_spec_file(&root, "real/in.md").unwrap().content);
+        // 一覧に出ないもの（リンクのフォルダの下）は、読み込めない
+        symlink(root.join("real"), root.join("linkdir")).unwrap();
+        assert_eq!(load_folder_spec_file(&root, "linkdir/in.md").unwrap_err(), SpecError::FolderLinkedDir);
+        assert_eq!(safe_folder_relative_path(&root, Path::new("./real/in.md")).is_ok(), true);
+        assert!(!list_folder_spec_files(&root).unwrap().files.iter().any(|f| f.starts_with("linkdir")));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn folder_list_errors_when_the_folder_itself_cannot_be_read() {
+        let d = fdir("list-err");
+        assert!(matches!(list_folder_spec_files(&d.join("missing")), Err(SpecError::ResolveFolder { .. })));
+        fs::write(d.join("file.md"), "x").unwrap();
+        assert!(matches!(list_folder_spec_files(&d.join("file.md")), Err(SpecError::ResolveFolder { .. })));
+        let _ = fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn folder_prefix_is_never_empty_and_uses_the_real_folder_name() {
+        assert_eq!(folder_display_prefix(Path::new("/")), FOLDER_FALLBACK_NAME);
+        let d = fdir("prefix");
+        let root = d.join("MyDocs");
+        fs::create_dir_all(&root).unwrap();
+        assert_eq!(folder_display_prefix(&root), "MyDocs");
+        // `..` や `.` で終わるパスは、実際の名前にそろえる
+        assert_eq!(folder_display_prefix(&root.join("..").join("MyDocs").join(".")), "MyDocs");
+        assert_eq!(folder_display_prefix(&root.join("..")), d.canonicalize().unwrap().file_name().unwrap().to_string_lossy());
+        // 実在しないパスでも、名前は空にならない
+        assert_eq!(folder_display_prefix(&d.join("missing")), "missing");
+        assert_eq!(folder_display_prefix(Path::new("")), FOLDER_FALLBACK_NAME);
+        // 名前が付くので、リポジトリ内の同名ファイルと区別できる
+        fs::write(root.join("design.md"), "x").unwrap();
+        assert_eq!(load_folder_spec_file(&root.join(".."), "MyDocs/design.md").unwrap().display_name, format!("{}/MyDocs/design.md", folder_display_prefix(&root.join(".."))));
+        let c = load_folder_spec_file(&root, "design.md").unwrap();
+        assert_ne!(c.display_name, load_spec_file(&root, "design.md").unwrap().display_name);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_list_reports_unreadable_subfolders_instead_of_hiding_them() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = fdir("list-skipped");
+        let root = d.join("specs");
+        fs::create_dir_all(root.join("ok")).unwrap();
+        fs::create_dir_all(root.join("locked/inner")).unwrap();
+        fs::write(root.join("ok/a.md"), "x").unwrap();
+        fs::write(root.join("locked/hidden.md"), "x").unwrap();
+        let locked = root.join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        // 権限を外しても読めてしまう環境（root など）では、この確認はできない
+        let readable_anyway = fs::read_dir(&locked).is_ok();
+        let listed = list_folder_spec_files(&root).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        if !readable_anyway {
+            assert_eq!(listed.files, vec!["ok/a.md"]);
+            assert_eq!(listed.skipped, vec!["locked"]);
+        }
+        let _ = fs::remove_dir_all(&d);
     }
 }
