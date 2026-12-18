@@ -339,22 +339,11 @@ fn resolve_target_repo(data_dir: &Path, raw_repo: &Path, lang: &str) -> Result<P
     ))
 }
 
-/// `--ext-spec` を読む。設計書フォルダは、`--spec-dir`（その実行だけ）、なければ、そのリポジトリの保存した設定。
+/// `--ext-spec`（絶対パス）を読む。読めるのは、登録した設計書フォルダ（全体で最大 3 個。画面の設定で登録する）の中のファイルだけ。
 /// 失敗は、文にして返す（呼び出し側が、終了コード 2 で出す）。
-fn load_ext_specs(
-    data_dir: &Path,
-    repo_key: &str,
-    spec_dir: Option<&Path>,
-    args: &[String],
-    lang: Lang,
-) -> Result<Vec<mrcr_core::spec::SpecContext>, String> {
-    let folder: PathBuf = match spec_dir {
-        Some(d) => d.to_path_buf(),
-        None => mrcr_core::spec_folder::get(data_dir, repo_key)
-            .map_err(|e| e.message(lang))?
-            .ok_or_else(|| mrcr_core::spec::SpecError::FolderNotSet.message(lang))?,
-    };
-    mrcr_core::spec::load_folder_spec_set(&folder, args).map_err(|e| e.message(lang))
+fn load_ext_specs(data_dir: &Path, args: &[String], lang: Lang) -> Result<Vec<mrcr_core::spec::SpecContext>, String> {
+    let folders = mrcr_core::spec_folder::list(data_dir).map_err(|e| e.message(lang))?;
+    mrcr_core::spec::load_ext_spec_set(&folders, args).map_err(|e| e.message(lang))
 }
 
 fn run_review(args: ReviewArgs) -> i32 {
@@ -638,7 +627,7 @@ fn run_review(args: ReviewArgs) -> i32 {
     // 設計書フォルダ（リポジトリの外）の設計書。`--spec` の分と合わせて、件数と文字数を数える
     if !args.ext_spec.is_empty() {
         let lang = Lang::from_code(&args.lang).unwrap_or_default();
-        let ext = load_ext_specs(&data_dir, &repo_str, args.spec_dir.as_deref(), &args.ext_spec, lang)
+        let ext = load_ext_specs(&data_dir, &args.ext_spec, lang)
             .and_then(|ext| {
                 shared_spec_ctxs.extend(ext);
                 mrcr_core::spec::check_spec_set(&shared_spec_ctxs).map_err(|e| e.message(lang))

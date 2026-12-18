@@ -175,15 +175,17 @@ export interface SectionMeta {
   line_start: number;
 }
 
-/** 設計書フォルダ（リポジトリの外）の、いまの状態と、中の設計書の一覧（バックエンドの `SpecFolderListing`） */
-export interface SpecFolderListing {
-  /** 保存した設計書フォルダ（未設定なら null） */
-  folder: string | null;
-  /** 設計書（フォルダからの相対パス） */
-  files: string[];
-  /** 読めなくて飛ばした場所（フォルダからの相対パス）。あれば、一覧に出ていない設計書がありうる */
-  skipped: string[];
-  /** フォルダを読めない理由（文）。あれば、files は空 */
+/** 登録した設計書フォルダ 1 つの状態（バックエンドの `SpecFolderInfo`）。登録は全体で最大 3 個 */
+export interface SpecFolderInfo {
+  /** 登録したフォルダ（絶対パス） */
+  folder: string;
+  /** フォルダを読めないときの理由（文）。あれば、ここから設計書は選べない */
+  error: string | null;
+}
+
+/** 登録した設計書フォルダの一覧。設定の読み込みに失敗したときは、空にせず、理由を `error` に入れる */
+export interface SpecFolderList {
+  folders: SpecFolderInfo[];
   error: string | null;
 }
 

@@ -1,42 +1,35 @@
-// 設計書フォルダ（リポジトリの外）の、画面とバックエンド（Tauri のコマンド）をつなぐ部分。
-// フォルダは、画面からパスを渡して保存しない: 選ぶダイアログは Rust 側で開き、画面は、選んだ結果の一覧だけを受け取る
+// 設計書フォルダ（リポジトリの外。全体で最大 3 個登録）の、画面とバックエンド（Tauri のコマンド）をつなぐ部分。
+// フォルダ・ファイルは、画面からパスを渡して登録・指定しない: 選ぶダイアログは Rust 側で開き、画面は、選んだ結果だけを受け取る
 // （画面で不正なスクリプトが動いても、任意のフォルダを設計書フォルダにして、中の文書を読み出させないため）。
-import type { SectionMeta, SpecFolderListing } from './types';
+import type { SectionMeta, SpecFolderInfo, SpecFolderList } from './types';
 
 export type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
-export const emptyFolderListing = (): SpecFolderListing => ({ folder: null, files: [], skipped: [], error: null });
+/** 登録できる設計書フォルダの数（バックエンドの `spec_folder::MAX_FOLDERS` と同じ） */
+export const MAX_SPEC_FOLDERS = 3;
 
-export function createSpecFolderApi(invoke: Invoke, getRepo: () => string | null) {
+export const emptyFolderList = (): SpecFolderList => ({ folders: [], error: null });
+
+export function createSpecFolderApi(invoke: Invoke) {
   return {
-    /** フォルダを選んで保存する。やめたら null。リポジトリが無ければ、何も呼ばず null */
-    pick: async (): Promise<SpecFolderListing | null> => {
-      const repo = getRepo();
-      if (!repo) return null;
-      return await invoke<SpecFolderListing | null>('pick_spec_folder', { repo });
-    },
-    /** 設定を解除して、未設定の一覧を返す。解除に失敗したら、そのまま投げる（画面は、設定を残して、理由を出す） */
-    clear: async (): Promise<SpecFolderListing> => {
-      const repo = getRepo();
-      if (!repo) return emptyFolderListing();
-      await invoke('clear_spec_folder', { repo });
-      return emptyFolderListing();
-    },
-    /** フォルダの中の 1 ファイルの節。取れなかったときは、投げる（画面が、理由を出す） */
-    sections: async (filePath: string): Promise<SectionMeta[]> => {
-      const repo = getRepo();
-      if (!repo || !filePath) return [];
-      return await invoke<SectionMeta[]>('list_spec_folder_sections', { repo, relPath: filePath });
-    },
-    /** 設計書フォルダの状態と一覧。取れなかったときは、未設定にせず、理由つきで返す */
-    list: async (): Promise<SpecFolderListing> => {
-      const repo = getRepo();
-      if (!repo) return emptyFolderListing();
+    /** 登録した設計書フォルダの一覧。取れなかったときは、空（未登録）にせず、理由つきで返す */
+    list: async (): Promise<SpecFolderList> => {
       try {
-        return await invoke<SpecFolderListing>('list_spec_folder', { repo });
+        return { folders: (await invoke<SpecFolderInfo[] | null>('list_spec_folders')) ?? [], error: null };
       } catch (e) {
-        return { ...emptyFolderListing(), error: String(e) };
+        return { folders: [], error: String(e) };
       }
+    },
+    /** フォルダを選んで登録する（設定の画面）。登録後の一覧を返す。やめたら null。失敗は、そのまま投げる */
+    add: async (): Promise<SpecFolderInfo[] | null> => await invoke<SpecFolderInfo[] | null>('add_spec_folder'),
+    /** 登録を外す。登録後の一覧を返す。失敗は、そのまま投げる（画面は、登録を残して、理由を出す） */
+    remove: async (folder: string): Promise<SpecFolderInfo[]> => (await invoke<SpecFolderInfo[]>('remove_spec_folder', { folder })) ?? [],
+    /** 登録したフォルダを開いたダイアログで、設計書を（複数）選ぶ。絶対パス。やめたら null。失敗は、そのまま投げる */
+    pickFiles: async (folder: string): Promise<string[] | null> => await invoke<string[] | null>('pick_spec_folder_files', { folder }),
+    /** フォルダの中の 1 ファイル（絶対パス）の節。取れなかったときは、投げる（画面が、理由を出す） */
+    sections: async (path: string): Promise<SectionMeta[]> => {
+      if (!path) return [];
+      return await invoke<SectionMeta[]>('list_spec_folder_sections', { path });
     },
   };
 }

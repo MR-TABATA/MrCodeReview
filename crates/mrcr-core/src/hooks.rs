@@ -140,7 +140,7 @@ pub struct RepoHook {
     /// 古い版は、この項目を知らず、設定ファイル全体を読めなくなる（`deny_unknown_fields`）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub specs: Vec<String>,
-    /// 設計書フォルダ（リポジトリの外。リポジトリごとの設定 `spec-folders.json`）の中の設計書。設計書フォルダからの相対パス（.md / .markdown / .txt）。
+    /// 設計書フォルダ（リポジトリの外。登録は全体の設定 `spec-folders.json`）の中の設計書。絶対パス（.md / .markdown / .txt。登録したフォルダのどれかの中）。
     /// 外の設計書を使うときだけ書く（無ければ空。書き出さない）。`spec`・`specs` と合わせて `MAX_SPEC_FILES` 件まで。
     /// 古い版は、この項目を知らず、設定ファイル全体を読めなくなる（`deny_unknown_fields`。`specs` を足したときと同じ）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -220,7 +220,7 @@ pub fn validate_spec_shape(spec: &str) -> Result<(), HookError> {
 /// ON にするときの確認（設計書が 1 件以下の形）。
 pub fn validate_for_enable(root: &Path, recipes: &[String], spec: Option<&str>) -> Result<(), HookError> {
     let specs: Vec<String> = spec.map(|s| vec![s.to_string()]).unwrap_or_default();
-    validate_specs_for_enable(root, recipes, &specs, &[], None)
+    validate_specs_for_enable(root, recipes, &specs, &[], &[])
 }
 
 /// 設計書の形と件数（リポジトリ内の分と、設計書フォルダの分を合わせて `MAX_SPEC_FILES` 件まで）。ファイルの有無は見ない。OFF にするときも使う。
@@ -229,8 +229,23 @@ fn validate_spec_counts_and_shapes(specs: &[String], ext_specs: &[String]) -> Re
     if n > crate::spec::MAX_SPEC_FILES {
         return Err(HookError::TooManySpecs { n, max: crate::spec::MAX_SPEC_FILES });
     }
-    for s in specs.iter().chain(ext_specs) {
+    for s in specs {
         validate_spec_shape(s)?;
+    }
+    for s in ext_specs {
+        validate_ext_spec_shape(s)?;
+    }
+    Ok(())
+}
+
+/// 設計書フォルダの設計書（絶対パス）の形を確かめる。絶対パスは `:` を含むことがある（Windows のドライブ文字・名前の `:`）ので、`:` は断らない。
+/// フックでは、節は指定できないので、節の区切り（`:##`）だけを断る。
+pub fn validate_ext_spec_shape(spec: &str) -> Result<(), HookError> {
+    if spec.is_empty() || spec.len() > 300 || spec.contains(['\n', '\r', '\0']) {
+        return Err(HookError::BadSpecPath);
+    }
+    if spec.contains(":##") {
+        return Err(HookError::SpecColon);
     }
     Ok(())
 }
@@ -248,10 +263,10 @@ pub fn dedup_specs(specs: &[String]) -> Vec<String> {
     out
 }
 
-/// ON にするときの確認: 設計書のパスは、リポジトリ内の、あるファイル（.md / .txt）と、設計書フォルダ（`folder`）の中の、あるファイルで、
-/// 合わせて最大 `MAX_SPEC_FILES` 件。選んだ観点は、あるものだけ。設計書が要る観点を選んだら、設計書の指定（どちらかに 1 件以上）が要る。
-/// `ext_specs` があるのに `folder` が無い（未設定）ときは、断る。
-pub fn validate_specs_for_enable(root: &Path, recipes: &[String], specs: &[String], ext_specs: &[String], folder: Option<&Path>) -> Result<(), HookError> {
+/// ON にするときの確認: 設計書のパスは、リポジトリ内の、あるファイル（.md / .txt）と、登録した設計書フォルダ（`folders`）のどれかの中の、
+/// あるファイル（絶対パス）で、合わせて最大 `MAX_SPEC_FILES` 件。選んだ観点は、あるものだけ。
+/// 設計書が要る観点を選んだら、設計書の指定（どちらかに 1 件以上）が要る。`ext_specs` があるのに、設計書フォルダが登録されていないときは、断る。
+pub fn validate_specs_for_enable(root: &Path, recipes: &[String], specs: &[String], ext_specs: &[String], folders: &[PathBuf]) -> Result<(), HookError> {
     validate_spec_counts_and_shapes(specs, ext_specs)?;
     for s in specs {
         if !crate::spec::is_supported_spec_extension(Path::new(s)) {
@@ -262,16 +277,15 @@ pub fn validate_specs_for_enable(root: &Path, recipes: &[String], specs: &[Strin
             return Err(HookError::SpecNotFile { path: s.clone() });
         }
     }
-    if !ext_specs.is_empty() {
-        let folder = folder.ok_or(HookError::Spec(crate::spec::SpecError::FolderNotSet))?;
-        for s in ext_specs {
-            if !crate::spec::is_supported_spec_extension(Path::new(s)) {
-                return Err(HookError::SpecExt);
-            }
-            let resolved = crate::spec::safe_folder_relative_path(folder, Path::new(s)).map_err(HookError::Spec)?;
-            if !resolved.is_file() {
-                return Err(HookError::SpecNotFile { path: s.clone() });
-            }
+    for s in ext_specs {
+        if !crate::spec::is_supported_spec_extension(Path::new(s)) {
+            return Err(HookError::SpecExt);
+        }
+        // 絶対パスで、登録した設計書フォルダのどれかの中にあること（未登録・相対パス・外・リンクで外へ出る、は断る）
+        let (folder, rel) = crate::spec::locate_in_folders(folders, Path::new(s)).map_err(HookError::Spec)?;
+        let resolved = crate::spec::safe_folder_relative_path(&folder, Path::new(&rel)).map_err(HookError::Spec)?;
+        if !resolved.is_file() {
+            return Err(HookError::SpecNotFile { path: s.clone() });
         }
     }
     for id in recipes {
@@ -486,7 +500,7 @@ pub struct Status {
     pub spec: Option<String>,
     /// 設計書の全部（指定した順）。1 件以下なら、`spec` と同じ中身
     pub specs: Vec<String>,
-    /// 設計書フォルダ（リポジトリの外）の中の設計書（設計書フォルダからの相対パス。指定した順）
+    /// 設計書フォルダ（リポジトリの外）の中の設計書（絶対パス。指定した順）
     pub ext_specs: Vec<String>,
     /// フックのスクリプトに、管理のブロックが入っているか
     pub installed: bool,
@@ -583,8 +597,8 @@ pub fn set_specs(dir: &Path, repo: &str, enabled: bool, recipes: &[String], spec
     // 外すときは、設計書のファイルが無くても外せるように、形と件数だけを確かめる
     if enabled {
         // 設計書フォルダの設定は、外の設計書を使うときだけ読む（使わない人は、設定ファイルが壊れていても、巻き込まれない）
-        let folder = if ext_specs.is_empty() { None } else { crate::spec_folder::get(dir, &key).map_err(HookError::SpecFolder)? };
-        validate_specs_for_enable(Path::new(&key), recipes, &specs, &ext_specs, folder.as_deref())?;
+        let folders = if ext_specs.is_empty() { Vec::new() } else { crate::spec_folder::list(dir).map_err(HookError::SpecFolder)? };
+        validate_specs_for_enable(Path::new(&key), recipes, &specs, &ext_specs, &folders)?;
     } else {
         validate_spec_counts_and_shapes(&specs, &ext_specs)?;
     }
@@ -1307,40 +1321,55 @@ mod tests {
     }
 
     #[test]
-    fn a_recipe_that_needs_a_spec_is_satisfied_by_a_design_folder_spec_alone_and_the_folder_is_required() {
+    fn a_recipe_that_needs_a_spec_is_satisfied_by_a_design_folder_spec_alone_and_the_folder_must_be_registered() {
         let (_g, r) = repo_with_spec("extonly");
         let folder = tmp("extonly-folder");
+        let other = tmp("extonly-other");
         std::fs::create_dir_all(folder.join("sub")).unwrap();
         std::fs::write(folder.join("sub/req.md"), "# r\n").unwrap();
         std::fs::write(folder.join("code.rs"), "x").unwrap();
+        std::fs::write(other.join("o.md"), "o").unwrap();
+        let fc = folder.canonicalize().unwrap();
+        let folders = vec![fc.clone()];
         let spec_recipe = vec!["spec".to_string()];
-        let ext = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+        let abs = |rel: &str| fc.join(rel).display().to_string();
+        let one = |s: String| vec![s];
         // 設計書が 0 件なら、設計書が要る観点は断られる
-        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &[], Some(&folder)), Err(HookError::RecipeNeedsSpec { .. })));
+        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &[], &folders), Err(HookError::RecipeNeedsSpec { .. })));
         // 外の設計書が 1 件だけ（リポジトリ内は 0 件）で、通る
-        assert!(validate_specs_for_enable(&r, &spec_recipe, &[], &ext(&["sub/req.md"]), Some(&folder)).is_ok());
-        // フォルダが未設定なら、断る（設計書が足りている観点でも）
+        assert!(validate_specs_for_enable(&r, &spec_recipe, &[], &one(abs("sub/req.md")), &folders).is_ok());
+        // 設計書フォルダが 1 つも登録されていないなら、断る（設計書が足りている観点でも）
         assert!(matches!(
-            validate_specs_for_enable(&r, &spec_recipe, &[], &ext(&["sub/req.md"]), None),
+            validate_specs_for_enable(&r, &spec_recipe, &[], &one(abs("sub/req.md")), &[]),
             Err(HookError::Spec(crate::spec::SpecError::FolderNotSet))
         ));
         assert!(matches!(
-            validate_specs_for_enable(&r, &["bugs".to_string()], &ext(&["docs/spec.md"]), &ext(&["sub/req.md"]), None),
+            validate_specs_for_enable(&r, &["bugs".to_string()], &one("docs/spec.md".into()), &one(abs("sub/req.md")), &[]),
             Err(HookError::Spec(crate::spec::SpecError::FolderNotSet))
         ));
-        // 外の設計書の中身の検査: 外へ出る・無い・拡張子・形
-        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &ext(&["../x.md"]), Some(&folder)), Err(HookError::Spec(_))));
-        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &ext(&["none.md"]), Some(&folder)), Err(HookError::Spec(_))));
-        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &ext(&["code.rs"]), Some(&folder)), Err(HookError::SpecExt)));
-        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &ext(&["sub"]), Some(&folder)), Err(HookError::SpecExt)));
-        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &ext(&["a:b.md"]), Some(&folder)), Err(HookError::SpecColon)));
+        // 中身の検査: 相対パス・登録したフォルダの外・無い・拡張子・フォルダそのもの・形
+        let outside = other.join("o.md").display().to_string();
+        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &one("sub/req.md".into()), &folders), Err(HookError::Spec(crate::spec::SpecError::ExtNotAbsolute { .. }))));
+        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &one(outside.clone()), &folders), Err(HookError::Spec(crate::spec::SpecError::FolderPickedOutside { .. }))));
+        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &one(abs("none.md")), &folders), Err(HookError::Spec(_))));
+        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &one(abs("code.rs")), &folders), Err(HookError::SpecExt)));
+        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &one(abs("sub")), &folders), Err(HookError::SpecExt)));
+        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &[], &one(format!("{}:##x", abs("sub/req.md"))), &folders), Err(HookError::SpecColon)));
+        // 絶対パスの `:`（Windows のドライブ文字・名前の `:`）は、形の検査では断らない。節の区切り（`:##`）だけ断る
+        assert!(validate_ext_spec_shape("C:\\docs\\a.md").is_ok());
+        assert!(validate_ext_spec_shape("/x/a:b.md").is_ok());
+        assert!(matches!(validate_ext_spec_shape("/x/a.md:##節"), Err(HookError::SpecColon)));
+        assert!(matches!(validate_ext_spec_shape(""), Err(HookError::BadSpecPath)));
+        std::fs::write(folder.join("sub/a:b.md"), "# c\n").unwrap();
+        assert!(validate_specs_for_enable(&r, &spec_recipe, &[], &one(abs("sub/a:b.md")), &folders).is_ok(), "名前に : を持つファイルも、指定できる");
+        // 登録したフォルダが 2 つあれば、どちらの中のファイルでも通る
+        let two = vec![fc.clone(), other.canonicalize().unwrap()];
+        assert!(validate_specs_for_enable(&r, &spec_recipe, &[], &[abs("sub/req.md"), outside], &two).is_ok());
         // 合わせて 5 件まで（4 + 2 は断る、3 + 2 は通る）
         let repo4: Vec<String> = ["docs/spec.md"; 4].iter().map(|x| x.to_string()).collect();
-        assert!(matches!(
-            validate_specs_for_enable(&r, &spec_recipe, &repo4, &ext(&["sub/req.md", "sub/req.md"]), Some(&folder)),
-            Err(HookError::TooManySpecs { n: 6, .. })
-        ));
-        assert!(validate_specs_for_enable(&r, &spec_recipe, &repo4[..3], &ext(&["sub/req.md", "sub/req.md"]), Some(&folder)).is_ok());
+        let ext2 = vec![abs("sub/req.md"), abs("sub/req.md")];
+        assert!(matches!(validate_specs_for_enable(&r, &spec_recipe, &repo4, &ext2, &folders), Err(HookError::TooManySpecs { n: 6, .. })));
+        assert!(validate_specs_for_enable(&r, &spec_recipe, &repo4[..3], &ext2, &folders).is_ok());
     }
 
     #[cfg(unix)]

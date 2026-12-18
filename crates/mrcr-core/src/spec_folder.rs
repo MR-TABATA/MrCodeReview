@@ -1,17 +1,16 @@
-//! リポジトリごとの「設計書フォルダ」（リポジトリの外にある設計書の置き場）の設定。
+//! 設計書フォルダ（リポジトリの外にある設計書の置き場）の登録。**全体で最大 `MAX_FOLDERS` 個**（リポジトリごとではない）。
 //!
-//! - **設定は、アプリのデータ領域の `spec-folders.json`**（リポジトリごとに、キーはリポジトリの絶対パス）。
-//!   キーは、`hooks.json` と同じく、`git rev-parse --show-toplevel` を正規化したものを、呼び出し側が渡す。
+//! - **設定は、アプリのデータ領域の `spec-folders.json`**（`{"folders": ["/絶対パス", ...]}`）。
 //! - `hooks.json` には入れない。`hooks.json` は `deny_unknown_fields` で、項目を足すと古い版が全体を読めなくなる。
 //!   このファイルは、**未知の項目を許す**（あとで項目を足しても、古い版が読めなくなるのを避ける）。
 //! - 値は、保存時に `canonicalize` した絶対パス（フォルダであること）。
-//! - 変更（`set`・`clear`）は、読んでから書くまでを、ロックのファイル（`spec-folders.lock`）で囲む。
-//!   2 つのプロセスが同時に設定しても、片方の変更が消えない。ロックは、プロセスが終わると OS が外す。
-//! - ここは、設定の読み書きだけ。設計書フォルダの中を読む処理は、`spec.rs`。
+//! - 変更（`add`・`remove`）は、読んでから書くまでを、ロックのファイル（`spec-folders.lock`）で囲む。
+//!   2 つのプロセスが同時に変えても、片方の変更が消えない。ロックは、プロセスが終わると OS が外す。
+//! - 登録したフォルダは、**読める範囲を決める**: 設計書として指定できるのは、登録したフォルダのどれかの中のファイルだけ（`spec.rs`）。
+//! - ここは、登録の読み書きだけ。フォルダの中を読む処理は、`spec.rs`。
 
 use crate::i18n::{fill, Lang};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -19,6 +18,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const FILE: &str = "spec-folders.json";
 pub const LOCK_FILE: &str = "spec-folders.lock";
+/// 登録できる設計書フォルダの数（全体で）。
+pub const MAX_FOLDERS: usize = 3;
 /// 一時ファイルの名前を、保存のたびに変えるための番号（同じプロセスの中で、書き合わない）。
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -33,6 +34,8 @@ pub enum SpecFolderError {
     Canon { path: String, cause: String },
     NotDirectory { path: String },
     Lock { path: String, cause: String },
+    /// 登録できる数（`MAX_FOLDERS`）を超える。
+    TooMany { max: usize },
 }
 
 impl SpecFolderError {
@@ -48,6 +51,7 @@ impl SpecFolderError {
             SpecFolderError::Canon { path, cause } => fill(t.canon, &[("path", path), ("cause", cause)]),
             SpecFolderError::NotDirectory { path } => fill(t.not_directory, &[("path", path)]),
             SpecFolderError::Lock { path, cause } => fill(t.lock, &[("path", path), ("cause", cause)]),
+            SpecFolderError::TooMany { max } => fill(t.too_many, &[("max", &max.to_string())]),
         }
     }
 }
@@ -55,8 +59,8 @@ impl SpecFolderError {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpecFolders {
-    /// キー: リポジトリの絶対パス。値: 設計書フォルダの絶対パス（`canonicalize` 済み）
-    pub folders: BTreeMap<String, PathBuf>,
+    /// 登録した設計書フォルダの絶対パス（`canonicalize` 済み。登録した順）
+    pub folders: Vec<PathBuf>,
 }
 
 pub fn path(dir: &Path) -> PathBuf {
@@ -76,7 +80,7 @@ pub fn load(dir: &Path) -> Result<SpecFolders, SpecFolderError> {
 }
 
 /// 一時ファイルに書いてから置き換える（途中で止まっても、元のファイルを壊さない。失敗したら、一時ファイルを消す）。
-/// 一時ファイルの名前は、プロセスと保存ごとに変える。**読んでから書く変更には、`set`・`clear` を使う**（ロックを取る）。
+/// 一時ファイルの名前は、プロセスと保存ごとに変える。**読んでから書く変更には、`add`・`remove` を使う**（ロックを取る）。
 pub fn save(dir: &Path, cfg: &SpecFolders) -> Result<(), SpecFolderError> {
     std::fs::create_dir_all(dir).map_err(|e| SpecFolderError::MkdirData { path: dir.display().to_string(), cause: e.to_string() })?;
     let p = path(dir);
@@ -92,7 +96,7 @@ pub fn save(dir: &Path, cfg: &SpecFolders) -> Result<(), SpecFolderError> {
     })
 }
 
-/// 設定を変えるあいだ持つロック。持っているあいだだけ、ほかのプロセスの `set`・`clear` を待たせる。
+/// 設定を変えるあいだ持つロック。持っているあいだだけ、ほかのプロセスの `add`・`remove` を待たせる。
 /// ロックに対応していない場所（`Unsupported`）では、ロックなしで続ける（設定を変えられなくなるよりよい）。
 fn lock_store(dir: &Path) -> Result<Option<File>, SpecFolderError> {
     std::fs::create_dir_all(dir).map_err(|e| SpecFolderError::MkdirData { path: dir.display().to_string(), cause: e.to_string() })?;
@@ -111,14 +115,14 @@ fn lock_store(dir: &Path) -> Result<Option<File>, SpecFolderError> {
     }
 }
 
-/// そのリポジトリの設計書フォルダ。未設定なら `None`。
-/// フォルダが今も在るかは見ない（読めないときの扱いは、読む側）。
-pub fn get(dir: &Path, repo: &str) -> Result<Option<PathBuf>, SpecFolderError> {
-    Ok(load(dir)?.folders.get(repo).cloned())
+/// 登録した設計書フォルダ（登録した順）。フォルダが今も在るかは見ない（読めないときの扱いは、読む側）。
+pub fn list(dir: &Path) -> Result<Vec<PathBuf>, SpecFolderError> {
+    Ok(load(dir)?.folders)
 }
 
-/// そのリポジトリの設計書フォルダを設定する。実在するフォルダだけ。`canonicalize` した絶対パスを保存して返す。
-pub fn set(dir: &Path, repo: &str, folder: &Path) -> Result<PathBuf, SpecFolderError> {
+/// 設計書フォルダを登録する。実在するフォルダだけ。`canonicalize` した絶対パスを保存する。
+/// すでに登録してあれば、何も変えない。`MAX_FOLDERS` 個を超えるときは、断る（何も変えない）。登録後の一覧を返す。
+pub fn add(dir: &Path, folder: &Path) -> Result<Vec<PathBuf>, SpecFolderError> {
     let canon = folder
         .canonicalize()
         .map_err(|e| SpecFolderError::Canon { path: folder.display().to_string(), cause: e.to_string() })?;
@@ -127,16 +131,27 @@ pub fn set(dir: &Path, repo: &str, folder: &Path) -> Result<PathBuf, SpecFolderE
     }
     let _lock = lock_store(dir)?;
     let mut cfg = load(dir)?;
-    cfg.folders.insert(repo.to_string(), canon.clone());
+    if cfg.folders.contains(&canon) {
+        return Ok(cfg.folders);
+    }
+    if cfg.folders.len() >= MAX_FOLDERS {
+        return Err(SpecFolderError::TooMany { max: MAX_FOLDERS });
+    }
+    cfg.folders.push(canon);
     save(dir, &cfg)?;
-    Ok(canon)
+    Ok(cfg.folders)
 }
 
-/// そのリポジトリの設定を消す。未設定なら、何もしない（`false`）。
-pub fn clear(dir: &Path, repo: &str) -> Result<bool, SpecFolderError> {
+/// 設計書フォルダの登録を外す（フォルダの中身は変えない）。登録していなければ、何もしない（`false`）。
+/// フォルダが消えていても外せるように、渡されたパスそのものと、正規化したパス（消えていれば、親を正規化したもの）の、両方で探す。
+pub fn remove(dir: &Path, folder: &Path) -> Result<bool, SpecFolderError> {
     let _lock = lock_store(dir)?;
     let mut cfg = load(dir)?;
-    let had = cfg.folders.remove(repo).is_some();
+    // 消えたフォルダは、正規化できない。その場合は、親を正規化して、名前をつなぐ（`/var` と `/private/var` のような別の書き方でも、探せるように）
+    let canon = folder.canonicalize().ok().or_else(|| Some(folder.parent()?.canonicalize().ok()?.join(folder.file_name()?)));
+    let before = cfg.folders.len();
+    cfg.folders.retain(|f| f != folder && Some(f) != canon.as_ref());
+    let had = cfg.folders.len() != before;
     if had {
         save(dir, &cfg)?;
     }
@@ -154,82 +169,124 @@ mod tests {
         d
     }
 
+    fn mk(d: &Path, name: &str) -> PathBuf {
+        let f = d.join(name);
+        std::fs::create_dir_all(&f).unwrap();
+        f
+    }
+
     #[test]
-    fn empty_when_no_file_and_get_is_none() {
+    fn empty_when_no_file() {
         let d = tmp("empty");
         assert_eq!(load(&d).unwrap(), SpecFolders::default());
-        assert_eq!(get(&d, "/repo/a").unwrap(), None);
+        assert!(list(&d).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn two_repos_keep_separate_folders_and_survive_reload() {
-        let d = tmp("two");
-        let (fa, fb) = (d.join("specs-a"), d.join("specs-b"));
-        std::fs::create_dir_all(&fa).unwrap();
-        std::fs::create_dir_all(&fb).unwrap();
-        let ca = set(&d, "/repo/a", &fa).unwrap();
-        let cb = set(&d, "/repo/b", &fb).unwrap();
-        assert_ne!(ca, cb);
-        // 開き直し（ファイルから読み直す）
-        assert_eq!(get(&d, "/repo/a").unwrap(), Some(ca.clone()));
-        assert_eq!(get(&d, "/repo/b").unwrap(), Some(cb));
-        // 片方を変えても、もう片方は変わらない
-        set(&d, "/repo/b", &fa).unwrap();
-        assert_eq!(get(&d, "/repo/a").unwrap(), Some(ca.clone()));
-        assert_eq!(get(&d, "/repo/b").unwrap(), Some(ca));
+    fn folders_are_kept_in_order_survive_reload_and_are_stored_canonical() {
+        let d = tmp("order");
+        let (fa, fb) = (mk(&d, "specs-a"), mk(&d, "specs-b"));
+        let ca = add(&d, &fa.join("..").join("specs-a")).unwrap();
+        assert_eq!(ca, vec![fa.canonicalize().unwrap()]);
+        let both = add(&d, &fb).unwrap();
+        assert_eq!(both, vec![fa.canonicalize().unwrap(), fb.canonicalize().unwrap()]);
+        assert_eq!(list(&d).unwrap(), both, "開き直しても、同じ順");
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn stored_path_is_canonical() {
-        let d = tmp("canon");
-        let f = d.join("specs");
-        std::fs::create_dir_all(&f).unwrap();
-        let dotted = f.join("..").join("specs");
-        let saved = set(&d, "/repo/a", &dotted).unwrap();
-        assert_eq!(saved, f.canonicalize().unwrap());
-        assert_eq!(get(&d, "/repo/a").unwrap(), Some(saved));
+    fn adding_the_same_folder_again_changes_nothing_and_does_not_count_twice() {
+        let d = tmp("dup");
+        let f = mk(&d, "specs");
+        add(&d, &f).unwrap();
+        let before = std::fs::read_to_string(path(&d)).unwrap();
+        // 別の書き方（末尾の `/.`・`..` 経由）でも、同じフォルダ
+        assert_eq!(add(&d, &f.join(".")).unwrap().len(), 1);
+        assert_eq!(add(&d, &d.join("specs").join("..").join("specs")).unwrap().len(), 1);
+        assert_eq!(std::fs::read_to_string(path(&d)).unwrap(), before, "変わらないときは、書き換えない");
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn set_rejects_missing_folder_and_plain_file_without_writing() {
+    fn the_fourth_folder_is_refused_and_nothing_changes() {
+        let d = tmp("limit");
+        for n in ["a", "b", "c"] {
+            add(&d, &mk(&d, n)).unwrap();
+        }
+        let before = std::fs::read_to_string(path(&d)).unwrap();
+        let e = add(&d, &mk(&d, "d")).unwrap_err();
+        assert_eq!(e, SpecFolderError::TooMany { max: MAX_FOLDERS });
+        assert_eq!(std::fs::read_to_string(path(&d)).unwrap(), before);
+        // すでに登録したものを、満杯のときに足しても、断らない
+        assert_eq!(add(&d, &d.join("a")).unwrap().len(), 3);
+        // 1 個外せば、足せる
+        assert!(remove(&d, &d.join("b")).unwrap());
+        assert_eq!(add(&d, &d.join("d")).unwrap().len(), 3);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn add_rejects_missing_folder_and_plain_file_without_writing() {
         let d = tmp("reject");
-        let missing = set(&d, "/repo/a", &d.join("nope")).unwrap_err();
-        assert!(matches!(missing, SpecFolderError::Canon { .. }));
+        assert!(matches!(add(&d, &d.join("nope")).unwrap_err(), SpecFolderError::Canon { .. }));
         let file = d.join("file.md");
         std::fs::write(&file, "x").unwrap();
-        let notdir = set(&d, "/repo/a", &file).unwrap_err();
-        assert!(matches!(notdir, SpecFolderError::NotDirectory { .. }));
+        assert!(matches!(add(&d, &file).unwrap_err(), SpecFolderError::NotDirectory { .. }));
         assert!(!path(&d).exists(), "失敗したとき、設定のファイルを作らない");
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn clear_removes_only_that_repo() {
-        let d = tmp("clear");
-        let f = d.join("specs");
-        std::fs::create_dir_all(&f).unwrap();
-        set(&d, "/repo/a", &f).unwrap();
-        set(&d, "/repo/b", &f).unwrap();
-        assert!(clear(&d, "/repo/a").unwrap());
-        assert!(!clear(&d, "/repo/a").unwrap());
-        assert_eq!(get(&d, "/repo/a").unwrap(), None);
-        assert!(get(&d, "/repo/b").unwrap().is_some());
+    fn remove_takes_out_only_that_folder_persists_and_works_even_when_the_folder_is_gone() {
+        let d = tmp("remove");
+        let (fa, fb) = (mk(&d, "a"), mk(&d, "b"));
+        add(&d, &fa).unwrap();
+        add(&d, &fb).unwrap();
+        // フォルダが消えていても、外せる
+        std::fs::remove_dir_all(&fa).unwrap();
+        assert!(remove(&d, &fa).unwrap(), "渡したパスそのままでも探す");
+        assert_eq!(list(&d).unwrap(), vec![fb.canonicalize().unwrap()]);
+        // 未登録を外しても、ファイルを書き換えない
+        let before = std::fs::read_to_string(path(&d)).unwrap();
+        assert!(!remove(&d, &fa).unwrap());
+        assert_eq!(std::fs::read_to_string(path(&d)).unwrap(), before);
+        // ファイルが無いときは、作らない
+        let d2 = tmp("remove-nofile");
+        assert!(!remove(&d2, Path::new("/nope")).unwrap());
+        assert!(!path(&d2).exists());
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&d2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_vanished_folder_can_be_removed_through_another_spelling_of_its_parent() {
+        let d = tmp("remove-alias");
+        let real_parent = d.join("real");
+        std::fs::create_dir_all(&real_parent).unwrap();
+        let folder = real_parent.join("docs");
+        std::fs::create_dir_all(&folder).unwrap();
+        add(&d, &folder).unwrap();
+        // 親に、別名（シンボリックリンク）を付ける。フォルダが消えたあと、別名のほうの書き方で外す
+        let alias = d.join("alias");
+        std::os::unix::fs::symlink(&real_parent, &alias).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(remove(&d, &alias.join("docs")).unwrap(), "親を正規化して探す");
+        assert!(list(&d).unwrap().is_empty());
+        // 別名の親も消えたら、探せない（未登録として、何も書き換えない）
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn broken_file_is_an_error_not_silently_empty() {
+    fn broken_file_is_an_error_not_silently_empty_and_is_never_overwritten() {
         let d = tmp("broken");
         std::fs::write(path(&d), "{ not json").unwrap();
         assert!(matches!(load(&d), Err(SpecFolderError::BadStore { .. })));
-        assert!(matches!(get(&d, "/repo/a"), Err(SpecFolderError::BadStore { .. })));
-        let f = d.join("specs");
-        std::fs::create_dir_all(&f).unwrap();
-        // 壊れたファイルを、設定の保存で上書きしない
-        assert!(set(&d, "/repo/a", &f).is_err());
+        assert!(matches!(list(&d), Err(SpecFolderError::BadStore { .. })));
+        let f = mk(&d, "specs");
+        assert!(matches!(add(&d, &f), Err(SpecFolderError::BadStore { .. })));
+        assert!(matches!(remove(&d, &f), Err(SpecFolderError::BadStore { .. })));
         assert_eq!(std::fs::read_to_string(path(&d)).unwrap(), "{ not json");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -237,8 +294,8 @@ mod tests {
     #[test]
     fn unknown_fields_are_tolerated_so_later_versions_can_add_some() {
         let d = tmp("unknown");
-        std::fs::write(path(&d), r#"{"folders":{"/repo/a":"/x"},"future":1}"#).unwrap();
-        assert_eq!(get(&d, "/repo/a").unwrap(), Some(PathBuf::from("/x")));
+        std::fs::write(path(&d), r#"{"folders":["/x"],"future":1}"#).unwrap();
+        assert_eq!(list(&d).unwrap(), vec![PathBuf::from("/x")]);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -266,79 +323,38 @@ mod tests {
     }
 
     #[test]
-    fn clear_persists_across_reload_and_does_not_write_when_unset() {
-        let d = tmp("clear-persist");
-        let f = d.join("specs");
-        std::fs::create_dir_all(&f).unwrap();
-        let cb = set(&d, "/repo/b", &f).unwrap();
-        set(&d, "/repo/a", &f).unwrap();
-        assert!(clear(&d, "/repo/a").unwrap());
-        // 開き直し: 消した方は復活せず、もう一方だけが残る
-        let reloaded = load(&d).unwrap();
-        assert_eq!(reloaded.folders.keys().collect::<Vec<_>>(), vec!["/repo/b"]);
-        assert_eq!(reloaded.folders.get("/repo/b"), Some(&cb));
-        // 未設定のリポジトリを消しても、ファイルを書き換えない
-        let before = std::fs::read_to_string(path(&d)).unwrap();
-        assert!(!clear(&d, "/repo/none").unwrap());
-        assert_eq!(std::fs::read_to_string(path(&d)).unwrap(), before);
-        // ファイルが無いときは、作らない
-        let d2 = tmp("clear-nofile");
-        assert!(!clear(&d2, "/repo/a").unwrap());
-        assert!(!path(&d2).exists());
-        let _ = std::fs::remove_dir_all(&d);
-        let _ = std::fs::remove_dir_all(&d2);
-    }
-
-    #[test]
-    fn clear_on_a_broken_file_is_bad_store_and_does_not_overwrite_it() {
-        let d = tmp("clear-broken");
-        std::fs::write(path(&d), "{ not json").unwrap();
-        assert!(matches!(clear(&d, "/repo/a"), Err(SpecFolderError::BadStore { .. })));
-        assert_eq!(std::fs::read_to_string(path(&d)).unwrap(), "{ not json");
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
     fn a_read_failure_other_than_not_found_is_an_error_not_an_empty_setting() {
         let d = tmp("read-fail");
         // 設定のファイルの場所が、読めないもの（フォルダ）だと、「見つからない」ではなく、読めないエラー
         let target = path(&d);
         std::fs::create_dir_all(&target).unwrap();
         assert!(matches!(load(&d), Err(SpecFolderError::ReadStore { .. })));
-        assert!(matches!(get(&d, "/repo/a"), Err(SpecFolderError::ReadStore { .. })));
-        let f = d.join("specs");
-        std::fs::create_dir_all(&f).unwrap();
-        assert!(matches!(set(&d, "/repo/a", &f), Err(SpecFolderError::ReadStore { .. })));
-        assert!(matches!(clear(&d, "/repo/a"), Err(SpecFolderError::ReadStore { .. })));
+        assert!(matches!(list(&d), Err(SpecFolderError::ReadStore { .. })));
+        let f = mk(&d, "specs");
+        assert!(matches!(add(&d, &f), Err(SpecFolderError::ReadStore { .. })));
+        assert!(matches!(remove(&d, &f), Err(SpecFolderError::ReadStore { .. })));
         assert!(target.is_dir(), "元のものを書き換えない");
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn concurrent_sets_from_many_threads_lose_nothing_and_leave_no_tmp() {
+    fn concurrent_adds_from_many_threads_lose_nothing_up_to_the_limit_and_leave_no_tmp() {
         let d = tmp("concurrent");
-        let f = d.join("specs");
-        std::fs::create_dir_all(&f).unwrap();
-        let handles: Vec<_> = (0..8)
-            .map(|i| {
-                let (d, f) = (d.clone(), f.clone());
-                std::thread::spawn(move || set(&d, &format!("/repo/{i}"), &f).unwrap())
+        let folders: Vec<PathBuf> = (0..8).map(|i| mk(&d, &format!("f{i}"))).collect();
+        let handles: Vec<_> = folders
+            .iter()
+            .cloned()
+            .map(|f| {
+                let d = d.clone();
+                std::thread::spawn(move || add(&d, &f))
             })
             .collect();
-        for h in handles {
-            h.join().unwrap();
-        }
-        let cfg = load(&d).unwrap();
-        assert_eq!(cfg.folders.len(), 8, "同時の保存で、変更が消えました: {:?}", cfg.folders.keys().collect::<Vec<_>>());
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let ok = results.iter().filter(|r| r.is_ok()).count();
+        let too_many = results.iter().filter(|r| matches!(r, Err(SpecFolderError::TooMany { .. }))).count();
+        assert_eq!((ok, too_many), (MAX_FOLDERS, 8 - MAX_FOLDERS), "ちょうど上限まで入り、残りは断られる: {results:?}");
+        assert_eq!(list(&d).unwrap().len(), MAX_FOLDERS);
         assert!(tmp_leftovers(&d).is_empty());
         let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn error_messages_exist_in_both_languages() {
-        let e = SpecFolderError::NotDirectory { path: "/p".into() };
-        assert!(e.message(Lang::Ja).contains("/p"));
-        assert!(e.message(Lang::En).contains("/p"));
-        assert_ne!(e.message(Lang::Ja), e.message(Lang::En));
     }
 }

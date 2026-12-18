@@ -137,7 +137,7 @@ pub enum HookAction {
         #[arg(long, value_name = "PATH")]
         spec: Vec<String>,
 
-        /// 設計書フォルダ（リポジトリの外。画面で選んで保存したもの）の中の設計書。設計書フォルダからの相対パス（.md / .markdown / .txt）。複数回指定できる（`--spec` と合わせて最大 5 件）。設計書フォルダは、先に画面で、このリポジトリに選んでおく
+        /// 設計書フォルダ（リポジトリの外）の中の設計書。絶対パス（.md / .markdown / .txt）。複数回指定できる（`--spec` と合わせて最大 5 件）。読めるのは、画面の設定で登録した設計書フォルダ（全体で最大 3 個）の中のファイルだけ。先に画面で登録しておく
         #[arg(long, value_name = "PATH")]
         ext_spec: Vec<String>,
     },
@@ -311,13 +311,9 @@ pub struct ReviewArgs {
     #[arg(long, value_name = "PATH[:SECTION]")]
     pub spec: Vec<String>,
 
-    /// 設計書フォルダ（リポジトリの外）の中の設計書。設計書フォルダからの相対パス（例: MrCodeReview/design.md または design.md:##認証）。複数回指定できる（`--spec` と合わせて最大 5 件・合計 30,000 文字）。設計書フォルダは、画面で選んで保存したもの、または `--spec-dir`
-    #[arg(long, value_name = "PATH[:SECTION]")]
+    /// 設計書フォルダ（リポジトリの外）の中の設計書。絶対パス（例: /Users/me/docs/design.md または /Users/me/docs/design.md:##認証）。複数回指定できる（`--spec` と合わせて最大 5 件・合計 30,000 文字）。読めるのは、画面の設定で登録した設計書フォルダ（全体で最大 3 個）の中のファイルだけ
+    #[arg(long, value_name = "ABS_PATH[:SECTION]")]
     pub ext_spec: Vec<String>,
-
-    /// この実行だけ使う設計書フォルダ（リポジトリの外）。保存した設定より優先する。`--ext-spec` と一緒に使う
-    #[arg(long, value_name = "DIR", requires = "ext_spec")]
-    pub spec_dir: Option<std::path::PathBuf>,
 
     /// 設計書・要件のテキスト直接入力（貼り付け・標準入力相当）
     #[arg(long, value_name = "TEXT")]

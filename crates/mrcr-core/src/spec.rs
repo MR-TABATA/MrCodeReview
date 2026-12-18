@@ -59,7 +59,11 @@ pub enum SpecError {
     FolderSymlinkOutside,
     /// 設計書フォルダの中の、フォルダへのシンボリックリンクを経由するパス（一覧に出ないものを、読めないようにそろえる）。
     FolderLinkedDir,
-    /// このリポジトリの設計書フォルダが、設定されていない（`--ext-spec` を使うのに、保存した設定も `--spec-dir` も無い）。
+    /// 指定したファイルが、登録した設計書フォルダのどれの中にもない（ダイアログで選んだもの・`--ext-spec`・フックの設定）。
+    FolderPickedOutside { path: String },
+    /// 設計書フォルダの設計書は、絶対パスで指定する。
+    ExtNotAbsolute { path: String },
+    /// 設計書フォルダが、1 つも登録されていない（`--ext-spec`・フック・画面で、設計書フォルダの設計書を使うのに）。
     FolderNotSet,
     /// `--ext-spec` の指定のうち、`n` 番目（1 から。重複も数える）が読めなかった。どの指定かを、元の失敗に添える。
     FolderSpecFailed { n: usize, arg: String, cause: Box<SpecError> },
@@ -91,6 +95,8 @@ impl SpecError {
             SpecError::ResolveFolder { cause } => fill(t.resolve_folder, &[("cause", cause)]),
             SpecError::FolderSymlinkOutside => t.folder_symlink_outside.to_string(),
             SpecError::FolderLinkedDir => t.folder_linked_dir.to_string(),
+            SpecError::FolderPickedOutside { path } => fill(t.folder_picked_outside, &[("path", path)]),
+            SpecError::ExtNotAbsolute { path } => fill(t.ext_not_absolute, &[("path", path)]),
             SpecError::FolderNotSet => t.folder_not_set.to_string(),
             SpecError::FolderSpecFailed { n, arg, cause } => fill(t.ext_spec_failed, &[("n", &n.to_string()), ("arg", arg), ("cause", &cause.message(lang))]),
         }
@@ -191,6 +197,47 @@ pub fn safe_folder_relative_path(folder_root: &Path, rel_path: &Path) -> Result<
         }
     }
     Ok(resolved)
+}
+
+/// ファイル選択のダイアログで選んだファイル（絶対パス）を、設計書フォルダからの相対パス（`/` 区切り）にする。
+/// フォルダの外のファイル・リンクで外へ出るファイルは、断る。中身の検査（拡張子・ファイルか）は、呼び出し側。
+pub fn folder_relative_of_picked(folder: &Path, picked: &Path) -> Result<String, SpecError> {
+    let root = folder.canonicalize().map_err(|e| SpecError::ResolveFolder { cause: e.to_string() })?;
+    let outside = || SpecError::FolderPickedOutside { path: picked.display().to_string() };
+    let real = picked.canonicalize().map_err(|_| outside())?;
+    let rel = real.strip_prefix(&root).map_err(|_| outside())?;
+    let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    if parts.is_empty() {
+        return Err(outside());
+    }
+    let joined = parts.join("/");
+    // 一覧と同じ規則（フォルダへのリンクを経由しない・外へ出ない）に通す
+    safe_folder_relative_path(folder, Path::new(&joined))?;
+    Ok(joined)
+}
+
+/// 登録した設計書フォルダ（複数）のうち、絶対パス `abs` のファイルが入っているものと、そのフォルダからの相対パスを返す。
+/// - 登録が 1 つも無ければ `FolderNotSet`。絶対パスでなければ `ExtNotAbsolute`。
+/// - どのフォルダの中にもなければ `FolderPickedOutside`。リンクで外へ出る・フォルダへのリンクを経由する、も断る。
+/// - 読めないフォルダ（消えた、など）があっても、ほかのフォルダの中のファイルなら、そちらで見つける。見つからないときは、読めなかった理由を先に返す。
+pub fn locate_in_folders(folders: &[PathBuf], abs: &Path) -> Result<(PathBuf, String), SpecError> {
+    if folders.is_empty() {
+        return Err(SpecError::FolderNotSet);
+    }
+    if !abs.is_absolute() {
+        return Err(SpecError::ExtNotAbsolute { path: abs.display().to_string() });
+    }
+    let mut first_other: Option<SpecError> = None;
+    for f in folders {
+        match folder_relative_of_picked(f, abs) {
+            Ok(rel) => return Ok((f.clone(), rel)),
+            Err(SpecError::FolderPickedOutside { .. }) => {}
+            Err(e) => {
+                first_other.get_or_insert(e);
+            }
+        }
+    }
+    Err(first_other.unwrap_or_else(|| SpecError::FolderPickedOutside { path: abs.display().to_string() }))
 }
 
 /// 設計書フォルダの一覧で辿る、下の階層の深さの上限（根を 0 として）。
@@ -362,6 +409,28 @@ pub fn split_spec_arg(arg: &str) -> (String, Option<String>) {
     }
 }
 
+/// 設計書フォルダの設計書の指定（`絶対パス` または `絶対パス:##節`）を、（パス, 節）に分ける。
+/// 絶対パスは `:` を含むことがある（Windows のドライブ文字 `C:\…`、名前に `:` を持つファイル）ので、`split_spec_arg` のように最初の `:` では分けない。
+/// 1. 指定の全体が、そのまま、あるファイルなら、節なしのパス。
+/// 2. `:##` があれば、最後の `:##` で分ける。
+/// 3. それ以外は、ドライブ文字（`C:` + `\` または `/`）を除いた最初の `:` で分ける（`PATH:節` の書き方）。
+pub fn split_ext_spec_arg(arg: &str) -> (String, Option<String>) {
+    let arg = arg.trim();
+    if Path::new(arg).is_file() {
+        return (arg.to_string(), None);
+    }
+    let section = |s: &str| s.trim().trim_start_matches('#').trim().to_string();
+    if let Some(i) = arg.rfind(":##") {
+        return (arg[..i].trim().to_string(), Some(section(&arg[i + 1..])));
+    }
+    let b = arg.as_bytes();
+    let skip = if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/') { 2 } else { 0 };
+    match arg[skip..].find(':') {
+        Some(i) => (arg[..skip + i].trim().to_string(), Some(section(&arg[skip + i + 1..]))),
+        None => (arg.to_string(), None),
+    }
+}
+
 /// リポジトリ内のファイル 1 つ（任意で節）を、基準の文書として読む。
 pub fn load_spec_file(repo_root: &Path, arg: &str) -> Result<SpecContext, SpecError> {
     load_file_in(repo_root, arg, safe_repo_relative_path, None)
@@ -429,24 +498,31 @@ fn load_file_parts(
     SpecContext::new(SpecSource::File { path: name, section }, display_name, content)
 }
 
-/// `--ext-spec` の指定（複数可）を、設計書フォルダの中の基準の文書の一覧にする。指定した順のまま。
+/// 登録した設計書フォルダの中のファイル（絶対パス。任意で節）を、基準の文書として読む。パスと節を別々に受ける形（画面用）。
+pub fn load_ext_spec_part(folders: &[PathBuf], abs: &Path, section: Option<&str>) -> Result<SpecContext, SpecError> {
+    let (folder, rel) = locate_in_folders(folders, abs)?;
+    load_folder_spec_part(&folder, &rel, section)
+}
+
+/// `--ext-spec` の指定（複数可。`絶対パス` または `絶対パス:##節`）を、登録した設計書フォルダの中の基準の文書の一覧にする。指定した順のまま。
 ///
 /// - 1 件でも読めなければ、全体を失敗にする（一部だけで続けない）。
 /// - 同じファイルの同じ節の重複は、1 件にまとめる。
 /// - 件数と合計の文字数は、ここでは確かめない（`--spec` の分と合わせて、呼び出し側が `check_spec_set` で数える）。
-pub fn load_folder_spec_set(folder: &Path, args: &[String]) -> Result<Vec<SpecContext>, SpecError> {
+pub fn load_ext_spec_set(folders: &[PathBuf], args: &[String]) -> Result<Vec<SpecContext>, SpecError> {
     let mut out: Vec<SpecContext> = Vec::new();
     let mut seen: Vec<(PathBuf, Option<String>)> = Vec::new();
     for (i, arg) in args.iter().enumerate() {
         // どの指定で失敗したかを、元の失敗に添える
         let wrap = |e: SpecError| SpecError::FolderSpecFailed { n: i + 1, arg: arg.trim().to_string(), cause: Box::new(e) };
-        let (rel, section) = split_spec_arg(arg.trim());
-        let key = (safe_folder_relative_path(folder, Path::new(&rel)).map_err(&wrap)?, section.filter(|s| !s.is_empty()));
+        let (path, section) = split_ext_spec_arg(arg);
+        let (folder, rel) = locate_in_folders(folders, Path::new(&path)).map_err(&wrap)?;
+        let key = (safe_folder_relative_path(&folder, Path::new(&rel)).map_err(&wrap)?, section.clone().filter(|s| !s.is_empty()));
         if seen.contains(&key) {
             continue;
         }
         seen.push(key);
-        out.push(load_folder_spec_file(folder, arg.trim()).map_err(wrap)?);
+        out.push(load_folder_spec_part(&folder, &rel, section.as_deref()).map_err(wrap)?);
     }
     Ok(out)
 }
@@ -770,6 +846,28 @@ JWTを使用。
     }
 
     #[test]
+    fn split_ext_spec_arg_keeps_colons_that_belong_to_the_path() {
+        let d = fdir("splitext");
+        let colon = d.join("a:b.md");
+        fs::write(&colon, "x").unwrap();
+        let c = colon.display().to_string();
+        // 名前に `:` を持つ実在のファイルは、全体がパス
+        assert_eq!(split_ext_spec_arg(&c), (c.clone(), None));
+        // 節つきは、最後の `:##` で分ける（パスの `:` は、そのまま）
+        assert_eq!(split_ext_spec_arg(&format!("{c}:##認証")), (c.clone(), Some("認証".into())));
+        // 実在しなくても、`:##` があれば、そこで分ける
+        assert_eq!(split_ext_spec_arg("/x/a:b.md:##節"), ("/x/a:b.md".into(), Some("節".into())));
+        // Windows のドライブ文字は、節の区切りではない
+        assert_eq!(split_ext_spec_arg("C:\\docs\\a.md"), ("C:\\docs\\a.md".into(), None));
+        assert_eq!(split_ext_spec_arg("C:/docs/a.md:##節"), ("C:/docs/a.md".into(), Some("節".into())));
+        assert_eq!(split_ext_spec_arg("C:\\docs\\a.md:節"), ("C:\\docs\\a.md".into(), Some("節".into())));
+        // これまでの書き方（`PATH:節`・空白）も使える
+        assert_eq!(split_ext_spec_arg(" /x/a.md : ## 認証 "), ("/x/a.md".into(), Some("認証".into())));
+        assert_eq!(split_ext_spec_arg("/x/a.md"), ("/x/a.md".into(), None));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn split_spec_arg_separates_the_section() {
         assert_eq!(split_spec_arg("docs/a.md"), ("docs/a.md".into(), None));
         assert_eq!(split_spec_arg(" docs/a.md : ## 認証 "), ("docs/a.md".into(), Some("認証".into())));
@@ -941,30 +1039,67 @@ JWTを使用。
     }
 
     #[test]
-    fn load_folder_spec_set_keeps_order_dedups_and_fails_as_a_whole() {
+    fn load_ext_spec_set_keeps_order_dedups_across_spellings_and_fails_as_a_whole() {
         let d = fdir("set");
         let root = d.join("specs");
         fs::create_dir_all(root.join("sub")).unwrap();
         fs::write(root.join("sub/b.md"), "# B\n## x\nX\n## y\nY\n").unwrap();
         fs::write(root.join("a.md"), "A").unwrap();
-        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let set = load_folder_spec_set(&root, &args(&["sub/b.md:##x", "a.md", "./a.md", "sub/b.md:x", "sub/b.md:##y"])).unwrap();
+        let root = root.canonicalize().unwrap();
+        let folders = vec![root.clone()];
+        let p = |rel: &str| root.join(rel).display().to_string();
+        let a = args(&[&format!("{}:##x", p("sub/b.md")), &p("a.md"), &format!("{}/./a.md", root.display()), &format!("{}:x", p("sub/b.md")), &format!("{}:##y", p("sub/b.md"))]);
+        let set = load_ext_spec_set(&folders, &a).unwrap();
         let names: Vec<&str> = set.iter().map(|c| c.display_name.as_str()).collect();
         assert_eq!(names, ["specs/sub/b.md # x", "specs/a.md", "specs/sub/b.md # y"]);
         // 節の指定が空（`a.md:`）は、節なしの `a.md` と同じものとして、1 件にまとめる（順序が逆でも）
-        assert_eq!(load_folder_spec_set(&root, &args(&["a.md", "a.md:"])).unwrap().len(), 1);
-        assert_eq!(load_folder_spec_set(&root, &args(&["a.md:", "a.md"])).unwrap().len(), 1);
-        assert_eq!(load_folder_spec_set(&root, &args(&["a.md:", "./a.md:#"])).unwrap().len(), 1);
+        assert_eq!(load_ext_spec_set(&folders, &args(&[&p("a.md"), &format!("{}:", p("a.md"))])).unwrap().len(), 1);
+        assert_eq!(load_ext_spec_set(&folders, &args(&[&format!("{}:", p("a.md")), &p("a.md")])).unwrap().len(), 1);
         // 失敗には、何番目のどの指定かが添えられる（重複でまとめられたものも、数に入る）
-        let e = load_folder_spec_set(&root, &args(&["a.md", "a.md", "missing.md"])).unwrap_err();
-        assert!(matches!(&e, SpecError::FolderSpecFailed { n: 3, arg, .. } if arg == "missing.md"), "{e:?}");
-        assert!(e.message(Lang::Ja).contains("3 番目（missing.md）"), "{}", e.message(Lang::Ja));
-        assert!(e.message(Lang::En).contains("#3 (missing.md)"), "{}", e.message(Lang::En));
-        let e = load_folder_spec_set(&root, &args(&["a.md", "../x.md"])).unwrap_err();
-        assert!(matches!(&e, SpecError::FolderSpecFailed { n: 2, cause, .. } if **cause == SpecError::FolderParentDir), "{e:?}");
-        let e = load_folder_spec_set(&root, &args(&["sub/b.md:##none"])).unwrap_err();
+        let e = load_ext_spec_set(&folders, &args(&[&p("a.md"), &p("a.md"), &p("missing.md")])).unwrap_err();
+        assert!(matches!(&e, SpecError::FolderSpecFailed { n: 3, arg, .. } if *arg == p("missing.md")), "{e:?}");
+        assert!(e.message(Lang::Ja).contains("3 番目（"), "{}", e.message(Lang::Ja));
+        assert!(e.message(Lang::En).contains("#3 ("), "{}", e.message(Lang::En));
+        // 登録したフォルダの外・相対パス・登録なし
+        let outside = d.join("outside.md");
+        fs::write(&outside, "x").unwrap();
+        let e = load_ext_spec_set(&folders, &args(&[&p("a.md"), &outside.display().to_string()])).unwrap_err();
+        assert!(matches!(&e, SpecError::FolderSpecFailed { n: 2, cause, .. } if matches!(**cause, SpecError::FolderPickedOutside { .. })), "{e:?}");
+        let e = load_ext_spec_set(&folders, &args(&["a.md"])).unwrap_err();
+        assert!(matches!(&e, SpecError::FolderSpecFailed { n: 1, cause, .. } if matches!(**cause, SpecError::ExtNotAbsolute { .. })), "{e:?}");
+        let e = load_ext_spec_set(&[], &args(&[&p("a.md")])).unwrap_err();
+        assert!(matches!(&e, SpecError::FolderSpecFailed { n: 1, cause, .. } if **cause == SpecError::FolderNotSet), "{e:?}");
+        let e = load_ext_spec_set(&folders, &args(&[&format!("{}:##none", p("sub/b.md"))])).unwrap_err();
         assert!(matches!(&e, SpecError::FolderSpecFailed { n: 1, cause, .. } if matches!(**cause, SpecError::HeadingNotFound { .. })), "{e:?}");
-        assert!(load_folder_spec_set(&root, &[]).unwrap().is_empty());
+        assert!(load_ext_spec_set(&folders, &[]).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn locate_in_folders_finds_the_folder_that_holds_the_file_and_skips_unreadable_ones() {
+        let d = fdir("locate");
+        let (fa, fb) = (d.join("a"), d.join("b"));
+        fs::create_dir_all(fa.join("sub")).unwrap();
+        fs::create_dir_all(&fb).unwrap();
+        fs::write(fa.join("sub/x.md"), "x").unwrap();
+        fs::write(fb.join("y.md"), "y").unwrap();
+        let (fa, fb) = (fa.canonicalize().unwrap(), fb.canonicalize().unwrap());
+        let folders = vec![fa.clone(), fb.clone()];
+        assert_eq!(locate_in_folders(&folders, &fa.join("sub/x.md")).unwrap(), (fa.clone(), "sub/x.md".to_string()));
+        assert_eq!(locate_in_folders(&folders, &fb.join("y.md")).unwrap(), (fb.clone(), "y.md".to_string()));
+        // 1 つ目のフォルダが消えていても、2 つ目の中のファイルは、見つかる
+        let gone = d.join("gone");
+        assert_eq!(locate_in_folders(&[gone.clone(), fb.clone()], &fb.join("y.md")).unwrap().1, "y.md");
+        // どのフォルダにもない: 外のファイル・フォルダそのもの。消えたフォルダだけが登録のとき、読めない理由を返す
+        let other = d.join("other.md");
+        fs::write(&other, "o").unwrap();
+        assert!(matches!(locate_in_folders(&folders, &other), Err(SpecError::FolderPickedOutside { .. })));
+        assert!(matches!(locate_in_folders(&folders, &fa), Err(SpecError::FolderPickedOutside { .. })));
+        assert!(matches!(locate_in_folders(&[gone], &fb.join("y.md")), Err(SpecError::ResolveFolder { .. })));
+        assert_eq!(locate_in_folders(&[], &other).unwrap_err(), SpecError::FolderNotSet);
+        assert!(matches!(locate_in_folders(&folders, Path::new("y.md")), Err(SpecError::ExtNotAbsolute { .. })));
+        // 存在しないファイルは、どこにも入らない（外と同じ扱い）
+        assert!(matches!(locate_in_folders(&folders, &fa.join("none.md")), Err(SpecError::FolderPickedOutside { .. })));
         let _ = fs::remove_dir_all(&d);
     }
 

@@ -71,19 +71,10 @@ export interface Messages {
     removeFile: string;
     maxFilesReached: (max: number) => string;
     folderLabel: string;
-    folderNotSet: string;
-    folderPick: string;
-    folderPickTitle: string;
-    folderPickDialog: string;
-    folderClear: string;
-    folderClearTitle: string;
-    folderAdd: string;
+    folderNotSetHint: string;
+    folderAdd: (name: string) => string;
     folderAddTitle: string;
-    folderListEmpty: string;
-    folderSkipped: (n: number, places: string) => string;
     folderBadge: string;
-    folderAddSelected: (n: number) => string;
-    folderClose: string;
     folderSectionsFailed: (path: string, cause: string) => string;
     folderAddTruncated: (added: number, wanted: number, max: number) => string;
   };
@@ -452,6 +443,14 @@ export interface Messages {
     moveDownTitle: string;
     unlinkWithHistoryTitle: string;
     unlinkBtn: string;
+    specFoldersHeading: string;
+    specFoldersIntro: (max: number) => string;
+    specFolderNone: string;
+    specFolderPick: string;
+    specFolderPickTitle: string;
+    specFolderClear: string;
+    specFolderClearTitle: string;
+    specFolderFailed: (cause: string) => string;
     restoreBtn: string;
     removeEmptyTitle: string;
     removeEmptyBtn: string;
@@ -815,19 +814,10 @@ export const MESSAGES: Record<Lang, Messages> = {
       removeFile: '外す',
       maxFilesReached: (max) => `設計書は最大 ${max} 件までです`,
       folderLabel: '設計書フォルダ（リポジトリの外）',
-      folderNotSet: '未設定',
-      folderPick: 'フォルダを選ぶ...',
-      folderPickTitle: 'このリポジトリで使う設計書のフォルダを選びます（リポジトリごとに保存されます。フォルダの中は、読むだけで、書き換えません）',
-      folderPickDialog: '設計書フォルダを選択',
-      folderClear: '解除',
-      folderClearTitle: 'このリポジトリの設計書フォルダの設定を解除します（フォルダの中身は変わりません）',
-      folderAdd: 'フォルダから追加...',
-      folderAddTitle: '設計書フォルダの中の設計書を、まとめて選んで追加します',
-      folderListEmpty: 'このフォルダには、設計書（.md / .markdown / .txt）がありません',
-      folderSkipped: (n, places) => `読めなかった場所が ${n} 件あります（一覧に出ていない設計書があるかもしれません）: ${places}`,
+      folderNotSetHint: '設計書フォルダは、設定の「リポジトリ」で、最大 3 個まで登録します（全体の設定です）。登録すると、ここから追加できます。',
+      folderAdd: (name) => `${name} から追加...`,
+      folderAddTitle: '登録した設計書フォルダを開いて、設計書をまとめて（複数）選びます。読むだけで、書き換えません',
       folderBadge: '設計書フォルダ',
-      folderAddSelected: (n) => `選んだ ${n} 件を追加`,
-      folderClose: '閉じる',
       folderSectionsFailed: (path, cause) => `${path} の見出しを読めませんでした（節は選べません。実行のときに、読めなければ断られます）: ${cause}`,
       folderAddTruncated: (added, wanted, max) => `上限（${max} 件）のため、選んだ ${wanted} 件のうち ${added} 件だけ追加しました`,
     },
@@ -943,8 +933,8 @@ export const MESSAGES: Record<Lang, Messages> = {
       specHint: 'このリポジトリの中のファイルを、リポジトリからの相対パスで指定します（.md / .txt。章の指定はできません）。リポジトリの外のファイルは、指定できません。指定すると、設計書が要らない観点にも付きます。「設計書が要る」観点を選ぶときは、必ず指定してください。',
       specPlaceholder: '例:\ndocs/requirements.md\ndocs/design.md',
       extSpecLabel: '設計書フォルダ（リポジトリの外）の設計書（1 行に 1 つ。上の設計書と合わせて最大 5 件）',
-      extSpecHint: 'このリポジトリの設計書フォルダ（設計書の指定の画面で選んだもの）の中のファイルを、設計書フォルダからの相対パスで指定します（.md / .markdown / .txt。章の指定はできません）。設計書フォルダを先に選んでおいてください。フォルダが読めないときは、コミットは止まらず、その観点の失敗として、実行ログに残ります。\n注意: この設定を保存すると、古い版の mrcr は、フックの設定ファイル全体を読めなくなります。',
-      extSpecPlaceholder: '例:\ndesign.md\nsub/requirements.md',
+      extSpecHint: '登録した設計書フォルダ（設定の「リポジトリ」で登録。最大 3 個）の中のファイルを、絶対パスで指定します（.md / .markdown / .txt。章の指定はできません）。設計書フォルダを先に登録しておいてください。フォルダが読めないときは、コミットは止まらず、その観点の失敗として、実行ログに残ります。\n注意: この設定を保存すると、古い版の mrcr は、フックの設定ファイル全体を読めなくなります。',
+      extSpecPlaceholder: '例:\n/Users/me/docs/design.md\n/Users/me/docs/sub/requirements.md',
       groupCode: 'コード',
       groupTf: 'Terraform（tfstate）',
       groupTargeted: '対象を絞ったセキュリティ',
@@ -1218,6 +1208,14 @@ export const MESSAGES: Record<Lang, Messages> = {
       moveDownTitle: '下へ',
       unlinkWithHistoryTitle: '一覧から外します（履歴は残ります。「復元」で戻せます）',
       unlinkBtn: '解除',
+      specFoldersHeading: '設計書フォルダ（リポジトリの外）',
+      specFoldersIntro: (max) => `リポジトリの外にある設計書のフォルダを、全体で最大 ${max} 個まで登録します（リポジトリごとではありません）。新規レビューの画面で、登録したフォルダから設計書を選べます。CLI（--ext-spec）と Git フックでも、登録したフォルダの中のファイルだけ読めます。フォルダの中は、読むだけで、書き換えません`,
+      specFolderNone: '登録したフォルダはありません',
+      specFolderPick: 'フォルダを登録...',
+      specFolderPickTitle: '設計書のフォルダを選んで登録します（フォルダの中は、読むだけで、書き換えません）',
+      specFolderClear: '登録を外す',
+      specFolderClearTitle: 'このフォルダの登録を外します（フォルダの中身は変わりません）',
+      specFolderFailed: (cause) => `設計書フォルダの操作に失敗しました: ${cause}`,
       restoreBtn: '復元',
       removeEmptyTitle: '履歴がないので、登録を消します',
       removeEmptyBtn: '登録を消す',
@@ -1588,19 +1586,10 @@ export const MESSAGES: Record<Lang, Messages> = {
       removeFile: 'Remove',
       maxFilesReached: (max) => `Up to ${max} spec files can be used`,
       folderLabel: 'Design folder (outside the repository)',
-      folderNotSet: 'Not set',
-      folderPick: 'Choose a folder...',
-      folderPickTitle: 'Choose the folder of design documents to use for this repository (saved per repository. Files inside are only read, never changed)',
-      folderPickDialog: 'Choose the design folder',
-      folderClear: 'Unset',
-      folderClearTitle: 'Unset the design folder for this repository (the folder itself is not changed)',
-      folderAdd: 'Add from the folder...',
-      folderAddTitle: 'Choose several design documents in the design folder and add them',
-      folderListEmpty: 'This folder has no design documents (.md / .markdown / .txt)',
-      folderSkipped: (n, places) => `${n} place(s) could not be read (some design documents may be missing from the list): ${places}`,
+      folderNotSetHint: 'Register design folders (up to 3, shared by all repositories) in Settings → Repositories. Once registered, you can add documents from them here.',
+      folderAdd: (name) => `Add from ${name}...`,
+      folderAddTitle: 'Opens the registered design folder so you can choose several documents at once. Files are only read, never changed',
       folderBadge: 'Design folder',
-      folderAddSelected: (n) => `Add the ${n} selected`,
-      folderClose: 'Close',
       folderSectionsFailed: (path, cause) => `Could not read the headings of ${path} (sections cannot be chosen; a run will be refused if it cannot be read): ${cause}`,
       folderAddTruncated: (added, wanted, max) => `Only ${added} of the ${wanted} selected were added (limit: ${max})`,
     },
@@ -1854,8 +1843,8 @@ export const MESSAGES: Record<Lang, Messages> = {
       specHint: 'Files inside this repository, as paths relative to the repository (.md / .txt; sections cannot be specified). Files outside the repository cannot be used. Once specified, they are added to recipes that do not need one as well. If you pick a recipe marked "needs a spec", you must specify one.',
       specPlaceholder: 'e.g.\ndocs/requirements.md\ndocs/design.md',
       extSpecLabel: 'Spec documents in the design folder (outside the repository; one per line; up to 5 together with the above)',
-      extSpecHint: 'Files inside this repository\'s design folder (the one chosen on the spec screen), as paths relative to that folder (.md / .markdown / .txt; sections cannot be specified). Choose the design folder first. If the folder cannot be read, the commit is not blocked, and the failure is recorded for that recipe in the run log.\nNote: once this is saved, older versions of mrcr cannot read the hook settings file at all.',
-      extSpecPlaceholder: 'e.g.\ndesign.md\nsub/requirements.md',
+      extSpecHint: 'Files inside the registered design folders (Settings → Repositories; up to 3), as absolute paths (.md / .markdown / .txt; sections cannot be specified). Register the design folder first. If the folder cannot be read, the commit is not blocked, and the failure is recorded for that recipe in the run log.\nNote: once this is saved, older versions of mrcr cannot read the hook settings file at all.',
+      extSpecPlaceholder: 'e.g.\n/Users/me/docs/design.md\n/Users/me/docs/sub/requirements.md',
       groupCode: 'Code',
       groupTf: 'Terraform (tfstate)',
       groupTargeted: 'Targeted security',
@@ -2208,6 +2197,14 @@ export const MESSAGES: Record<Lang, Messages> = {
       moveDownTitle: 'Move down',
       unlinkWithHistoryTitle: 'Unlink from list (history is kept; "Restore" brings it back)',
       unlinkBtn: 'Unlink',
+      specFoldersHeading: 'Design folders (outside the repositories)',
+      specFoldersIntro: (max) => `Register up to ${max} folders of design documents that live outside your repositories (shared by all repositories, not per repository). On the New review screen you can choose documents from the registered folders. The CLI (--ext-spec) and the Git hook can read only files inside the registered folders. Files are only read, never changed`,
+      specFolderNone: 'No folder is registered',
+      specFolderPick: 'Register a folder...',
+      specFolderPickTitle: 'Choose a folder of design documents to register (files inside are only read, never changed)',
+      specFolderClear: 'Unregister',
+      specFolderClearTitle: 'Unregister this folder (the folder itself is not changed)',
+      specFolderFailed: (cause) => `The design folder operation failed: ${cause}`,
       restoreBtn: 'Restore',
       removeEmptyTitle: 'No history. Remove the registration.',
       removeEmptyBtn: 'Remove registration',
