@@ -19,6 +19,7 @@ pub mod recipe_check;
 pub mod related;
 pub mod snapshot;
 pub mod spec;
+pub mod spec_folder;
 pub mod store;
 pub mod triage;
 pub mod trust;

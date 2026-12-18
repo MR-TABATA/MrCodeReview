@@ -567,6 +567,19 @@ pub struct HookTexts {
     pub end_say: &'static str,
 }
 
+/// リポジトリごとの設計書フォルダの設定の失敗（`spec_folder.rs` の `SpecFolderError`）の文。
+pub struct SpecFolderTexts {
+    pub read_store: &'static str,
+    pub bad_store: &'static str,
+    pub mkdir_data: &'static str,
+    pub serialize_store: &'static str,
+    pub write_store: &'static str,
+    pub replace_store: &'static str,
+    pub canon: &'static str,
+    pub not_directory: &'static str,
+    pub lock: &'static str,
+}
+
 /// Git フックの設定・インストールの失敗（`hooks.rs` の `HookError`）の文。
 pub struct HookErrTexts {
     pub read_config: &'static str,
@@ -1005,6 +1018,7 @@ pub struct Texts {
     pub trust: TrustTexts,
     pub tcmd: TrustCmdTexts,
     pub hook_err: HookErrTexts,
+    pub spec_folder: SpecFolderTexts,
     pub cli: CliTexts,
 }
 
@@ -1684,6 +1698,17 @@ pub static TEXTS_JA: Texts = Texts {
         ("方法", 16.0),
         ("そのときの HEAD", 16.0),
     ],
+    spec_folder: SpecFolderTexts {
+        read_store: "設計書フォルダの設定を読めません（{path}）: {cause}",
+        bad_store: "設計書フォルダの設定 {path} が正しくありません: {cause}",
+        mkdir_data: "データの置き場を作れません（{path}）: {cause}",
+        serialize_store: "設計書フォルダの設定を書き出せません: {cause}",
+        write_store: "設計書フォルダの設定を書けません（{path}）: {cause}",
+        replace_store: "設計書フォルダの設定を置き換えられません（{path}）: {cause}",
+        canon: "設計書フォルダを確かめられません（{path}）: {cause}",
+        not_directory: "設計書フォルダがフォルダではありません（{path}）",
+        lock: "設計書フォルダの設定のロックを取れません（{path}）: {cause}",
+    },
     hook_err: HookErrTexts {
         read_config: "フックの設定を読めません（{path}）: {cause}",
         bad_config: "フックの設定 {path} が正しくありません: {cause}",
@@ -2418,6 +2443,17 @@ pub static TEXTS_EN: Texts = Texts {
         ("Method", 16.0),
         ("HEAD at time", 16.0),
     ],
+    spec_folder: SpecFolderTexts {
+        read_store: "Cannot read the design folder settings ({path}): {cause}",
+        bad_store: "The design folder settings {path} are invalid: {cause}",
+        mkdir_data: "Cannot create the data folder ({path}): {cause}",
+        serialize_store: "Cannot write out the design folder settings: {cause}",
+        write_store: "Cannot write the design folder settings ({path}): {cause}",
+        replace_store: "Cannot replace the design folder settings ({path}): {cause}",
+        canon: "Cannot check the design folder ({path}): {cause}",
+        not_directory: "The design folder is not a folder ({path})",
+        lock: "Cannot lock the design folder settings ({path}): {cause}",
+    },
     hook_err: HookErrTexts {
         read_config: "Cannot read the hook settings ({path}): {cause}",
         bad_config: "The hook settings {path} are invalid: {cause}",
@@ -3224,6 +3260,28 @@ mod builtin_recipe_tests {
         }
         let _ = std::fs::remove_dir_all(&d);
         assert_eq!(Lang::from_settings_dir(&d.join("none")), Lang::from_settings_dir(&d.join("none2")));
+    }
+
+    #[test]
+    fn spec_folder_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().spec_folder, &Lang::En.texts().spec_folder);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("read_store", ja.read_store, en.read_store),
+            ("bad_store", ja.bad_store, en.bad_store),
+            ("mkdir_data", ja.mkdir_data, en.mkdir_data),
+            ("serialize_store", ja.serialize_store, en.serialize_store),
+            ("write_store", ja.write_store, en.write_store),
+            ("replace_store", ja.replace_store, en.replace_store),
+            ("canon", ja.canon, en.canon),
+            ("not_directory", ja.not_directory, en.not_directory),
+            ("lock", ja.lock, en.lock),
+        ];
+        assert_eq!(all.len(), 9);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+        }
     }
 
     #[test]
