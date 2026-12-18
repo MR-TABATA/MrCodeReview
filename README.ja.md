@@ -132,6 +132,10 @@ mrcr review --commit <ハッシュ>
 mrcr review docs/spec.md
 mrcr review docs/spec.md -r doc-core,doc-claims
 
+# リポジトリの外にある設計書と照合: Mac アプリでフォルダを登録（設定 → リポジトリ。最大 3 個）してから、絶対パスで指定
+# 読めるのは、登録したフォルダの中のファイルだけ
+mrcr review --ext-spec /Users/me/docs/design.md --ext-spec "/Users/me/docs/design.md:##認証"
+
 # 利用可能な観点一覧を表示
 mrcr recipes
 
@@ -158,7 +162,7 @@ mrcr hook disable                 # フックを外す（観点の設定は残�
 
 - **動き**: そのリポジトリで `git commit` するたびに、`post-commit` フックが、**そのコミットだけ**（`mrcr review --commit <ハッシュ>`）を、バックグラウンドで、観点を 1 つずつレビューします。1 つの観点が失敗しても、残りは走ります。結果は、通常のレビュー履歴に入るので、Mac アプリで仕分けできます。フックは、コミットを**止めません**。重大度で止めたいときは、自分の `pre-push` フックや CI で、`mrcr review --fail-on high` を使ってください。
 - **既存のフックは壊しません**: `.git/hooks/post-commit` に、印の付いた範囲だけを足す（外す）形です。`core.hooksPath` が `.git` の外を指すリポジトリ（husky など）は、書き換えずに、断ります。
-- **設計書が要る観点**（`spec` など）には、リポジトリ内の設計書（`.md` / `.txt`、相対パス）が要ります。「Git フック」タブか、`mrcr hook enable -r spec --spec docs/spec.md` で指定します。
+- **設計書が要る観点**（`spec` など）には、設計書が要ります。リポジトリ内のもの（`.md` / `.txt`、相対パス）か、Mac アプリで登録した**リポジトリの外の設計書フォルダ**の中のもの（絶対パス。登録は全体で最大 3 個で、どのリポジトリでも共通）を指定できます。「Git フック」タブか、`mrcr hook enable -r spec --spec docs/spec.md` / `mrcr hook enable -r spec --ext-spec /Users/me/docs/design.md` で指定します。合わせて 5 件までです。注意: 外の設計書を使うフックを保存すると、古い版の `mrcr` は、フックの設定ファイル（`hooks.json`）全体を読めなくなります。
 - **設定は、アプリのデータ置き場**（`hooks.json`、実行ログは `hooks.log`）に保存し、リポジトリの中には置きません。clone したリポジトリの設定で、コミットのたびに走る内容が変わることはありません。
 
 **必要なものと制限**
@@ -430,6 +434,7 @@ claude plugin install mrcr
 - `-b, --base <コミット>`: 比較元コミットを指定（例: `/mrcr -b main`）
 - `--commit [コミット]`: 特定のコミット 1 つだけをレビュー（ハッシュ指定や省略時 `HEAD`。例: `/mrcr --commit a1b2c3d`）
 - `--spec <パス[:節]>`: 設計書・仕様書と差分を照合（例: `/mrcr --spec docs/spec.md:##認証`）
+- `--ext-spec <絶対パス[:節]>`: Mac アプリで登録した、リポジトリの外の設計書フォルダの中の設計書と差分を照合（例: `/mrcr --ext-spec /Users/me/docs/design.md`）
 - `-f, --format <md|json>`: 出力形式を指定（例: `/mrcr -f json`）
 - `-l, --lang <ja|en>`: 言語を指定（例: `/mrcr -l en`）
 - `[ファイルパス]`: Git 差分ではなく指定文書全文を直接レビュー（例: `/mrcr docs/design.md`）
