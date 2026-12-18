@@ -61,6 +61,7 @@ function unattributedNote(n: number): string {
 import { recipeBar } from './recipebar';
 import { groupSkipped, launchOf, needsSpecOf, notCovered, planRun, type RunPlan } from './runplan';
 import { SpecView } from './specview';
+import { createSpecFolderApi, MAX_SPEC_FOLDERS } from './specfolder-api';
 import { fixAllBySeverity as runFixAllBySeverity, fixAllSeverityButtons } from './fixall';
 import { newReportState, reportFileName, reportOptions, reportPanel, reportRange, htmlNodes, type ReportState } from './reportview';
 import { periodSince, usagePanel, type Period, type UsageState } from './usageview';
@@ -101,6 +102,8 @@ import type {
   ReviewView,
   ContinueInfo,
   SectionMeta,
+  SpecFolderInfo,
+  SpecFolderList,
   SettingsView,
   SnapshotInfo,
   SpecParam,
@@ -229,6 +232,9 @@ const state = {
   byokConfirmDelete: false,
   /** 設定の「リポジトリ」タブ: 各リポジトリの状態（パス → 状態）・確認中の解除・通知 */
   repoStatus: {} as Record<string, RepoStatus>,
+  /** リポジトリごとの設計書フォルダ（リポジトリの外）の状態。設定の「リポジトリ」で見せる */
+  /** 登録した設計書フォルダ（全体で最大 3 個）と、一覧を読めなかった理由 */
+  specFolders: { folders: [], error: null } as SpecFolderList,
   /** 登録リポジトリごとの、いまのブランチ名（detached HEAD・Git ではないときは null）。窓に戻ったときも、読み直す */
   repoBranches: {} as Record<string, string | null>,
   /** 登録リポジトリごとの、Git フックの要約（一覧に出す）。分からないものは null */
@@ -283,7 +289,9 @@ const state = {
 
 const getRoot = (): HTMLElement | null => (typeof document !== 'undefined' ? document.getElementById('app') : null);
 
-const specViewInstance =
+const specFolderApi = createSpecFolderApi(invoke);
+
+const specViewInstance: SpecView | null =
   typeof document !== 'undefined'
     ? new SpecView({
         messages: msg(getAppLang()),
@@ -292,6 +300,8 @@ const specViewInstance =
           state.specValid = valid;
           render();
         },
+        onPickFolderFiles: (folder: string) => specFolderApi.pickFiles(folder),
+        onFolderFileSelect: (filePath: string) => specFolderApi.sections(filePath),
         onFileSelect: async (filePath: string) => {
           if (!state.repo || !filePath) return [];
           try {
@@ -305,20 +315,19 @@ const specViewInstance =
           try {
             const selected = await open({
               title: ut().app.specFileDialog,
-              multiple: false,
+              multiple: true,
               directory: false,
               filters: [{ name: 'Markdown / Text', extensions: ['md', 'markdown', 'txt'] }],
               defaultPath: state.repo || undefined,
             });
-            if (typeof selected === 'string') {
-              if (state.repo && selected.startsWith(state.repo)) {
-                let rel = selected.slice(state.repo.length);
-                if (rel.startsWith('/')) rel = rel.slice(1);
-                return rel;
-              }
-              return selected;
-            }
-            return null;
+            const picked = typeof selected === 'string' ? [selected] : Array.isArray(selected) ? selected : [];
+            if (picked.length === 0) return null;
+            // リポジトリの中のファイルは、リポジトリからの相対パスにする（外のものは、そのまま渡し、バックエンドが断る）
+            return picked.map((p) => {
+              if (!state.repo || !p.startsWith(state.repo)) return p;
+              const rel = p.slice(state.repo.length);
+              return rel.startsWith('/') ? rel.slice(1) : rel;
+            });
           } catch (e) {
             console.error('Failed to open file picker', e);
             return null;
@@ -326,6 +335,12 @@ const specViewInstance =
         },
       })
     : null;
+
+/** 登録した設計書フォルダを読み直して、設定の画面と、設計書の指定の画面に反映する */
+async function refreshSpecFolder(): Promise<void> {
+  state.specFolders = await specFolderApi.list();
+  specViewInstance?.setFolders(state.specFolders);
+}
 
 async function refreshSpecFiles(): Promise<void> {
   if (!state.repo) {
@@ -732,7 +747,7 @@ async function loadHook(): Promise<void> {
 }
 
 /** Git フックの ON/OFF と観点を変える（ON なら、フックを入れる。失敗したら、理由を見せて、状態はそのまま）。 */
-async function setHook(enabled: boolean, recipes: string[], specs: string[]): Promise<void> {
+async function setHook(enabled: boolean, recipes: string[], specs: string[], extSpecs: string[]): Promise<void> {
   const repo = state.repo;
   const ui = state.hook; // 始めたときの入れ物。待っているあいだに、リポジトリが変わっても（入れ物が作り直されても）、結果は、こちらにだけ書く
   if (!repo || ui.busy) return;
@@ -741,9 +756,10 @@ async function setHook(enabled: boolean, recipes: string[], specs: string[]): Pr
   ui.error = '';
   render();
   try {
-    ui.status = await invoke<HookStatus>('hook_set', { repo, enabled, recipes, specs });
+    ui.status = await invoke<HookStatus>('hook_set', { repo, enabled, recipes, specs, extSpecs });
     ui.draft = null;
     ui.specDraft = null;
+    ui.extSpecDraft = null;
   } catch (e) {
     ui.error = String(e);
   }
@@ -1428,6 +1444,34 @@ async function loadBranchOf(repo: string): Promise<void> {
   }
 }
 
+/** 設計書フォルダを、ダイアログ（Rust 側）で選んで登録する（全体で最大 3 個）。やめたら何もしない */
+async function addSpecFolder(): Promise<void> {
+  try {
+    const folders = await specFolderApi.add();
+    if (folders) applySpecFolders(folders);
+  } catch (e) {
+    state.repoMsg = { text: msg(getAppLang()).mainUi.specFolderFailed(String(e)), kind: 'err' };
+    render();
+  }
+}
+
+/** 設計書フォルダの登録を外す。失敗したら、登録は残り、理由を出す */
+async function removeSpecFolder(folder: string): Promise<void> {
+  try {
+    applySpecFolders(await specFolderApi.remove(folder));
+  } catch (e) {
+    state.repoMsg = { text: msg(getAppLang()).mainUi.specFolderFailed(String(e)), kind: 'err' };
+    render();
+  }
+}
+
+function applySpecFolders(folders: SpecFolderInfo[]): void {
+  state.specFolders = { folders, error: null };
+  state.repoMsg = { text: '', kind: '' };
+  specViewInstance?.setFolders(state.specFolders);
+  render();
+}
+
 async function loadRepoStatus(icons = true, onFocus = false): Promise<void> {
   const all = state.registeredRepos.map((r) => r.path);
   const now = Date.now();
@@ -1441,7 +1485,7 @@ async function loadRepoStatus(icons = true, onFocus = false): Promise<void> {
   const onRepos = state.page === 'repos';
   const branchPaths = skipAux ? [] : onRepos ? all : state.repo && all.includes(state.repo) ? [state.repo] : [];
   const hookPaths = skipAux || !onRepos ? [] : all;
-  const before = JSON.stringify([state.repoStatus, state.repoData, state.repoBranches, state.repoHooks, state.repoAuxErrors]);
+  const before = JSON.stringify([state.repoStatus, state.repoData, state.repoBranches, state.repoHooks, state.repoAuxErrors, state.specFolders]);
   // 4 つの読み込みを、別々に扱う。補助（ブランチ・フック）の失敗が、主要（状態・データ量）の更新を、止めない。
   const [status, data, branches, hooks] = await Promise.allSettled([
     invoke<RepoStatus[]>('repo_status', { paths: all }),
@@ -1449,6 +1493,11 @@ async function loadRepoStatus(icons = true, onFocus = false): Promise<void> {
     branchPaths.length ? invoke<Record<string, string | null>>('repo_branches', { paths: branchPaths }) : Promise.resolve({} as Record<string, string | null>),
     hookPaths.length ? invoke<Record<string, RepoHookBrief | null>>('repo_hooks', { paths: hookPaths }) : Promise.resolve({} as Record<string, RepoHookBrief | null>),
   ]);
+  // 登録した設計書フォルダは、リポジトリのページだけ読み直す（フォルダの中は読まない）。取れなかったときは、未登録にせず、理由を出す
+  if (onRepos && !skipAux) {
+    state.specFolders = await specFolderApi.list();
+    specViewInstance?.setFolders(state.specFolders);
+  }
   const mainFailed = [status, data].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
   if (status.status === 'fulfilled') state.repoStatus = Object.fromEntries(status.value.map((x) => [x.path, x]));
   if (data.status === 'fulfilled') state.repoData = Object.fromEntries(data.value.map((x) => [x.path, x]));
@@ -1463,7 +1512,7 @@ async function loadRepoStatus(icons = true, onFocus = false): Promise<void> {
   if (!skipAux) state.repoAuxErrors = aux; // 読み直しを間引いたときは、前の理由を、消さない
   if (icons) for (const r of state.registeredRepos) void loadRepoIcon(r.path);
   // 窓に戻ったときの読み直しは、変わったときだけ描き直す（「追加」の押せる・押せないが、フォルダの移動に追いつくように）
-  if (icons || state.settings || JSON.stringify([state.repoStatus, state.repoData, state.repoBranches, state.repoHooks, state.repoAuxErrors]) !== before) render();
+  if (icons || state.settings || JSON.stringify([state.repoStatus, state.repoData, state.repoBranches, state.repoHooks, state.repoAuxErrors, state.specFolders]) !== before) render();
 }
 
 /** Rust が返した登録の一覧を、画面の写しに入れる。 */
@@ -1628,6 +1677,33 @@ function reposSection(lang: Lang = getAppLang()): HTMLElement {
         )
       : null;
 
+  /** 設計書フォルダ（リポジトリの外。全体で最大 3 個）: 登録したフォルダと、登録・解除 */
+  const specFoldersBox = (): HTMLElement => {
+    const { folders, error } = state.specFolders;
+    return h(
+      'div',
+      { class: 'redit-hidden specfolders' },
+      h('h4', {}, `${m.specFoldersHeading} (${folders.length} / ${MAX_SPEC_FOLDERS})`),
+      h('p', { class: 'muted byok-note' }, m.specFoldersIntro(MAX_SPEC_FOLDERS)),
+      ...(folders.length === 0 && error === null ? [h('p', { class: 'muted' }, m.specFolderNone)] : []),
+      ...folders.map((f) =>
+        h(
+          'div',
+          { class: 'redit-specfolder-item' },
+          h(
+            'div',
+            { class: 'redit-specfolder' },
+            h('code', { class: 'redit-path', title: f.folder }, f.folder),
+            h('button', { class: 'small', title: m.specFolderClearTitle, 'aria-label': m.specFolderClearTitle, onclick: () => void removeSpecFolder(f.folder) }, '✕'),
+          ),
+          f.error ? h('div', { class: 'warn redit-state' }, `⚠ ${f.error}`) : null,
+        ),
+      ),
+      error ? h('div', { class: 'warn redit-state' }, `⚠ ${error}`) : null,
+      h('button', { class: 'small', disabled: folders.length >= MAX_SPEC_FOLDERS, title: m.specFolderPickTitle, onclick: () => void addSpecFolder() }, m.specFolderPick),
+    );
+  };
+
   const row = (r: RegisteredRepo, i: number): HTMLElement => {
     const st = state.repoStatus[r.path];
     const title = repoDisplayName(r);
@@ -1723,6 +1799,7 @@ function reposSection(lang: Lang = getAppLang()): HTMLElement {
     hidden.length
       ? h('div', { class: 'redit-hidden' }, h('h4', {}, m.unlinkedHoldingSlots(hidden.length)), h('div', { class: 'redit-list' }, ...hidden.map(hiddenRow)))
       : null,
+    specFoldersBox(),
     state.repoMsg.text ? h('p', { class: state.repoMsg.kind === 'err' ? 'err' : 'ok-text' }, state.repoMsg.text) : null,
   );
 }
@@ -3740,8 +3817,8 @@ function detailView(): HTMLElement {
         !!state.repo,
         state.recipes,
         {
-          toggle: (enabled, recipes, specs) => void setHook(enabled, recipes, specs),
-          save: (recipes, specs) => void setHook(true, recipes, specs),
+          toggle: (enabled, recipes, specs, extSpecs) => void setHook(enabled, recipes, specs, extSpecs),
+          save: (recipes, specs, extSpecs) => void setHook(true, recipes, specs, extSpecs),
           pick: (recipes) => {
             state.hook.draft = recipes;
             render();
@@ -4069,6 +4146,7 @@ async function boot(): Promise<void> {
   render();
   loadAllRepoIcons();
   await refreshSpecFiles();
+  await refreshSpecFolder();
   await refreshHistory();
   await refreshPreview();
   void refreshStats();

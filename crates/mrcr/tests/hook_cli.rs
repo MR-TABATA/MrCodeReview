@@ -584,3 +584,178 @@ fn six_different_specs_are_refused_and_nothing_is_written_while_exactly_five_pas
     assert_eq!(enable(6).status.code(), Some(2));
     assert_eq!(status_json(&repo, &data)["specs"].as_array().unwrap().len(), 5, "断られたとき、設定は変わらない");
 }
+
+// ---- 設計書フォルダ（リポジトリの外）の設計書（--ext-spec / ext_specs。絶対パス） ----
+
+/// 設計書フォルダ（`MyDocs`）を作り、登録する（画面の設定と同じ）。
+fn setup_docs_folder(data: &Tmp) -> Tmp {
+    let docs = Tmp::new("docs");
+    let folder = docs.0.join("MyDocs");
+    std::fs::create_dir_all(folder.join("sub")).unwrap();
+    std::fs::write(folder.join("design.md"), "# 外の設計\n外の設計の本文XX1\n").unwrap();
+    std::fs::write(folder.join("sub/req.md"), "# 外の要件\n外の要件の本文XX2\n").unwrap();
+    mrcr_core::spec_folder::add(&data.0, &folder).unwrap();
+    docs
+}
+
+/// 設計書フォルダの中のファイルの絶対パス（登録した、正規化したフォルダの下）。
+fn ext(docs: &Tmp, rel: &str) -> String {
+    docs.0.join("MyDocs").canonicalize().unwrap().join(rel).display().to_string()
+}
+
+fn only_entry(data: &Tmp) -> serde_json::Value {
+    hooks_json(data)["post_commit"].as_object().unwrap().values().next().unwrap().clone()
+}
+
+#[test]
+fn an_ext_spec_is_saved_as_ext_specs_and_shown_in_the_status() {
+    let (repo, data) = setup_repo();
+    let docs = setup_docs_folder(&data);
+    let (d, r) = (ext(&docs, "design.md"), ext(&docs, "sub/req.md"));
+    // 外の設計書だけで、設計書が要る観点を ON にできる。同じ指定は 1 件
+    let o = mrcr(&repo, &data, &["hook", "enable", "-r", "spec", "--ext-spec", &d, "--ext-spec", &r, "--ext-spec", &format!(" {d} ")]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let entry = only_entry(&data);
+    assert_eq!(entry["ext_specs"], serde_json::json!([d, r]));
+    assert!(entry.get("spec").is_none() && entry.get("specs").is_none());
+    let s = status_json(&repo, &data);
+    assert_eq!(s["ext_specs"], serde_json::json!([d, r]));
+    assert_eq!(s["specs"], serde_json::json!([]));
+    let text = String::from_utf8_lossy(&mrcr(&repo, &data, &["hook", "status"]).stdout).into_owned();
+    assert!(text.contains(&format!("設計書（設計書フォルダ）: {r}")), "{text}");
+    // OFF にしても、外の設計書の指定は残る
+    assert_eq!(mrcr(&repo, &data, &["hook", "disable"]).status.code(), Some(0));
+    let s = status_json(&repo, &data);
+    assert_eq!((s["enabled"].as_bool(), s["ext_specs"].clone()), (Some(false), serde_json::json!([d, r])));
+}
+
+#[test]
+fn run_passes_the_ext_specs_to_the_review_together_with_the_repo_specs() {
+    let (repo, data) = setup_repo();
+    add_specs(&repo);
+    let docs = setup_docs_folder(&data);
+    let o = mrcr(&repo, &data, &["hook", "enable", "-r", "spec", "--spec", "docs/req.md", "--ext-spec", &ext(&docs, "design.md"), "--ext-spec", &ext(&docs, "sub/req.md")]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let o = mrcr(&repo, &data, &["hook", "run", "post-commit", "--mock"]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let records = mrcr_core::store::load_all(&data.0);
+    assert_eq!(records.len(), 1);
+    let names: Vec<&str> = records[0].specs.iter().map(|s| s.display_name.as_str()).collect();
+    assert_eq!(names, ["docs/req.md", "MyDocs/design.md", "MyDocs/sub/req.md"]);
+    let p = &records[0].prompt;
+    assert!(p.contains("要件の本文QQ1") && p.contains("外の設計の本文XX1") && p.contains("外の要件の本文XX2"));
+}
+
+#[test]
+fn repo_specs_and_ext_specs_count_together_against_the_limit_and_a_refusal_writes_nothing() {
+    let (repo, data) = setup_repo();
+    std::fs::create_dir_all(repo.0.join("docs")).unwrap();
+    for i in 1..=4 {
+        std::fs::write(repo.0.join(format!("docs/r{i}.md")), format!("# r{i}\n")).unwrap();
+    }
+    let docs = setup_docs_folder(&data);
+    let (d, r) = (ext(&docs, "design.md"), ext(&docs, "sub/req.md"));
+    let o = mrcr(&repo, &data, &["hook", "enable", "-r", "spec", "--spec", "docs/r1.md", "--spec", "docs/r2.md", "--spec", "docs/r3.md", "--ext-spec", &d, "--ext-spec", &r]);
+    assert_eq!(o.status.code(), Some(0), "ちょうど 5 件は通る: {}", String::from_utf8_lossy(&o.stderr));
+    let before = std::fs::read_to_string(data.0.join("hooks.json")).unwrap();
+    let o = mrcr(&repo, &data, &["hook", "enable", "-r", "spec", "--spec", "docs/r1.md", "--spec", "docs/r2.md", "--spec", "docs/r3.md", "--spec", "docs/r4.md", "--ext-spec", &d, "--ext-spec", &r]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("設計書が多すぎます（6 件）"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(std::fs::read_to_string(data.0.join("hooks.json")).unwrap(), before, "断ったときは、設定を変えない");
+}
+
+#[test]
+fn a_bad_ext_spec_is_refused_with_its_reason_and_nothing_is_written() {
+    let (repo, data) = setup_repo();
+    let docs = setup_docs_folder(&data);
+    std::fs::write(docs.0.join("MyDocs/code.rs"), "x").unwrap();
+    let outside = docs.0.join("outside.md");
+    std::fs::write(&outside, "外").unwrap();
+    let cases: Vec<(String, &str)> = vec![
+        (outside.canonicalize().unwrap().display().to_string(), "登録した設計書フォルダの、どれの中にもない"),
+        (format!("{}/../outside.md", ext(&docs, "")), "登録した設計書フォルダの、どれの中にもない"),
+        ("design.md".to_string(), "絶対パスで指定してください"),
+        (ext(&docs, "missing.md"), "登録した設計書フォルダの、どれの中にもない"),
+        (format!("{}:##x", ext(&docs, "design.md")), "設計書のパスに `:` は使えません"),
+        (ext(&docs, "code.rs"), "設計書は .md または .txt のファイルだけ指定できます"),
+    ];
+    for (bad, why) in &cases {
+        let o = mrcr(&repo, &data, &["hook", "enable", "-r", "spec", "--ext-spec", &ext(&docs, "design.md"), "--ext-spec", bad]);
+        assert_eq!(o.status.code(), Some(2), "{bad}");
+        assert!(String::from_utf8_lossy(&o.stderr).contains(why), "{bad}: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(!data.0.join("hooks.json").exists(), "{bad}: 断ったときは、設定を書かない");
+    }
+}
+
+#[test]
+fn an_ext_spec_without_a_registered_folder_is_refused_but_repo_only_specs_still_work() {
+    let (repo, data) = setup_repo();
+    add_specs(&repo);
+    let o = mrcr(&repo, &data, &["hook", "enable", "-r", "spec", "--ext-spec", "/some/where/design.md"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("設計書フォルダが設定されていません"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!data.0.join("hooks.json").exists());
+    assert_eq!(mrcr(&repo, &data, &["hook", "enable", "-r", "spec", "--spec", "docs/req.md"]).status.code(), Some(0));
+}
+
+#[test]
+fn a_hook_without_ext_specs_keeps_the_old_shape_and_a_broken_folder_setting_does_not_get_in_the_way() {
+    let (repo, data) = setup_repo();
+    add_specs(&repo);
+    // 設計書フォルダの設定が壊れていても、外の設計書を使わないフックは、これまでどおり入る
+    std::fs::write(data.0.join(mrcr_core::spec_folder::FILE), "{ not json").unwrap();
+    assert_eq!(mrcr(&repo, &data, &["hook", "enable", "-r", "spec", "--spec", "docs/req.md", "--spec", "docs/design.md"]).status.code(), Some(0));
+    let entry = only_entry(&data);
+    assert!(entry.get("ext_specs").is_none(), "外の設計書を使わないときは、書き出さない（古い版でも読める）");
+    assert_eq!(entry["specs"], serde_json::json!(["docs/req.md", "docs/design.md"]));
+    // 使うときは、壊れた設定を理由に断る
+    let o = mrcr(&repo, &data, &["hook", "enable", "-r", "spec", "--ext-spec", "/some/where/design.md"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains(mrcr_core::spec_folder::FILE), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+#[test]
+fn when_the_folder_disappears_the_commit_is_not_blocked_and_the_reason_stays_in_hooks_log() {
+    let (repo, data) = setup_repo();
+    let docs = setup_docs_folder(&data);
+    assert_eq!(mrcr(&repo, &data, &["hook", "enable", "-r", "spec", "--ext-spec", &ext(&docs, "design.md")]).status.code(), Some(0));
+    std::fs::remove_dir_all(docs.0.join("MyDocs")).unwrap();
+    let o = mrcr(&repo, &data, &["hook", "run", "post-commit", "--mock"]);
+    assert_eq!(o.status.code(), Some(0), "フックは、失敗してもコミットを止めない（終了コード 0）");
+    let log = wait_for_log(&data);
+    assert!(log.contains("\"ok\":false") || log.contains("\"ok\": false"), "観点の失敗が残る: {log}");
+    assert!(log.contains("設計書フォルダを読めません"), "理由が残る: {log}");
+    assert!(mrcr_core::store::load_all(&data.0).is_empty(), "設計書なしで続けない（レビューの記録を作らない）");
+}
+
+#[test]
+fn when_the_folder_is_unregistered_after_enabling_the_run_fails_for_each_recipe_with_the_reason_and_does_not_block() {
+    let (repo, data) = setup_repo();
+    let docs = setup_docs_folder(&data);
+    assert_eq!(mrcr(&repo, &data, &["hook", "enable", "-r", "spec", "--ext-spec", &ext(&docs, "design.md")]).status.code(), Some(0));
+    mrcr_core::spec_folder::remove(&data.0, &docs.0.join("MyDocs")).unwrap();
+    let o = mrcr(&repo, &data, &["hook", "run", "post-commit", "--mock"]);
+    assert_eq!(o.status.code(), Some(0));
+    let log = wait_for_log(&data);
+    assert!(log.contains("設計書フォルダが設定されていません"), "{log}");
+    assert!(mrcr_core::store::load_all(&data.0).is_empty());
+}
+
+#[test]
+fn with_the_language_set_to_english_the_failure_reason_in_hooks_log_has_no_japanese() {
+    let (repo, data) = setup_repo();
+    let docs = setup_docs_folder(&data);
+    assert_eq!(mrcr(&repo, &data, &["hook", "enable", "-r", "spec", "--ext-spec", &ext(&docs, "design.md")]).status.code(), Some(0));
+    // フックの実行は、言語を、データの置き場の設定（settings.json の language）から決める
+    std::fs::write(data.0.join("settings.json"), r#"{"language":"en"}"#).unwrap();
+    std::fs::remove_dir_all(docs.0.join("MyDocs")).unwrap();
+    let o = mrcr(&repo, &data, &["hook", "run", "post-commit", "--mock"]);
+    assert_eq!(o.status.code(), Some(0), "コミットは止めない");
+    let log = wait_for_log(&data);
+    assert!(log.contains("Cannot read the design folder"), "英語の理由が残る: {log}");
+    // 日本語（ひらがな・カタカナ・漢字）が、ログにも、画面への出力にも混ざらない
+    let has_ja = |s: &str| s.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c));
+    assert!(!has_ja(&log), "hooks.log に日本語が混ざっている: {log}");
+    let shown = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(!has_ja(&shown), "出力に日本語が混ざっている: {shown}");
+}

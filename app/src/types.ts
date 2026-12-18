@@ -175,8 +175,23 @@ export interface SectionMeta {
   line_start: number;
 }
 
+/** 登録した設計書フォルダ 1 つの状態（バックエンドの `SpecFolderInfo`）。登録は全体で最大 3 個 */
+export interface SpecFolderInfo {
+  /** 登録したフォルダ（絶対パス） */
+  folder: string;
+  /** フォルダを読めないときの理由（文）。あれば、ここから設計書は選べない */
+  error: string | null;
+}
+
+/** 登録した設計書フォルダの一覧。設定の読み込みに失敗したときは、空にせず、理由を `error` に入れる */
+export interface SpecFolderList {
+  folders: SpecFolderInfo[];
+  error: string | null;
+}
+
 export interface SpecParam {
-  source_type: 'file' | 'paste';
+  /** file: リポジトリ内 ／ folder: 設計書フォルダ（リポジトリの外） ／ paste: 貼り付け */
+  source_type: 'file' | 'folder' | 'paste';
   file_path?: string | null;
   section?: string | null;
   paste_text?: string | null;
@@ -575,6 +590,8 @@ export interface HookStatus {
   spec: string | null;
   /** 設計書の全部（指定した順）。無ければ空 */
   specs: string[];
+  /** 設計書フォルダ（リポジトリの外）の中の設計書（設計書フォルダからの相対パス。指定した順）。無ければ空 */
+  ext_specs: string[];
   installed: boolean;
   /** いま見つかる mrcr（CLI）。無ければ null */
   cli: string | null;

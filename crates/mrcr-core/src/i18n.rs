@@ -389,6 +389,15 @@ pub struct SpecTexts {
     pub stdin_once: &'static str,
     pub stdin_read: &'static str,
     pub stdin_name: &'static str,
+    pub folder_not_relative: &'static str,
+    pub folder_parent_dir: &'static str,
+    pub resolve_folder: &'static str,
+    pub folder_symlink_outside: &'static str,
+    pub folder_linked_dir: &'static str,
+    pub folder_picked_outside: &'static str,
+    pub ext_not_absolute: &'static str,
+    pub folder_not_set: &'static str,
+    pub ext_spec_failed: &'static str,
 }
 
 /// API キーの保管（GUI の `keychain.rs`）の失敗。
@@ -519,6 +528,7 @@ pub struct HookTexts {
     pub st_repo: &'static str,
     pub st_setting: &'static str,
     pub st_spec: &'static str,
+    pub st_ext_spec: &'static str,
     pub st_hook: &'static str,
     pub hook_in: &'static str,
     pub hook_out: &'static str,
@@ -565,6 +575,20 @@ pub struct HookTexts {
     pub step_fail_say: &'static str,
     pub lost_notes: &'static str,
     pub end_say: &'static str,
+}
+
+/// リポジトリごとの設計書フォルダの設定の失敗（`spec_folder.rs` の `SpecFolderError`）の文。
+pub struct SpecFolderTexts {
+    pub read_store: &'static str,
+    pub bad_store: &'static str,
+    pub mkdir_data: &'static str,
+    pub serialize_store: &'static str,
+    pub write_store: &'static str,
+    pub replace_store: &'static str,
+    pub canon: &'static str,
+    pub not_directory: &'static str,
+    pub lock: &'static str,
+    pub too_many: &'static str,
 }
 
 /// Git フックの設定・インストールの失敗（`hooks.rs` の `HookError`）の文。
@@ -677,6 +701,9 @@ pub struct AppTexts {
     pub file_changed: &'static str,
     pub conventions_changed: &'static str,
     pub spec_ext: &'static str,
+    pub spec_folder_dialog: &'static str,
+    pub spec_folder_files_dialog: &'static str,
+    pub spec_folder_files_filter: &'static str,
     pub file_read_failed: &'static str,
     pub spec_path_missing: &'static str,
     pub spec_read_failed: &'static str,
@@ -1005,6 +1032,7 @@ pub struct Texts {
     pub trust: TrustTexts,
     pub tcmd: TrustCmdTexts,
     pub hook_err: HookErrTexts,
+    pub spec_folder: SpecFolderTexts,
     pub cli: CliTexts,
 }
 
@@ -1684,6 +1712,18 @@ pub static TEXTS_JA: Texts = Texts {
         ("方法", 16.0),
         ("そのときの HEAD", 16.0),
     ],
+    spec_folder: SpecFolderTexts {
+        read_store: "設計書フォルダの設定を読めません（{path}）: {cause}",
+        bad_store: "設計書フォルダの設定 {path} が正しくありません: {cause}",
+        mkdir_data: "データの置き場を作れません（{path}）: {cause}",
+        serialize_store: "設計書フォルダの設定を書き出せません: {cause}",
+        write_store: "設計書フォルダの設定を書けません（{path}）: {cause}",
+        replace_store: "設計書フォルダの設定を置き換えられません（{path}）: {cause}",
+        canon: "設計書フォルダを確かめられません（{path}）: {cause}",
+        not_directory: "設計書フォルダがフォルダではありません（{path}）",
+        too_many: "設計書フォルダは、{max} 個まで登録できます。どれかの登録を外してから、足してください",
+        lock: "設計書フォルダの設定のロックを取れません（{path}）: {cause}",
+    },
     hook_err: HookErrTexts {
         read_config: "フックの設定を読めません（{path}）: {cause}",
         bad_config: "フックの設定 {path} が正しくありません: {cause}",
@@ -1825,6 +1865,15 @@ pub static TEXTS_JA: Texts = Texts {
         stdin_once: "標準入力（--spec -）は 1 回までです",
         stdin_read: "標準入力からの読み込みに失敗しました: {cause}",
         stdin_name: "標準入力の要件（{count}文字）",
+        folder_not_relative: "設計書フォルダからの相対パスを指定してください",
+        folder_parent_dir: "設計書フォルダの外を指すパス（..）は指定できません",
+        resolve_folder: "設計書フォルダを読めません: {cause}",
+        folder_symlink_outside: "設計書フォルダの外へのシンボリックリンクは指定できません",
+        folder_linked_dir: "設計書フォルダの中のフォルダへのシンボリックリンクを経由するパスは指定できません",
+        folder_picked_outside: "登録した設計書フォルダの、どれの中にもないファイルです: {path}",
+        ext_not_absolute: "設計書フォルダの設計書は、絶対パスで指定してください: {path}",
+        folder_not_set: "設計書フォルダが設定されていません（アプリの設定の「リポジトリ」で、最大 3 個まで登録します）",
+        ext_spec_failed: "--ext-spec の {n} 番目（{arg}）を読めません: {cause}",
     },
     keychain: KeychainTexts {
         empty: "キーが空です",
@@ -1933,6 +1982,7 @@ pub static TEXTS_JA: Texts = Texts {
         st_repo: "リポジトリ: {repo}",
         st_setting: "設定: {state}（観点: {recipes}）",
         st_spec: "設計書: {sp}",
+        st_ext_spec: "設計書（設計書フォルダ）: {sp}",
         st_hook: "フック: {state}",
         hook_in: "入っている",
         hook_out: "入っていない",
@@ -2014,9 +2064,9 @@ pub static TEXTS_JA: Texts = Texts {
         err_recipe: "エラー (観点: {id}): {e}",
         no_recipes: "エラー: 実行する観点が指定されていません。",
         uncovered: "警告: 今回の観点のうち [{list}] は前回未実施のため、前回のコミット以前の差分が含まれていない可能性があります。",
-        spec_both: "エラー: --spec と --spec-text は同時に指定できません。どちらか一方にしてください。",
+        spec_both: "エラー: --spec・--ext-spec と --spec-text は同時に指定できません。どちらか一方にしてください。",
         pasted: "貼り付けた要件（{count}文字）",
-        need_spec: "エラー (観点: {id}): この観点には設計書（基準の文書）が必要です。--spec <PATH> または --spec-text <TEXT> を指定してください。",
+        need_spec: "エラー (観点: {id}): この観点には設計書（基準の文書）が必要です。--spec <PATH>・--ext-spec <PATH> または --spec-text <TEXT> を指定してください。",
         llm_failed: "エラー (観点: {id}): LLM の呼び出しに失敗しました: {e}",
         model_note: "モデル: {model}",
         save_failed: "警告: SQLite への履歴保存に失敗しました: {cause}",
@@ -2046,6 +2096,9 @@ pub static TEXTS_JA: Texts = Texts {
         file_changed: "画面に出した内容から、ファイルが変わりました。もう一度、内容を確かめてください",
         conventions_changed: "画面に出した内容から、規約ファイルが変わりました。もう一度、内容を確かめてください",
         spec_ext: "基準の文書は .md または .txt のみ対応しています",
+        spec_folder_dialog: "設計書フォルダを選択",
+        spec_folder_files_dialog: "設計書フォルダから設計書を選択",
+        spec_folder_files_filter: "設計書（.md / .markdown / .txt）",
         file_read_failed: "ファイルを読み込めません: {path}: {e}",
         spec_path_missing: "基準のファイルパスが指定されていません",
         spec_read_failed: "基準文書を読み込めません: {path}: {e}",
@@ -2418,6 +2471,18 @@ pub static TEXTS_EN: Texts = Texts {
         ("Method", 16.0),
         ("HEAD at time", 16.0),
     ],
+    spec_folder: SpecFolderTexts {
+        read_store: "Cannot read the design folder settings ({path}): {cause}",
+        bad_store: "The design folder settings {path} are invalid: {cause}",
+        mkdir_data: "Cannot create the data folder ({path}): {cause}",
+        serialize_store: "Cannot write out the design folder settings: {cause}",
+        write_store: "Cannot write the design folder settings ({path}): {cause}",
+        replace_store: "Cannot replace the design folder settings ({path}): {cause}",
+        canon: "Cannot check the design folder ({path}): {cause}",
+        not_directory: "The design folder is not a folder ({path})",
+        too_many: "You can register up to {max} design folders. Remove one first, then add this one",
+        lock: "Cannot lock the design folder settings ({path}): {cause}",
+    },
     hook_err: HookErrTexts {
         read_config: "Cannot read the hook settings ({path}): {cause}",
         bad_config: "The hook settings {path} are invalid: {cause}",
@@ -2559,6 +2624,15 @@ pub static TEXTS_EN: Texts = Texts {
         stdin_once: "Standard input (--spec -) can be used only once",
         stdin_read: "Failed to read from standard input: {cause}",
         stdin_name: "Requirements from standard input ({count} characters)",
+        folder_not_relative: "Specify a path relative to the design folder",
+        folder_parent_dir: "A path that points outside the design folder (..) cannot be specified",
+        resolve_folder: "Cannot read the design folder: {cause}",
+        folder_symlink_outside: "A symbolic link to outside the design folder cannot be specified",
+        folder_linked_dir: "A path through a symbolic link to a folder cannot be specified",
+        folder_picked_outside: "The file is not inside any registered design folder: {path}",
+        ext_not_absolute: "Specify design-folder documents by absolute path: {path}",
+        folder_not_set: "No design folder is set (register up to 3 in the app: Settings → Repositories)",
+        ext_spec_failed: "Cannot read --ext-spec #{n} ({arg}): {cause}",
     },
     keychain: KeychainTexts {
         empty: "The key is empty",
@@ -2667,6 +2741,7 @@ pub static TEXTS_EN: Texts = Texts {
         st_repo: "Repository: {repo}",
         st_setting: "Setting: {state} (aspects: {recipes})",
         st_spec: "Design document: {sp}",
+        st_ext_spec: "Design document (design folder): {sp}",
         st_hook: "Hook: {state}",
         hook_in: "installed",
         hook_out: "not installed",
@@ -2748,9 +2823,9 @@ pub static TEXTS_EN: Texts = Texts {
         err_recipe: "Error (aspect: {id}): {e}",
         no_recipes: "Error: no aspects to run were specified.",
         uncovered: "Warning: of this run's aspects, [{list}] were not run last time, so the diff may not include changes before the previous commit.",
-        spec_both: "Error: --spec and --spec-text cannot be specified together. Use only one of them.",
+        spec_both: "Error: --spec / --ext-spec and --spec-text cannot be specified together. Use only one of them.",
         pasted: "Pasted requirements ({count} characters)",
-        need_spec: "Error (aspect: {id}): this aspect needs a design document (a reference document). Specify --spec <PATH> or --spec-text <TEXT>.",
+        need_spec: "Error (aspect: {id}): this aspect needs a design document (a reference document). Specify --spec <PATH>, --ext-spec <PATH> or --spec-text <TEXT>.",
         llm_failed: "Error (aspect: {id}): the LLM call failed: {e}",
         model_note: "Model: {model}",
         save_failed: "Warning: failed to save the history to SQLite: {cause}",
@@ -2780,6 +2855,9 @@ pub static TEXTS_EN: Texts = Texts {
         file_changed: "The file has changed since it was shown. Please check the contents again",
         conventions_changed: "The conventions file has changed since it was shown. Please check the contents again",
         spec_ext: "Only .md or .txt files are supported as reference documents",
+        spec_folder_dialog: "Choose the design folder",
+        spec_folder_files_dialog: "Choose design documents from the design folder",
+        spec_folder_files_filter: "Design documents (.md / .markdown / .txt)",
         file_read_failed: "Cannot read the file: {path}: {e}",
         spec_path_missing: "The reference file path is missing",
         spec_read_failed: "Cannot read the reference document: {path}: {e}",
@@ -3043,6 +3121,9 @@ mod builtin_recipe_tests {
             ("file_changed", ja.file_changed, en.file_changed),
             ("conventions_changed", ja.conventions_changed, en.conventions_changed),
             ("spec_ext", ja.spec_ext, en.spec_ext),
+            ("spec_folder_dialog", ja.spec_folder_dialog, en.spec_folder_dialog),
+            ("spec_folder_files_dialog", ja.spec_folder_files_dialog, en.spec_folder_files_dialog),
+            ("spec_folder_files_filter", ja.spec_folder_files_filter, en.spec_folder_files_filter),
             ("file_read_failed", ja.file_read_failed, en.file_read_failed),
             ("spec_path_missing", ja.spec_path_missing, en.spec_path_missing),
             ("spec_read_failed", ja.spec_read_failed, en.spec_read_failed),
@@ -3077,7 +3158,7 @@ mod builtin_recipe_tests {
             ("update_install_failed", ja.update_install_failed, en.update_install_failed),
             ("menu_lang_failed", ja.menu_lang_failed, en.menu_lang_failed),
         ];
-        assert_eq!(all.len(), 53);
+        assert_eq!(all.len(), 56);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
@@ -3150,6 +3231,7 @@ mod builtin_recipe_tests {
             ("st_repo", ja.st_repo, en.st_repo),
             ("st_setting", ja.st_setting, en.st_setting),
             ("st_spec", ja.st_spec, en.st_spec),
+            ("st_ext_spec", ja.st_ext_spec, en.st_ext_spec),
             ("st_hook", ja.st_hook, en.st_hook),
             ("hook_in", ja.hook_in, en.hook_in),
             ("hook_out", ja.hook_out, en.hook_out),
@@ -3196,7 +3278,7 @@ mod builtin_recipe_tests {
             ("lost_notes", ja.lost_notes, en.lost_notes),
             ("end_say", ja.end_say, en.end_say),
         ];
-        assert_eq!(all.len(), 48);
+        assert_eq!(all.len(), 49);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             if name == "end_say" {
@@ -3224,6 +3306,29 @@ mod builtin_recipe_tests {
         }
         let _ = std::fs::remove_dir_all(&d);
         assert_eq!(Lang::from_settings_dir(&d.join("none")), Lang::from_settings_dir(&d.join("none2")));
+    }
+
+    #[test]
+    fn spec_folder_texts_english_has_no_japanese_and_the_same_placeholders_as_japanese() {
+        let (ja, en) = (&Lang::Ja.texts().spec_folder, &Lang::En.texts().spec_folder);
+        let all: Vec<(&str, &str, &str)> = vec![
+            ("read_store", ja.read_store, en.read_store),
+            ("bad_store", ja.bad_store, en.bad_store),
+            ("mkdir_data", ja.mkdir_data, en.mkdir_data),
+            ("serialize_store", ja.serialize_store, en.serialize_store),
+            ("write_store", ja.write_store, en.write_store),
+            ("replace_store", ja.replace_store, en.replace_store),
+            ("canon", ja.canon, en.canon),
+            ("not_directory", ja.not_directory, en.not_directory),
+            ("lock", ja.lock, en.lock),
+            ("too_many", ja.too_many, en.too_many),
+        ];
+        assert_eq!(all.len(), 10);
+        for (name, j, e) in all {
+            assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
+            assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");
+            assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
+        }
     }
 
     #[test]
@@ -3433,8 +3538,17 @@ mod builtin_recipe_tests {
             ("stdin_once", ja.stdin_once, en.stdin_once),
             ("stdin_read", ja.stdin_read, en.stdin_read),
             ("stdin_name", ja.stdin_name, en.stdin_name),
+            ("folder_not_relative", ja.folder_not_relative, en.folder_not_relative),
+            ("folder_parent_dir", ja.folder_parent_dir, en.folder_parent_dir),
+            ("resolve_folder", ja.resolve_folder, en.resolve_folder),
+            ("folder_symlink_outside", ja.folder_symlink_outside, en.folder_symlink_outside),
+            ("folder_linked_dir", ja.folder_linked_dir, en.folder_linked_dir),
+            ("folder_picked_outside", ja.folder_picked_outside, en.folder_picked_outside),
+            ("ext_not_absolute", ja.ext_not_absolute, en.ext_not_absolute),
+            ("folder_not_set", ja.folder_not_set, en.folder_not_set),
+            ("ext_spec_failed", ja.ext_spec_failed, en.ext_spec_failed),
         ];
-        assert_eq!(all.len(), 17);
+        assert_eq!(all.len(), 26);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");

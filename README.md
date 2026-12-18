@@ -132,6 +132,10 @@ mrcr review --commit <hash>
 mrcr review docs/spec.md
 mrcr review docs/spec.md -r doc-core,doc-claims
 
+# Cross-check against design documents kept outside the repository: register the folder in the Mac app
+# (Settings → Repositories, up to 3 folders), then pass absolute paths. Only files inside a registered folder are read
+mrcr review --ext-spec /Users/me/docs/design.md --ext-spec "/Users/me/docs/design.md:##Auth"
+
 # List available review angles
 mrcr recipes
 
@@ -158,7 +162,7 @@ mrcr hook disable                 # remove the hook (recipe settings are kept)
 
 - **What it does**: after each `git commit` in that repository, a `post-commit` hook reviews **only that commit** (`mrcr review --commit <hash>`) in the background, one recipe at a time. If one recipe fails, the others still run. Results go into the normal review history, so you can triage them in the Mac app. The hook **never blocks** the commit. To stop on severity, run `mrcr review --fail-on high` from your own `pre-push` hook or CI.
 - **Existing hooks are kept**: only a clearly marked block is added to (or removed from) `.git/hooks/post-commit`. Repositories whose `core.hooksPath` points outside `.git` (e.g. husky) are refused instead of being modified.
-- **Recipes that need a spec document** (such as `spec`) require a spec file inside the repository (`.md` / `.txt`, relative path): set it in the Git Hook tab or with `mrcr hook enable -r spec --spec docs/spec.md`.
+- **Recipes that need a spec document** (such as `spec`) require a spec file: one inside the repository (`.md` / `.txt`, relative path), or one inside a **design folder outside the repository** that you registered in the Mac app (absolute path; up to 3 folders, shared by all repositories). Set it in the Git Hook tab or with `mrcr hook enable -r spec --spec docs/spec.md` / `mrcr hook enable -r spec --ext-spec /Users/me/docs/design.md`. Together they are limited to 5 files. Note: once a hook that uses an external design document is saved, older versions of `mrcr` cannot read the hook settings file (`hooks.json`) at all.
 - **Settings are stored in the app data directory** (`hooks.json`, and the run log `hooks.log`), not in the repository, so a cloned repository can never change what runs on your commits.
 
 **Requirements and limits**
@@ -429,6 +433,7 @@ You can pass standard CLI arguments directly after slash commands:
 - `-b, --base <commit>`: Base commit to diff against (e.g. `/mrcr -b main`)
 - `--commit [rev]`: Review only a single commit (commit hash or `HEAD`. e.g. `/mrcr --commit a1b2c3d`)
 - `--spec <path[:section]>`: Cross-check diff against a spec document (e.g. `/mrcr --spec docs/spec.md:##Auth`)
+- `--ext-spec <absolute path[:section]>`: Cross-check against a design document inside a design folder registered in the Mac app, outside the repository (e.g. `/mrcr --ext-spec /Users/me/docs/design.md`)
 - `-f, --format <md|json>`: Output format (e.g. `/mrcr -f json`)
 - `-l, --lang <ja|en>`: Output language (e.g. `/mrcr -l en`)
 - `[file]`: Directly review an entire Markdown/text document instead of a git diff (e.g. `/mrcr docs/design.md`)

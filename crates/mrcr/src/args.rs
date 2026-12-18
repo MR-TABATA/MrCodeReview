@@ -136,6 +136,10 @@ pub enum HookAction {
         /// 設計書が要る観点（`spec` など）に渡す設計書。リポジトリ内の相対パス（.md / .txt）。複数回指定できる（最大 5 件）
         #[arg(long, value_name = "PATH")]
         spec: Vec<String>,
+
+        /// 設計書フォルダ（リポジトリの外）の中の設計書。絶対パス（.md / .markdown / .txt）。複数回指定できる（`--spec` と合わせて最大 5 件）。読めるのは、画面の設定で登録した設計書フォルダ（全体で最大 3 個）の中のファイルだけ。先に画面で登録しておく
+        #[arg(long, value_name = "PATH")]
+        ext_spec: Vec<String>,
     },
     /// フックを外して、OFF にする（観点の設定は残す）
     Disable {
@@ -306,6 +310,10 @@ pub struct ReviewArgs {
     /// 設計書・仕様書のファイルパス（例: docs/spec.md または docs/spec.md:##認証仕様）。複数回指定できる（最大 5 件・合計 30,000 文字）。`-` は標準入力（1 回まで）
     #[arg(long, value_name = "PATH[:SECTION]")]
     pub spec: Vec<String>,
+
+    /// 設計書フォルダ（リポジトリの外）の中の設計書。絶対パス（例: /Users/me/docs/design.md または /Users/me/docs/design.md:##認証）。複数回指定できる（`--spec` と合わせて最大 5 件・合計 30,000 文字）。読めるのは、画面の設定で登録した設計書フォルダ（全体で最大 3 個）の中のファイルだけ
+    #[arg(long, value_name = "ABS_PATH[:SECTION]")]
+    pub ext_spec: Vec<String>,
 
     /// 設計書・要件のテキスト直接入力（貼り付け・標準入力相当）
     #[arg(long, value_name = "TEXT")]

@@ -1,5 +1,5 @@
 import type { Messages } from './locales';
-import type { SectionMeta, SpecParam } from './types';
+import type { SectionMeta, SpecFolderInfo, SpecFolderList, SpecParam } from './types';
 
 /** 貼り付けた文書、または 1 つのファイル（の節）の文字数の上限。合計の上限は、実行のときにバックエンドが確かめる */
 export const MAX_SPEC_CHARS = 30_000;
@@ -10,14 +10,39 @@ export interface SpecViewOptions {
   messages: Messages;
   onChange?: (params: SpecParam[], valid: boolean) => void;
   onFileSelect?: (filePath: string) => Promise<SectionMeta[]>;
-  onPickFile?: () => Promise<string | null>;
+  /** リポジトリ内の設計書を、ファイル選択のダイアログで（複数）選ぶ。やめたら null */
+  onPickFile?: () => Promise<string[] | null>;
+  /** 登録した設計書フォルダ（設定の「リポジトリ」で登録。全体で最大 3 個）を開いたダイアログで、設計書を（複数）選ぶ。絶対パスを返す。やめたら null */
+  onPickFolderFiles?: (folder: string) => Promise<string[] | null>;
+  /** 設計書フォルダの中の 1 ファイル（絶対パス）の、見出し（節）の一覧 */
+  onFolderFileSelect?: (filePath: string) => Promise<SectionMeta[]>;
 }
+
+/** どこの設計書か: リポジトリの中（file）か、設計書フォルダ（リポジトリの外。folder）か */
+type SpecOrigin = 'file' | 'folder';
 
 /** 指定した設計書ファイル 1 件。節は、ファイルごとに選ぶ */
 interface SpecItem {
+  origin: SpecOrigin;
   path: string;
   section: string;
   sections: SectionMeta[];
+}
+
+/** パスの末尾の区切り（`/`・`\`）を取る（Windows のパスも扱う） */
+function trimTrailingSeparators(p: string): string {
+  return p.replace(/[\\/]+$/, '');
+}
+
+/** フォルダの名前（最後の要素）。取れないとき（`/` だけ）は、パスそのまま */
+function baseName(p: string): string {
+  return trimTrailingSeparators(p).split(/[\\/]/).pop() || p;
+}
+
+/** `path` が、フォルダ `folder` の中か。区切りは `/` と `\` の両方。名前が前方一致するだけの別のフォルダ（`MyDocs-secret`）は、中ではない */
+function insideFolder(folder: string, path: string): boolean {
+  const root = trimTrailingSeparators(folder);
+  return path.length > root.length && path.startsWith(root) && (path[root.length] === '/' || path[root.length] === '\\');
 }
 
 export class SpecView {
@@ -25,7 +50,9 @@ export class SpecView {
   private messages: Messages;
   private readonly onChange?: (params: SpecParam[], valid: boolean) => void;
   private readonly onFileSelect?: (filePath: string) => Promise<SectionMeta[]>;
-  private readonly onPickFile?: () => Promise<string | null>;
+  private readonly onPickFile?: () => Promise<string[] | null>;
+  private readonly onPickFolderFiles?: (folder: string) => Promise<string[] | null>;
+  private readonly onFolderFileSelect?: (filePath: string) => Promise<SectionMeta[]>;
 
   private enabled: boolean = false;
   private disabled: boolean = false;
@@ -33,6 +60,11 @@ export class SpecView {
   private files: string[] = [];
   private items: SpecItem[] = [];
   private pasteText: string = '';
+  private folders: SpecFolderInfo[] = [];
+  /** 登録の一覧を読めなかった理由（読めたら null） */
+  private foldersError: string | null = null;
+  /** 設計書フォルダの操作の失敗（選べない・解除できない）。次の操作か、一覧の更新で消す */
+  private folderMessage: string = '';
 
   private readonly toggleCheckbox: HTMLInputElement;
   private readonly cardTitle: HTMLElement;
@@ -48,6 +80,9 @@ export class SpecView {
   private readonly fileDatalist: HTMLDataListElement;
   private readonly fileList: HTMLElement;
   private readonly fileCount: HTMLElement;
+  private readonly folderLabel: HTMLElement;
+  private readonly folderButtons: HTMLElement;
+  private readonly folderNote: HTMLElement;
   private readonly textarea: HTMLTextAreaElement;
   private readonly charCounter: HTMLElement;
   /** 上限に達したときの知らせを出しているか（次の変更で消す） */
@@ -58,6 +93,8 @@ export class SpecView {
     this.onChange = options.onChange;
     this.onFileSelect = options.onFileSelect;
     this.onPickFile = options.onPickFile;
+    this.onPickFolderFiles = options.onPickFolderFiles;
+    this.onFolderFileSelect = options.onFolderFileSelect;
 
     this.root = document.createElement('div');
     this.root.className = 'spec-view-root';
@@ -127,9 +164,7 @@ export class SpecView {
     this.pickFileBtn.addEventListener('click', async () => {
       if (this.onPickFile) {
         const picked = await this.onPickFile();
-        if (picked) {
-          await this.addFile(picked);
-        }
+        if (picked) await this.addPicked(picked, 'file');
       }
     });
 
@@ -164,6 +199,20 @@ export class SpecView {
     addRow.appendChild(this.fileDatalist);
     addRow.appendChild(clearFileBtn);
     this.filePanel.appendChild(addRow);
+
+    // 設計書フォルダ（リポジトリの外）: 登録したフォルダごとの、追加ボタン（ダイアログで複数選ぶ）。登録・解除は、設定の「リポジトリ」
+    const folderRow = document.createElement('div');
+    folderRow.className = 'spec-folder-row';
+    this.folderLabel = document.createElement('span');
+    this.folderLabel.className = 'spec-folder-label';
+    this.folderButtons = document.createElement('span');
+    this.folderButtons.className = 'spec-folder-buttons';
+    folderRow.appendChild(this.folderLabel);
+    folderRow.appendChild(this.folderButtons);
+    this.filePanel.appendChild(folderRow);
+    this.folderNote = document.createElement('div');
+    this.folderNote.className = 'spec-folder-note';
+    this.filePanel.appendChild(this.folderNote);
 
     this.fileList = document.createElement('div');
     this.fileList.className = 'spec-file-list';
@@ -219,6 +268,7 @@ export class SpecView {
 
     this.renderFileOptions();
     this.renderItems();
+    this.renderFolder();
     this.updateCharCounter();
   }
 
@@ -237,7 +287,7 @@ export class SpecView {
   public setFiles(files: string[]): void {
     this.files = [...files];
     this.renderFileOptions();
-    const kept = this.items.filter((it) => this.files.includes(it.path));
+    const kept = this.items.filter((it) => it.origin === 'folder' || this.files.includes(it.path));
     if (kept.length !== this.items.length) {
       this.items = kept;
       this.renderItems();
@@ -268,7 +318,7 @@ export class SpecView {
     }
     if (this.mode === 'file') {
       return this.items.map((it) => ({
-        source_type: 'file' as const,
+        source_type: it.origin,
         file_path: it.path,
         section: it.section || null,
       }));
@@ -289,12 +339,12 @@ export class SpecView {
   }
 
   /** ファイルを 1 件、一覧に足す。同じファイル（節を選ぶ前のもの）が既にあるときと、上限のときは、足さない */
-  public async addFile(filePath: string): Promise<void> {
+  public async addFile(filePath: string, origin: SpecOrigin = 'file'): Promise<void> {
     const path = filePath.trim();
     if (!path) {
       return;
     }
-    if (this.items.some((it) => it.path === path && !it.section)) {
+    if (this.items.some((it) => it.origin === origin && it.path === path && !it.section)) {
       return;
     }
     if (this.items.length >= MAX_SPEC_FILES) {
@@ -303,16 +353,22 @@ export class SpecView {
       return;
     }
     this.limitNotice = false;
-    const item: SpecItem = { path, section: '', sections: [] };
+    const item: SpecItem = { origin, path, section: '', sections: [] };
     this.items.push(item);
     this.renderItems();
     this.notifyChange();
-    if (this.onFileSelect) {
+    const loadSections = origin === 'folder' ? this.onFolderFileSelect : this.onFileSelect;
+    if (loadSections) {
       try {
-        item.sections = (await this.onFileSelect(path)) ?? [];
+        const loaded = (await loadSections(path)) ?? [];
+        if (this.items.includes(item)) item.sections = loaded;
       } catch (e) {
         console.error('Failed to load sections for spec file', e);
-        item.sections = [];
+        // 読んでいるあいだに外されていたら、何も知らせない。残っていれば、節を選べない理由を、利用者に見せる
+        if (origin === 'folder' && this.items.includes(item)) {
+          this.folderMessage = this.messages.specView.folderSectionsFailed(path, String(e));
+          this.renderFolder();
+        }
       }
       // 読んでいるあいだに、外されていたら、何もしない
       if (this.items.includes(item)) {
@@ -358,6 +414,7 @@ export class SpecView {
     this.clearFileBtn.disabled = disabled;
     this.textarea.disabled = disabled;
     this.renderItems();
+    this.renderFolder();
   }
 
   public clear(): void {
@@ -383,7 +440,69 @@ export class SpecView {
     this.clearPasteBtn.title = this.messages.specView.clearInputTitle;
     this.renderFileOptions();
     this.renderItems();
+    this.renderFolder();
     this.updateCharCounter();
+  }
+
+  /** 登録した設計書フォルダの一覧を、画面に反映する。登録から外れたフォルダの設計書は、指定から外す（一覧を読めなかったときは、外さない） */
+  public setFolders(list: SpecFolderList): void {
+    this.folders = list.folders.map((f) => ({ ...f }));
+    this.foldersError = list.error;
+    this.folderMessage = '';
+    let removed = false;
+    if (list.error === null) {
+      const kept = this.items.filter((it) => it.origin !== 'folder' || this.folderOf(it.path) !== null);
+      removed = kept.length !== this.items.length;
+      this.items = kept;
+    }
+    // フォルダが読めないとき（error）は、指定を外さず、そのまま残す。実行のときに、理由つきで断られる
+    if (removed) this.limitNotice = false;
+    this.renderItems();
+    this.renderFolder();
+    // 指定が変わったときだけ知らせる（変わらないのに知らせると、呼び出し側が描き直して、読み込みが重なる）
+    if (removed) this.notifyChange();
+  }
+
+  /** 設計書フォルダの設計書（絶対パス）が入っている、登録したフォルダ（無ければ null） */
+  private folderOf(path: string): SpecFolderInfo | null {
+    return this.folders.find((f) => insideFolder(f.folder, path)) ?? null;
+  }
+
+  /** 一覧に出す名前: 設計書フォルダの設計書は「フォルダ名/中のパス」、リポジトリ内は、そのまま */
+  private itemLabel(it: SpecItem): string {
+    if (it.origin !== 'folder') return it.path;
+    const f = this.folderOf(it.path);
+    if (!f) return it.path;
+    const root = trimTrailingSeparators(f.folder);
+    return `${baseName(f.folder)}${it.path.slice(root.length)}`;
+  }
+
+  /** ファイル選択のダイアログ（設計書フォルダを開く）で選んだ設計書を、まとめて足す（上限まで。入りきらない分は、知らせる） */
+  private async pickFolderFiles(folder: string): Promise<void> {
+    if (!this.onPickFolderFiles) return;
+    let picked: string[] | null;
+    try {
+      picked = await this.onPickFolderFiles(folder);
+    } catch (e) {
+      this.folderMessage = String(e);
+      this.renderFolder();
+      return;
+    }
+    if (!picked) return;
+    await this.addPicked(picked, 'folder');
+  }
+
+  /** ダイアログで選んだ設計書を、まとめて足す（重複・指定済みは除く。上限まで。入りきらない分は、知らせる） */
+  private async addPicked(picked: string[], origin: SpecOrigin): Promise<void> {
+    const has = (p: string) => this.items.some((it) => it.origin === origin && it.path === p.trim() && !it.section);
+    const wanted = picked.filter((p, i) => picked.indexOf(p) === i && !has(p));
+    // 選び終わった時点の残り枠で数える（ダイアログを開いているあいだに、ほかの設計書が増えていても、超えない）
+    const paths = wanted.slice(0, Math.max(0, MAX_SPEC_FILES - this.items.length));
+    this.folderMessage = paths.length < wanted.length
+      ? this.messages.specView.folderAddTruncated(paths.length, wanted.length, MAX_SPEC_FILES)
+      : '';
+    this.renderFolder();
+    await Promise.all(paths.map((p) => this.addFile(p, origin)));
   }
 
   private updateVisibility(): void {
@@ -409,9 +528,16 @@ export class SpecView {
 
       const name = document.createElement('span');
       name.className = 'spec-file-item-name';
-      name.textContent = it.path;
+      name.textContent = this.itemLabel(it);
       name.title = it.path;
       row.appendChild(name);
+
+      if (it.origin === 'folder') {
+        const badge = document.createElement('span');
+        badge.className = 'spec-file-origin';
+        badge.textContent = this.messages.specView.folderBadge;
+        row.appendChild(badge);
+      }
 
       if (it.sections.length > 0) {
         const select = document.createElement('select');
@@ -443,6 +569,36 @@ export class SpecView {
       this.fileList.appendChild(row);
     });
     this.renderCount();
+  }
+
+  /** 設計書フォルダの行（登録したフォルダごとのボタン）と、知らせを描き直す */
+  private renderFolder(): void {
+    const m = this.messages.specView;
+    this.folderLabel.textContent = `${m.folderLabel}:`;
+    this.folderButtons.innerHTML = '';
+    for (const f of this.folders) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'spec-file-btn spec-folder-add-btn';
+      btn.textContent = m.folderAdd(baseName(f.folder));
+      btn.title = `${f.folder}\n${m.folderAddTitle}`;
+      btn.disabled = this.disabled || f.error !== null || !this.onPickFolderFiles;
+      btn.addEventListener('click', () => void this.pickFolderFiles(f.folder));
+      this.folderButtons.appendChild(btn);
+    }
+
+    this.folderNote.innerHTML = '';
+    const notes: string[] = [];
+    if (this.folderMessage) notes.push(this.folderMessage);
+    if (this.foldersError) notes.push(this.foldersError);
+    for (const f of this.folders) if (f.error) notes.push(`${f.folder}: ${f.error}`);
+    if (this.folders.length === 0 && this.foldersError === null) notes.push(m.folderNotSetHint);
+    for (const n of notes) {
+      const line = document.createElement('div');
+      line.textContent = n;
+      this.folderNote.appendChild(line);
+    }
+    this.folderNote.style.display = notes.length > 0 ? '' : 'none';
   }
 
   private renderCount(): void {

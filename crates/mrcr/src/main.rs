@@ -339,6 +339,13 @@ fn resolve_target_repo(data_dir: &Path, raw_repo: &Path, lang: &str) -> Result<P
     ))
 }
 
+/// `--ext-spec`（絶対パス）を読む。読めるのは、登録した設計書フォルダ（全体で最大 3 個。画面の設定で登録する）の中のファイルだけ。
+/// 失敗は、文にして返す（呼び出し側が、終了コード 2 で出す）。
+fn load_ext_specs(data_dir: &Path, args: &[String], lang: Lang) -> Result<Vec<mrcr_core::spec::SpecContext>, String> {
+    let folders = mrcr_core::spec_folder::list(data_dir).map_err(|e| e.message(lang))?;
+    mrcr_core::spec::load_ext_spec_set(&folders, args).map_err(|e| e.message(lang))
+}
+
 fn run_review(args: ReviewArgs) -> i32 {
     let t = &Lang::from_code(&args.lang).unwrap_or_default().texts().run;
     let data_dir = resolve_data_dir(Lang::from_code(&args.lang).unwrap_or_default());
@@ -584,11 +591,11 @@ fn run_review(args: ReviewArgs) -> i32 {
     let mut results: Vec<RecipeReviewResult> = Vec::new();
 
     // 設計書コンテキストの事前構築（標準入力の2重読み込み防止・ループ外で1度だけ解決）
-    if !args.spec.is_empty() && args.spec_text.is_some() {
+    if (!args.spec.is_empty() || !args.ext_spec.is_empty()) && args.spec_text.is_some() {
         eprintln!("{}", t.spec_both);
         return 2;
     }
-    let shared_spec_ctxs: Vec<mrcr_core::spec::SpecContext> = if !args.spec.is_empty() {
+    let mut shared_spec_ctxs: Vec<mrcr_core::spec::SpecContext> = if !args.spec.is_empty() {
         let mut read_stdin = || {
             use std::io::Read;
             let mut buf = String::new();
@@ -617,6 +624,19 @@ fn run_review(args: ReviewArgs) -> i32 {
     } else {
         Vec::new()
     };
+    // 設計書フォルダ（リポジトリの外）の設計書。`--spec` の分と合わせて、件数と文字数を数える
+    if !args.ext_spec.is_empty() {
+        let lang = Lang::from_code(&args.lang).unwrap_or_default();
+        let ext = load_ext_specs(&data_dir, &args.ext_spec, lang)
+            .and_then(|ext| {
+                shared_spec_ctxs.extend(ext);
+                mrcr_core::spec::check_spec_set(&shared_spec_ctxs).map_err(|e| e.message(lang))
+            });
+        if let Err(msg) = ext {
+            eprintln!("{}", fill(t.err_plain, &[("e", &msg)]));
+            return 2;
+        }
+    }
 
     let cli_texts = &Lang::from_code(&args.lang).unwrap_or_default().texts().cli;
     eprintln!(
