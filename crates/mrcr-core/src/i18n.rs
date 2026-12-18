@@ -394,6 +394,8 @@ pub struct SpecTexts {
     pub resolve_folder: &'static str,
     pub folder_symlink_outside: &'static str,
     pub folder_linked_dir: &'static str,
+    pub folder_not_set: &'static str,
+    pub ext_spec_failed: &'static str,
 }
 
 /// API キーの保管（GUI の `keychain.rs`）の失敗。
@@ -1860,6 +1862,8 @@ pub static TEXTS_JA: Texts = Texts {
         resolve_folder: "設計書フォルダを読めません: {cause}",
         folder_symlink_outside: "設計書フォルダの外へのシンボリックリンクは指定できません",
         folder_linked_dir: "設計書フォルダの中のフォルダへのシンボリックリンクを経由するパスは指定できません",
+        folder_not_set: "このリポジトリの設計書フォルダが設定されていません（画面で選ぶか、CLI の --spec-dir で指定します）",
+        ext_spec_failed: "--ext-spec の {n} 番目（{arg}）を読めません: {cause}",
     },
     keychain: KeychainTexts {
         empty: "キーが空です",
@@ -2049,9 +2053,9 @@ pub static TEXTS_JA: Texts = Texts {
         err_recipe: "エラー (観点: {id}): {e}",
         no_recipes: "エラー: 実行する観点が指定されていません。",
         uncovered: "警告: 今回の観点のうち [{list}] は前回未実施のため、前回のコミット以前の差分が含まれていない可能性があります。",
-        spec_both: "エラー: --spec と --spec-text は同時に指定できません。どちらか一方にしてください。",
+        spec_both: "エラー: --spec・--ext-spec と --spec-text は同時に指定できません。どちらか一方にしてください。",
         pasted: "貼り付けた要件（{count}文字）",
-        need_spec: "エラー (観点: {id}): この観点には設計書（基準の文書）が必要です。--spec <PATH> または --spec-text <TEXT> を指定してください。",
+        need_spec: "エラー (観点: {id}): この観点には設計書（基準の文書）が必要です。--spec <PATH>・--ext-spec <PATH> または --spec-text <TEXT> を指定してください。",
         llm_failed: "エラー (観点: {id}): LLM の呼び出しに失敗しました: {e}",
         model_note: "モデル: {model}",
         save_failed: "警告: SQLite への履歴保存に失敗しました: {cause}",
@@ -2610,6 +2614,8 @@ pub static TEXTS_EN: Texts = Texts {
         resolve_folder: "Cannot read the design folder: {cause}",
         folder_symlink_outside: "A symbolic link to outside the design folder cannot be specified",
         folder_linked_dir: "A path through a symbolic link to a folder cannot be specified",
+        folder_not_set: "No design folder is set for this repository (choose one in the app, or specify it with --spec-dir on the CLI)",
+        ext_spec_failed: "Cannot read --ext-spec #{n} ({arg}): {cause}",
     },
     keychain: KeychainTexts {
         empty: "The key is empty",
@@ -2799,9 +2805,9 @@ pub static TEXTS_EN: Texts = Texts {
         err_recipe: "Error (aspect: {id}): {e}",
         no_recipes: "Error: no aspects to run were specified.",
         uncovered: "Warning: of this run's aspects, [{list}] were not run last time, so the diff may not include changes before the previous commit.",
-        spec_both: "Error: --spec and --spec-text cannot be specified together. Use only one of them.",
+        spec_both: "Error: --spec / --ext-spec and --spec-text cannot be specified together. Use only one of them.",
         pasted: "Pasted requirements ({count} characters)",
-        need_spec: "Error (aspect: {id}): this aspect needs a design document (a reference document). Specify --spec <PATH> or --spec-text <TEXT>.",
+        need_spec: "Error (aspect: {id}): this aspect needs a design document (a reference document). Specify --spec <PATH>, --ext-spec <PATH> or --spec-text <TEXT>.",
         llm_failed: "Error (aspect: {id}): the LLM call failed: {e}",
         model_note: "Model: {model}",
         save_failed: "Warning: failed to save the history to SQLite: {cause}",
@@ -3511,8 +3517,10 @@ mod builtin_recipe_tests {
             ("resolve_folder", ja.resolve_folder, en.resolve_folder),
             ("folder_symlink_outside", ja.folder_symlink_outside, en.folder_symlink_outside),
             ("folder_linked_dir", ja.folder_linked_dir, en.folder_linked_dir),
+            ("folder_not_set", ja.folder_not_set, en.folder_not_set),
+            ("ext_spec_failed", ja.ext_spec_failed, en.ext_spec_failed),
         ];
-        assert_eq!(all.len(), 22);
+        assert_eq!(all.len(), 24);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");

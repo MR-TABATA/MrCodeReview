@@ -307,6 +307,14 @@ pub struct ReviewArgs {
     #[arg(long, value_name = "PATH[:SECTION]")]
     pub spec: Vec<String>,
 
+    /// 設計書フォルダ（リポジトリの外）の中の設計書。設計書フォルダからの相対パス（例: MrCodeReview/design.md または design.md:##認証）。複数回指定できる（`--spec` と合わせて最大 5 件・合計 30,000 文字）。設計書フォルダは、画面で選んで保存したもの、または `--spec-dir`
+    #[arg(long, value_name = "PATH[:SECTION]")]
+    pub ext_spec: Vec<String>,
+
+    /// この実行だけ使う設計書フォルダ（リポジトリの外）。保存した設定より優先する。`--ext-spec` と一緒に使う
+    #[arg(long, value_name = "DIR", requires = "ext_spec")]
+    pub spec_dir: Option<std::path::PathBuf>,
+
     /// 設計書・要件のテキスト直接入力（貼り付け・標準入力相当）
     #[arg(long, value_name = "TEXT")]
     pub spec_text: Option<String>,

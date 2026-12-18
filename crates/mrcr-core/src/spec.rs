@@ -59,6 +59,10 @@ pub enum SpecError {
     FolderSymlinkOutside,
     /// 設計書フォルダの中の、フォルダへのシンボリックリンクを経由するパス（一覧に出ないものを、読めないようにそろえる）。
     FolderLinkedDir,
+    /// このリポジトリの設計書フォルダが、設定されていない（`--ext-spec` を使うのに、保存した設定も `--spec-dir` も無い）。
+    FolderNotSet,
+    /// `--ext-spec` の指定のうち、`n` 番目（1 から。重複も数える）が読めなかった。どの指定かを、元の失敗に添える。
+    FolderSpecFailed { n: usize, arg: String, cause: Box<SpecError> },
 }
 
 impl SpecError {
@@ -87,6 +91,8 @@ impl SpecError {
             SpecError::ResolveFolder { cause } => fill(t.resolve_folder, &[("cause", cause)]),
             SpecError::FolderSymlinkOutside => t.folder_symlink_outside.to_string(),
             SpecError::FolderLinkedDir => t.folder_linked_dir.to_string(),
+            SpecError::FolderNotSet => t.folder_not_set.to_string(),
+            SpecError::FolderSpecFailed { n, arg, cause } => fill(t.ext_spec_failed, &[("n", &n.to_string()), ("arg", arg), ("cause", &cause.message(lang))]),
         }
     }
 
@@ -405,6 +411,28 @@ fn load_file_in(
         None => (full_text, name.clone()),
     };
     SpecContext::new(SpecSource::File { path: name, section }, display_name, content)
+}
+
+/// `--ext-spec` の指定（複数可）を、設計書フォルダの中の基準の文書の一覧にする。指定した順のまま。
+///
+/// - 1 件でも読めなければ、全体を失敗にする（一部だけで続けない）。
+/// - 同じファイルの同じ節の重複は、1 件にまとめる。
+/// - 件数と合計の文字数は、ここでは確かめない（`--spec` の分と合わせて、呼び出し側が `check_spec_set` で数える）。
+pub fn load_folder_spec_set(folder: &Path, args: &[String]) -> Result<Vec<SpecContext>, SpecError> {
+    let mut out: Vec<SpecContext> = Vec::new();
+    let mut seen: Vec<(PathBuf, Option<String>)> = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        // どの指定で失敗したかを、元の失敗に添える
+        let wrap = |e: SpecError| SpecError::FolderSpecFailed { n: i + 1, arg: arg.trim().to_string(), cause: Box::new(e) };
+        let (rel, section) = split_spec_arg(arg.trim());
+        let key = (safe_folder_relative_path(folder, Path::new(&rel)).map_err(&wrap)?, section.filter(|s| !s.is_empty()));
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        out.push(load_folder_spec_file(folder, arg.trim()).map_err(wrap)?);
+    }
+    Ok(out)
 }
 
 /// 複数の基準の文書の、件数と合計の文字数を確かめる。超えたら、切り捨てずにエラー（内訳つき）。
@@ -879,6 +907,34 @@ JWTを使用。
         assert!(matches!(list_folder_spec_files(&d.join("file.md")), Err(SpecError::ResolveFolder { .. })));
         let _ = fs::remove_dir_all(&d);
     }
+    #[test]
+    fn load_folder_spec_set_keeps_order_dedups_and_fails_as_a_whole() {
+        let d = fdir("set");
+        let root = d.join("specs");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("sub/b.md"), "# B\n## x\nX\n## y\nY\n").unwrap();
+        fs::write(root.join("a.md"), "A").unwrap();
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let set = load_folder_spec_set(&root, &args(&["sub/b.md:##x", "a.md", "./a.md", "sub/b.md:x", "sub/b.md:##y"])).unwrap();
+        let names: Vec<&str> = set.iter().map(|c| c.display_name.as_str()).collect();
+        assert_eq!(names, ["specs/sub/b.md # x", "specs/a.md", "specs/sub/b.md # y"]);
+        // 節の指定が空（`a.md:`）は、節なしの `a.md` と同じものとして、1 件にまとめる（順序が逆でも）
+        assert_eq!(load_folder_spec_set(&root, &args(&["a.md", "a.md:"])).unwrap().len(), 1);
+        assert_eq!(load_folder_spec_set(&root, &args(&["a.md:", "a.md"])).unwrap().len(), 1);
+        assert_eq!(load_folder_spec_set(&root, &args(&["a.md:", "./a.md:#"])).unwrap().len(), 1);
+        // 失敗には、何番目のどの指定かが添えられる（重複でまとめられたものも、数に入る）
+        let e = load_folder_spec_set(&root, &args(&["a.md", "a.md", "missing.md"])).unwrap_err();
+        assert!(matches!(&e, SpecError::FolderSpecFailed { n: 3, arg, .. } if arg == "missing.md"), "{e:?}");
+        assert!(e.message(Lang::Ja).contains("3 番目（missing.md）"), "{}", e.message(Lang::Ja));
+        assert!(e.message(Lang::En).contains("#3 (missing.md)"), "{}", e.message(Lang::En));
+        let e = load_folder_spec_set(&root, &args(&["a.md", "../x.md"])).unwrap_err();
+        assert!(matches!(&e, SpecError::FolderSpecFailed { n: 2, cause, .. } if **cause == SpecError::FolderParentDir), "{e:?}");
+        let e = load_folder_spec_set(&root, &args(&["sub/b.md:##none"])).unwrap_err();
+        assert!(matches!(&e, SpecError::FolderSpecFailed { n: 1, cause, .. } if matches!(**cause, SpecError::HeadingNotFound { .. })), "{e:?}");
+        assert!(load_folder_spec_set(&root, &[]).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn folder_prefix_is_never_empty_and_uses_the_real_folder_name() {
         assert_eq!(folder_display_prefix(Path::new("/")), FOLDER_FALLBACK_NAME);
