@@ -588,6 +588,8 @@ export interface HookStatus {
   spec: string | null;
   /** 設計書の全部（指定した順）。無ければ空 */
   specs: string[];
+  /** 設計書フォルダ（リポジトリの外）の中の設計書（設計書フォルダからの相対パス。指定した順）。無ければ空 */
+  ext_specs: string[];
   installed: boolean;
   /** いま見つかる mrcr（CLI）。無ければ null */
   cli: string | null;

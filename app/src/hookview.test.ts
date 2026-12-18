@@ -10,6 +10,7 @@ const status = (over: Partial<HookStatus> = {}): HookStatus => ({
   recipes: ['bugs'],
   spec: null,
   specs: [],
+  ext_specs: [],
   installed: false,
   cli: '/opt/homebrew/bin/mrcr',
   hook_cli: null,
@@ -99,6 +100,30 @@ describe('hookSection', () => {
     expect(sw(el).checked).toBe(false);
     flip(el);
     expect(calls).toEqual([[true, ['bugs'], []]]);
+  });
+
+  it('設計書フォルダの設計書の入力欄: 保存済みの値が入り、打った値が、保存と ON/OFF のときに、設計書とは別に渡る', () => {
+    const calls: unknown[] = [];
+    const st = { ...ui(), status: status({ enabled: true, specs: ['docs/a.md'], ext_specs: ['design.md'] }) };
+    const actions = { ...noop, save: (r: string[], s: string[], e: string[]) => calls.push(['save', r, s, e]), toggle: (en: boolean, r: string[], s: string[], e: string[]) => calls.push(['toggle', en, r, s, e]) };
+    const el = hookSection(st, true, [recipe('bugs')], actions, 'ja');
+    const box = el.querySelector('textarea.hookextspec') as HTMLTextAreaElement;
+    expect(box.value).toBe('design.md');
+    box.value = 'design.md\n  sub/req.md \n\n';
+    box.dispatchEvent(new Event('input'));
+    expect(st.extSpecDraft).toBe('design.md\n  sub/req.md \n\n');
+    (el.querySelector('button.hooksave') as HTMLButtonElement).click();
+    flip(el);
+    expect(calls).toEqual([
+      ['save', ['bugs'], ['docs/a.md'], ['design.md', 'sub/req.md']],
+      ['toggle', false, ['bugs'], ['docs/a.md'], ['design.md', 'sub/req.md']],
+    ]);
+  });
+
+  it('設計書フォルダの設計書の入力欄: 英語の画面では、英語の説明が出る', () => {
+    const el = hookSection(ui(), true, [recipe('bugs')], noop, 'en');
+    expect(text(el)).toContain('Spec documents in the design folder');
+    expect(text(el)).not.toContain('設計書フォルダ（リポジトリの外）');
   });
 
   it('設計書の入力欄: 保存済みの値が入り、打った値が、ボタンを押したときに渡る（打つ間は画面を作り直さない）', () => {

@@ -171,6 +171,9 @@ export interface Messages {
     specLabel: string;
     specHint: string;
     specPlaceholder: string;
+    extSpecLabel: string;
+    extSpecHint: string;
+    extSpecPlaceholder: string;
     groupCode: string;
     groupTf: string;
     groupTargeted: string;
@@ -939,6 +942,9 @@ export const MESSAGES: Record<Lang, Messages> = {
       specLabel: '設計書（選んだすべての観点に渡します。1 行に 1 つ、最大 5 件）',
       specHint: 'このリポジトリの中のファイルを、リポジトリからの相対パスで指定します（.md / .txt。章の指定はできません）。リポジトリの外のファイルは、指定できません。指定すると、設計書が要らない観点にも付きます。「設計書が要る」観点を選ぶときは、必ず指定してください。',
       specPlaceholder: '例:\ndocs/requirements.md\ndocs/design.md',
+      extSpecLabel: '設計書フォルダ（リポジトリの外）の設計書（1 行に 1 つ。上の設計書と合わせて最大 5 件）',
+      extSpecHint: 'このリポジトリの設計書フォルダ（設計書の指定の画面で選んだもの）の中のファイルを、設計書フォルダからの相対パスで指定します（.md / .markdown / .txt。章の指定はできません）。設計書フォルダを先に選んでおいてください。フォルダが読めないときは、コミットは止まらず、その観点の失敗として、実行ログに残ります。\n注意: この設定を保存すると、古い版の mrcr は、フックの設定ファイル全体を読めなくなります。',
+      extSpecPlaceholder: '例:\ndesign.md\nsub/requirements.md',
       groupCode: 'コード',
       groupTf: 'Terraform（tfstate）',
       groupTargeted: '対象を絞ったセキュリティ',
@@ -1847,6 +1853,9 @@ export const MESSAGES: Record<Lang, Messages> = {
       specLabel: 'Spec documents (passed to every selected recipe; one per line, up to 5)',
       specHint: 'Files inside this repository, as paths relative to the repository (.md / .txt; sections cannot be specified). Files outside the repository cannot be used. Once specified, they are added to recipes that do not need one as well. If you pick a recipe marked "needs a spec", you must specify one.',
       specPlaceholder: 'e.g.\ndocs/requirements.md\ndocs/design.md',
+      extSpecLabel: 'Spec documents in the design folder (outside the repository; one per line; up to 5 together with the above)',
+      extSpecHint: 'Files inside this repository\'s design folder (the one chosen on the spec screen), as paths relative to that folder (.md / .markdown / .txt; sections cannot be specified). Choose the design folder first. If the folder cannot be read, the commit is not blocked, and the failure is recorded for that recipe in the run log.\nNote: once this is saved, older versions of mrcr cannot read the hook settings file at all.',
+      extSpecPlaceholder: 'e.g.\ndesign.md\nsub/requirements.md',
       groupCode: 'Code',
       groupTf: 'Terraform (tfstate)',
       groupTargeted: 'Targeted security',

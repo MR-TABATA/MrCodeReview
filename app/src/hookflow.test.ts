@@ -17,6 +17,7 @@ const status = (over: Partial<HookStatus> = {}): HookStatus => ({
   recipes: ['bugs'],
   spec: null,
   specs: [],
+  ext_specs: [],
   installed: false,
   cli: '/opt/homebrew/bin/mrcr',
   hook_cli: null,

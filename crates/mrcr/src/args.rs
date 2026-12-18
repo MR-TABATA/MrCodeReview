@@ -136,6 +136,10 @@ pub enum HookAction {
         /// 設計書が要る観点（`spec` など）に渡す設計書。リポジトリ内の相対パス（.md / .txt）。複数回指定できる（最大 5 件）
         #[arg(long, value_name = "PATH")]
         spec: Vec<String>,
+
+        /// 設計書フォルダ（リポジトリの外。画面で選んで保存したもの）の中の設計書。設計書フォルダからの相対パス（.md / .markdown / .txt）。複数回指定できる（`--spec` と合わせて最大 5 件）。設計書フォルダは、先に画面で、このリポジトリに選んでおく
+        #[arg(long, value_name = "PATH")]
+        ext_spec: Vec<String>,
     },
     /// フックを外して、OFF にする（観点の設定は残す）
     Disable {

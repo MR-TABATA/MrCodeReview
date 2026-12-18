@@ -743,7 +743,7 @@ async function loadHook(): Promise<void> {
 }
 
 /** Git フックの ON/OFF と観点を変える（ON なら、フックを入れる。失敗したら、理由を見せて、状態はそのまま）。 */
-async function setHook(enabled: boolean, recipes: string[], specs: string[]): Promise<void> {
+async function setHook(enabled: boolean, recipes: string[], specs: string[], extSpecs: string[]): Promise<void> {
   const repo = state.repo;
   const ui = state.hook; // 始めたときの入れ物。待っているあいだに、リポジトリが変わっても（入れ物が作り直されても）、結果は、こちらにだけ書く
   if (!repo || ui.busy) return;
@@ -752,9 +752,10 @@ async function setHook(enabled: boolean, recipes: string[], specs: string[]): Pr
   ui.error = '';
   render();
   try {
-    ui.status = await invoke<HookStatus>('hook_set', { repo, enabled, recipes, specs });
+    ui.status = await invoke<HookStatus>('hook_set', { repo, enabled, recipes, specs, extSpecs });
     ui.draft = null;
     ui.specDraft = null;
+    ui.extSpecDraft = null;
   } catch (e) {
     ui.error = String(e);
   }
@@ -3751,8 +3752,8 @@ function detailView(): HTMLElement {
         !!state.repo,
         state.recipes,
         {
-          toggle: (enabled, recipes, specs) => void setHook(enabled, recipes, specs),
-          save: (recipes, specs) => void setHook(true, recipes, specs),
+          toggle: (enabled, recipes, specs, extSpecs) => void setHook(enabled, recipes, specs, extSpecs),
+          save: (recipes, specs, extSpecs) => void setHook(true, recipes, specs, extSpecs),
           pick: (recipes) => {
             state.hook.draft = recipes;
             render();

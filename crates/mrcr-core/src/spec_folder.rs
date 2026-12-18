@@ -22,7 +22,7 @@ pub const LOCK_FILE: &str = "spec-folders.lock";
 /// 一時ファイルの名前を、保存のたびに変えるための番号（同じプロセスの中で、書き合わない）。
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpecFolderError {
     ReadStore { path: String, cause: String },
     BadStore { path: String, cause: String },

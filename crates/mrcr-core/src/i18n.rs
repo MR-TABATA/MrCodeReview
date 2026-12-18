@@ -526,6 +526,7 @@ pub struct HookTexts {
     pub st_repo: &'static str,
     pub st_setting: &'static str,
     pub st_spec: &'static str,
+    pub st_ext_spec: &'static str,
     pub st_hook: &'static str,
     pub hook_in: &'static str,
     pub hook_out: &'static str,
@@ -1973,6 +1974,7 @@ pub static TEXTS_JA: Texts = Texts {
         st_repo: "リポジトリ: {repo}",
         st_setting: "設定: {state}（観点: {recipes}）",
         st_spec: "設計書: {sp}",
+        st_ext_spec: "設計書（設計書フォルダ）: {sp}",
         st_hook: "フック: {state}",
         hook_in: "入っている",
         hook_out: "入っていない",
@@ -2726,6 +2728,7 @@ pub static TEXTS_EN: Texts = Texts {
         st_repo: "Repository: {repo}",
         st_setting: "Setting: {state} (aspects: {recipes})",
         st_spec: "Design document: {sp}",
+        st_ext_spec: "Design document (design folder): {sp}",
         st_hook: "Hook: {state}",
         hook_in: "installed",
         hook_out: "not installed",
@@ -3211,6 +3214,7 @@ mod builtin_recipe_tests {
             ("st_repo", ja.st_repo, en.st_repo),
             ("st_setting", ja.st_setting, en.st_setting),
             ("st_spec", ja.st_spec, en.st_spec),
+            ("st_ext_spec", ja.st_ext_spec, en.st_ext_spec),
             ("st_hook", ja.st_hook, en.st_hook),
             ("hook_in", ja.hook_in, en.hook_in),
             ("hook_out", ja.hook_out, en.hook_out),
@@ -3257,7 +3261,7 @@ mod builtin_recipe_tests {
             ("lost_notes", ja.lost_notes, en.lost_notes),
             ("end_say", ja.end_say, en.end_say),
         ];
-        assert_eq!(all.len(), 48);
+        assert_eq!(all.len(), 49);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             if name == "end_say" {

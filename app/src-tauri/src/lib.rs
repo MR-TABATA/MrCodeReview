@@ -258,10 +258,10 @@ async fn hook_status(state: tauri::State<'_, AppState>, repo: String) -> Result<
 
 /// フックの ON/OFF と観点を設定する（ON なら、フックを入れる）。登録したリポジトリだけ。
 #[tauri::command]
-async fn hook_set(state: tauri::State<'_, AppState>, repo: String, enabled: bool, recipes: Vec<String>, specs: Option<Vec<String>>) -> Result<hooks::Status, String> {
+async fn hook_set(state: tauri::State<'_, AppState>, repo: String, enabled: bool, recipes: Vec<String>, specs: Option<Vec<String>>, ext_specs: Option<Vec<String>>) -> Result<hooks::Status, String> {
     let data_dir = state.data_dir.clone();
     let specs = specs.unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || hook_set_checked(&data_dir, &repo, enabled, &recipes, &specs)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || hook_set_with_ext(&data_dir, &repo, enabled, &recipes, &specs, ext_specs.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 /// 入口の確認（登録済みか）つき。コマンドは、この 2 つだけを呼ぶ。
@@ -270,9 +270,21 @@ fn hook_status_checked(data_dir: &Path, repo: &str) -> Result<hooks::Status, Str
     hooks::status(data_dir, repo, applang::get()).map_err(applang::hook_error)
 }
 
+/// 設計書フォルダの指定（`ext_specs`）を、いまの設定のまま残す形（試験と、リポジトリ内の設計書だけを扱う呼び出し用）。
+#[cfg(test)]
 fn hook_set_checked(data_dir: &Path, repo: &str, enabled: bool, recipes: &[String], specs: &[String]) -> Result<hooks::Status, String> {
+    hook_set_with_ext(data_dir, repo, enabled, recipes, specs, None)
+}
+
+/// `ext_specs` が `None`（画面が、設計書フォルダの指定を知らないとき）は、いまの設定のものを、そのまま残す。
+/// `Some`（空も含む）は、その内容に置き換える。
+fn hook_set_with_ext(data_dir: &Path, repo: &str, enabled: bool, recipes: &[String], specs: &[String], ext_specs: Option<&[String]>) -> Result<hooks::Status, String> {
     repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
-    hooks::set_specs(data_dir, repo, enabled, recipes, specs, applang::get()).map_err(applang::hook_error)
+    let ext_specs: Vec<String> = match ext_specs {
+        Some(e) => e.to_vec(),
+        None => hooks::status(data_dir, repo, applang::get()).map_err(applang::hook_error)?.ext_specs,
+    };
+    hooks::set_specs(data_dir, repo, enabled, recipes, specs, &ext_specs, applang::get()).map_err(applang::hook_error)
 }
 
 #[tauri::command]
@@ -2421,6 +2433,34 @@ mod tests {
         assert!(run_review_checked(&data, repo_s, "security", "mock", None).unwrap_err().contains("解除されています"));
         let _ = std::fs::remove_dir_all(&repo);
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_hook_screen_keeps_the_design_folder_specs_unless_it_sends_them_and_counts_them_with_the_repo_ones() {
+        let repo = demo_repo("hook-ext");
+        let repo_s = repo.to_str().unwrap();
+        let data = std::env::temp_dir().join(format!("mrcr-hook-ext-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        repos::add(&data, repo_s, None).unwrap();
+        let bugs = vec!["bugs".to_string()];
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+        // 画面が、設計書フォルダの設計書を送ると、その内容になる（OFF では、形と件数だけを確かめる）
+        let st = hook_set_with_ext(&data, repo_s, false, &bugs, &[], Some(&s(&["design.md", "./sub/req.md"]))).unwrap();
+        assert_eq!(st.ext_specs, s(&["design.md", "sub/req.md"]));
+        // 送らない（None）なら、いまの設定を残す（リポジトリ内の設計書だけを扱う呼び出しが、消してしまわない）
+        let st = hook_set_checked(&data, repo_s, false, &bugs, &s(&["docs/a.md"])).unwrap();
+        assert_eq!((st.specs, st.ext_specs), (s(&["docs/a.md"]), s(&["design.md", "sub/req.md"])));
+        // 空を送ると、消える
+        assert!(hook_set_with_ext(&data, repo_s, false, &bugs, &[], Some(&[])).unwrap().ext_specs.is_empty());
+        // 合わせて 5 件まで。断ったときは、設定を変えない
+        hook_set_with_ext(&data, repo_s, false, &bugs, &s(&["a.md", "b.md", "c.md"]), Some(&s(&["x.md", "y.md"]))).unwrap();
+        let e = hook_set_with_ext(&data, repo_s, false, &bugs, &s(&["a.md", "b.md", "c.md"]), Some(&s(&["x.md", "y.md", "z.md"]))).unwrap_err();
+        assert!(e.contains("設計書が多すぎます（6 件）"), "{e}");
+        assert_eq!(hooks::status(&data, repo_s, i18n::Lang::Ja).unwrap().ext_specs, s(&["x.md", "y.md"]));
+        // `:` を含むパスは断る
+        assert!(hook_set_with_ext(&data, repo_s, false, &bugs, &[], Some(&s(&["a:b.md"]))).unwrap_err().contains("`:` は使えません"));
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]

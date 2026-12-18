@@ -21,6 +21,8 @@ export interface HookUiState {
   draft: string[] | null;
   /** 画面で入れている設計書のパス（1 行に 1 つ）。null なら、`status.specs` のまま（空文字は「指定なし」） */
   specDraft: string | null;
+  /** 画面で入れている、設計書フォルダ（リポジトリの外）の設計書のパス（1 行に 1 つ）。null なら、`status.ext_specs` のまま */
+  extSpecDraft: string | null;
   busy: boolean;
   /** 操作（ON/OFF・保存）の失敗。次の操作を始めるまで、残す（自動更新では、消さない） */
   error: string;
@@ -35,13 +37,13 @@ export interface HookUiState {
   trustLoadError: string;
 }
 
-export const newHookUi = (): HookUiState => ({ status: null, draft: null, specDraft: null, busy: false, error: '', loadError: '', trust: null, trustBusy: false, trustError: '', trustLoadError: '' });
+export const newHookUi = (): HookUiState => ({ status: null, draft: null, specDraft: null, extSpecDraft: null, busy: false, error: '', loadError: '', trust: null, trustBusy: false, trustError: '', trustLoadError: '' });
 
 export interface HookActions {
   /** ON/OFF にする。観点と設計書は、いま画面にあるもの（設計書は、無ければ空の配列） */
-  toggle(enabled: boolean, recipes: string[], specs: string[]): void;
+  toggle(enabled: boolean, recipes: string[], specs: string[], extSpecs: string[]): void;
   /** ON のまま、観点と設計書を保存する */
-  save(recipes: string[], specs: string[]): void;
+  save(recipes: string[], specs: string[], extSpecs: string[]): void;
   /** 観点の選択が変わった（まだ保存しない） */
   pick(recipes: string[]): void;
   /** このリポジトリの観点・指示を、使ってよいと確認する。`hash` は、画面に見せた内容のハッシュ（違う内容を確認したことにしないため） */
@@ -353,6 +355,14 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
     st.specDraft = specInput.value;
   });
   const specNow = (): string[] => parseSpecLines(specInput.value);
+  // 設計書フォルダ（リポジトリの外）の設計書。フォルダそのものは、設計書の指定の画面で、リポジトリごとに選ぶ
+  const extSpecInput = h('textarea', { class: 'sinput hookspec hookextspec', placeholder: m.extSpecPlaceholder, disabled: st.busy, spellcheck: 'false' });
+  extSpecInput.rows = 3;
+  extSpecInput.value = st.extSpecDraft ?? s.ext_specs.join('\n');
+  extSpecInput.addEventListener('input', () => {
+    st.extSpecDraft = extSpecInput.value;
+  });
+  const extSpecNow = (): string[] => parseSpecLines(extSpecInput.value);
 
   // ON/OFF は、状態の行のスイッチ。切り替えると、その場で反映する（ON にするときは、いまの観点と設計書も、一緒に保存する）。
   // ON にできない理由があるとき（mrcr が無い・フックを置けない、など）は、押せない。OFF にするのは、いつでもできる
@@ -364,12 +374,12 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
     title: s.enabled ? m.disable : m.enable,
     disabled: s.enabled ? st.busy : block !== null,
     ...(s.enabled ? { checked: true } : {}),
-    onchange: () => act.toggle(!s.enabled, chosen, specNow()),
+    onchange: () => act.toggle(!s.enabled, chosen, specNow(), extSpecNow()),
   });
   const toggle = h('label', { class: 'switch' }, sw, h('span', { class: 'slider' }));
   // 「保存する」は、状態の行（ON の隣）に置く。ON のときだけ。OFF のときは、ON にするときに保存される
   const saveBtn = s.enabled
-    ? h('button', { class: 'primary hooksave', disabled: st.busy || chosen.length === 0, onclick: () => act.save(chosen, specNow()) }, m.saveRecipes)
+    ? h('button', { class: 'primary hooksave', disabled: st.busy || chosen.length === 0, onclick: () => act.save(chosen, specNow(), extSpecNow()) }, m.saveRecipes)
     : null;
 
   return h(
@@ -383,6 +393,7 @@ export function hookSection(st: HookUiState, repoSelected: boolean, recipes: Rec
     s.target_missing ? h('p', { class: 'err' }, m.targetMissing) : null,
     h('div', { class: 'hookrecipes' }, h('h4', {}, m.recipesLabel), h('p', { class: 'muted' }, m.recipesIntro), ...boxes, h('p', { class: 'muted' }, m.recipesNote)),
     h('div', { class: 'hookspecbox' }, h('h4', {}, m.specLabel), specInput, h('p', { class: 'muted' }, m.specHint)),
+    h('div', { class: 'hookspecbox hookextspecbox' }, h('h4', {}, m.extSpecLabel), extSpecInput, h('p', { class: 'muted' }, m.extSpecHint)),
     st.error ? h('p', { class: 'err' }, m.failed(st.error)) : null,
     st.loadError ? h('p', { class: 'err' }, m.refreshFailed(st.loadError)) : null,
     h('p', { class: 'muted' }, m.costNote),

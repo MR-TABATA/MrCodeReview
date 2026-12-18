@@ -20,9 +20,9 @@ pub fn run(action: HookAction, lang: &str) -> i32 {
     let dir = crate::resolve_data_dir(human);
     let t = human.texts();
     match action {
-        HookAction::Enable { repo, recipe, spec } => {
+        HookAction::Enable { repo, recipe, spec, ext_spec } => {
             let recipes: Vec<String> = recipe.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-            let r = hooks::set_specs(&dir, &repo.to_string_lossy(), true, &recipes, &spec, human);
+            let r = hooks::set_specs(&dir, &repo.to_string_lossy(), true, &recipes, &spec, &ext_spec, human);
             if r.is_ok() {
                 let wants_conv = recipes.iter().any(|r| r == mrcr_core::conventions::RECIPE_ID);
                 crate::trust_cmd::offer_after_hook_enable(&dir, &repo, wants_conv, human);
@@ -31,14 +31,14 @@ pub fn run(action: HookAction, lang: &str) -> i32 {
         }
         HookAction::Disable { repo } => {
             // 観点と設計書は残す（いまの設定を読んで、そのまま渡す）
-            let (recipes, spec) = match hooks::status(&dir, &repo.to_string_lossy(), human) {
-                Ok(s) => (s.recipes, s.specs),
+            let (recipes, spec, ext_spec) = match hooks::status(&dir, &repo.to_string_lossy(), human) {
+                Ok(s) => (s.recipes, s.specs, s.ext_specs),
                 Err(e) => {
                     eprintln!("{}", fill(t.run.err_plain, &[("e", &e.message(human))]));
                     return 2;
                 }
             };
-            report(human, hooks::set_specs(&dir, &repo.to_string_lossy(), false, &recipes, &spec, human))
+            report(human, hooks::set_specs(&dir, &repo.to_string_lossy(), false, &recipes, &spec, &ext_spec, human))
         }
         HookAction::Log { repo, count, json } => log_cmd(human, &dir, &repo.to_string_lossy(), count, json),
         HookAction::Status { repo, json } => match hooks::status(&dir, &repo.to_string_lossy(), human) {
@@ -78,6 +78,9 @@ fn print_status(h: &HookTexts, r: &RunTexts, s: &hooks::Status) {
     println!("{}", fill(h.st_setting, &[("state", if s.enabled { "ON" } else { "OFF" }), ("recipes", &s.recipes.join(", "))]));
     for sp in &s.specs {
         println!("{}", fill(h.st_spec, &[("sp", sp)]));
+    }
+    for sp in &s.ext_specs {
+        println!("{}", fill(h.st_ext_spec, &[("sp", sp)]));
     }
     println!("{}", fill(h.st_hook, &[("state", if s.installed { h.hook_in } else { h.hook_out })]));
     match (&s.hook_cli, &s.cli) {
@@ -341,6 +344,11 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool, lang: Lang) -> i3
         cmd.args(["review", "--lang", lang.code(), "--commit", &full, "--format", "json", "--stdout", "-C", &key, "-r", recipe, "--trigger", "hook"]);
         for sp in entry.spec_list() {
             cmd.args(["--spec", &sp]);
+        }
+        // 設計書フォルダ（リポジトリの外）の設計書。フォルダの場所は、子の `mrcr review` が、保存した設定から読む
+        // （読めなければ、子が失敗し、その理由が、ここで hooks.log に残る。コミットは止まらない）
+        for sp in &entry.ext_specs {
+            cmd.args(["--ext-spec", sp]);
         }
         if mock {
             cmd.arg("--mock");
