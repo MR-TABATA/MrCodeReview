@@ -852,7 +852,8 @@ fn preview_checked(data_dir: &Path, repo: &str, base: Option<&str>) -> Result<sn
     repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
     let p = Path::new(repo);
     if p.is_file() {
-        return snapshot::take_file(p).map_err(applang::snapshot_error);
+        let eff = settings::load_effective(data_dir, None)?;
+        return snapshot::take_file(p, &eff.settings.snapshot_limits().in_lang(applang::get())).map_err(applang::snapshot_error);
     }
     // 個人の設定に、このリポジトリ側の設定を重ねたもので、取り込む
     let top = snapshot::toplevel(repo).map_err(applang::snapshot_error)?;
@@ -1360,7 +1361,8 @@ fn run_review_with_specs(
         if !DOC_RECIPES.contains(&recipe_id) {
             return Err(i18n::fill(tx().file_mode_recipes, &[("list", &DOC_RECIPES.join(", ")), ("id", &recipe_id)]));
         }
-        snapshot::take_file(Path::new(repo)).map_err(applang::snapshot_error)?
+        let eff = settings::load_effective(data_dir, None)?;
+        snapshot::take_file(Path::new(repo), &eff.settings.snapshot_limits().in_lang(applang::get())).map_err(applang::snapshot_error)?
     } else {
         let top = snapshot::toplevel(repo).map_err(applang::snapshot_error)?;
         let effective = settings::load_effective(data_dir, Some(Path::new(&top)))?;
@@ -2708,6 +2710,46 @@ mod tests {
         assert!(!rec.prompt.contains("全ファイルの指示") && !rec.prompt.contains("試験用の指示"), "文書の直接指定には、指示を足さない");
         let _ = std::fs::remove_dir_all(&repo);
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 設定の上限が、文書の直接指定（プレビューとレビュー実行）にも効く。上げれば通り、既定のままなら弾き、設定ファイルが壊れていれば、既定値に戻さずエラーにする。
+    #[test]
+    fn a_document_given_directly_follows_the_max_file_bytes_setting_in_preview_and_review() {
+        let dir = std::env::temp_dir().join(format!("mrcr-doc-limit-{}", std::process::id()));
+        let data = dir.join("data");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&data).unwrap();
+        let doc = dir.join("big.md");
+        std::fs::write(&doc, "あ".repeat(21_000)).unwrap(); // 63,000 バイト（推奨の 60,000 を超える）
+        let doc_s = doc.to_str().unwrap();
+        repos::add(&data, doc_s, None).unwrap();
+        let too_big = |e: String| assert!(e.contains("上限（60000 バイト）"), "{e}");
+
+        // 設定なし（推奨値 60,000）: どちらも、上限で弾く
+        too_big(preview_checked(&data, doc_s, None).err().expect("弾く"));
+        too_big(run_review_with_specs(&data, doc_s, "doc-core", "mock", None, None, &[]).unwrap_err());
+
+        // 設定で上限を上げると、どちらも通る
+        std::fs::write(settings::path(&data), r#"{"max_file_bytes": 70000}"#).unwrap();
+        assert!(preview_checked(&data, doc_s, None).is_ok(), "プレビュー: 設定の上限に従う");
+        let rec = run_review_with_specs(&data, doc_s, "doc-core", "mock", None, None, &[]).unwrap();
+        assert!(rec.error.is_none());
+
+        // 設定で上限を下げると、小さい文書も弾く（設定の値が、メッセージに出る）
+        std::fs::write(settings::path(&data), r#"{"max_file_bytes": 1000, "max_total_bytes": 1000}"#).unwrap();
+        let low = |e: String| assert!(e.contains("上限（1000 バイト）"), "{e}");
+        low(preview_checked(&data, doc_s, None).err().expect("弾く"));
+        low(run_review_with_specs(&data, doc_s, "doc-core", "mock", None, None, &[]).unwrap_err());
+
+        // 設定ファイルが壊れているときは、推奨値に黙って戻らず、エラーにする（どちらも）
+        std::fs::write(settings::path(&data), "{壊れている").unwrap();
+        let broken_preview = preview_checked(&data, doc_s, None).err().expect("エラー");
+        let broken_review = run_review_with_specs(&data, doc_s, "doc-core", "mock", None, None, &[]).unwrap_err();
+        for e in [broken_preview, broken_review] {
+            assert!(!e.contains("上限（60000 バイト）"), "推奨値で動いてはいけない: {e}");
+            assert!(e.contains("settings.json") || e.contains("設定"), "{e}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
