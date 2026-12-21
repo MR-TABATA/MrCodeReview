@@ -352,7 +352,7 @@ fn run_review(args: ReviewArgs) -> i32 {
     let is_file_mode = args.file.is_some();
 
     let (repo_path, snap, base_label, last_review_info) = if let Some(file_path) = &args.file {
-        let snap = match snapshot::take_file(file_path) {
+        let snap = match snapshot::take_file(file_path, &snapshot::Limits::default().in_lang(Lang::from_code(&args.lang).unwrap_or_default())) {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("{}", snap_framed(&e, &args.lang, snapshot::Frame::CliError));
