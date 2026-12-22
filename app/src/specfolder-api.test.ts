@@ -1,3 +1,4 @@
+import { repoRelative } from './specfolder-api';
 import { describe, expect, it, vi } from 'vitest';
 import { createSpecFolderApi, emptyFolderList, MAX_SPEC_FOLDERS } from './specfolder-api';
 
@@ -49,5 +50,14 @@ describe('設計書フォルダの接続', () => {
     expect(invoke).not.toHaveBeenCalled();
     await api.sections('/docs/a.md');
     expect(invoke).toHaveBeenCalledWith('list_spec_folder_sections', { path: '/docs/a.md' });
+  });
+});
+
+describe('repoRelative', () => {
+  it('makes only paths inside the repository relative', () => {
+    expect(repoRelative('/a/repo/', '/a/repo/x.md')).toBe('x.md');
+    expect(repoRelative('/a/repo', '/a/repo/docs/x.md')).toBe('docs/x.md');
+    expect(repoRelative('/a/repo/', '/a/repo-docs/x.md')).toBe('/a/repo-docs/x.md');
+    expect(repoRelative('', '/a/x.md')).toBe('/a/x.md');
   });
 });

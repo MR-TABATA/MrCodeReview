@@ -28,6 +28,8 @@ pub struct Settings {
     pub max_total_bytes: usize,
     pub max_untracked_files: usize,
     pub ignored_lockfiles: Vec<String>,
+    // 基準の文書（設計書・仕様書・規約ファイル）の文字数の上限。1 件ごとと、合計の両方。アプリの実行だけに効く（CLI・Git フックは推奨値）
+    pub max_spec_chars: usize,
     // 引き継ぎ
     pub carry_window: usize,
     pub fuzzy_min: f64,
@@ -68,6 +70,7 @@ impl Default for Settings {
             max_total_bytes: snapshot::MAX_TOTAL_BYTES,
             max_untracked_files: snapshot::MAX_UNTRACKED,
             ignored_lockfiles: snapshot::DEFAULT_LOCKFILES.map(String::from).to_vec(),
+            max_spec_chars: mrcr_core::spec::MAX_SPEC_TOTAL_CHARS,
             carry_window: 30,
             fuzzy_min: carry::FUZZY_MIN,
             fuzzy_min_tokens: carry::FUZZY_MIN_TOKENS,
@@ -98,6 +101,7 @@ impl Settings {
             max_total_bytes: self.max_total_bytes,
             max_untracked: self.max_untracked_files,
             lockfiles: self.ignored_lockfiles.clone(),
+            in_app: true,
             lang: Default::default(), // 呼び出し側が `.in_lang(..)` で、画面の言語にする
         }
     }
@@ -214,6 +218,20 @@ pub fn meta() -> Vec<Meta> {
             recommended: json!(d.ignored_lockfiles),
             min: None,
             max: None,
+            repo_scope: true,
+        },
+        Meta {
+            key: "max_spec_chars",
+            group: "送る差分",
+            label: "設計書の文字数の上限",
+            kind: "integer",
+            unit: "文字",
+            description: "レビューの基準にする設計書・仕様書・規約ファイルの、合計の文字数の上限です（1 件でも超えられません）。超えたら、切り捨てずにエラーにします。アプリで実行するレビューに効きます。CLI と Git フックは、推奨値のままです。",
+            why_recommended: "要件・設計・タスクの 3 枚組が十分に収まり、費用が膨らみすぎない大きさです。",
+            when_to_change: "大きな設計書を、節に絞らず丸ごと基準にしたいときに上げます。上げるほど、LLM の費用と待ち時間が増えます。",
+            recommended: json!(d.max_spec_chars),
+            min: Some(1_000.0),
+            max: Some(500_000.0),
             repo_scope: true,
         },
         Meta {
@@ -632,6 +650,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// アプリの設定から作る上限は、除外の理由に、変え方を足す印を持つ
+    #[test]
+    fn limits_made_from_the_app_settings_are_marked_as_in_app() {
+        assert!(Settings::default().snapshot_limits().in_app);
     }
 
     fn write(dir: &Path, text: &str) {

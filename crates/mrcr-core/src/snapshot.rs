@@ -171,6 +171,8 @@ pub struct Limits {
     pub max_total_bytes: usize,
     pub max_untracked: usize,
     pub lockfiles: Vec<String>,
+    /// アプリの設定で上限を変えられる実行か。true のとき、大きさの上限の理由に、変え方を足す（CLI は false）
+    pub in_app: bool,
     /// 「送らない」理由の文の言語（スナップショットに保存される）。
     pub lang: Lang,
 }
@@ -189,6 +191,7 @@ impl Default for Limits {
             max_total_bytes: MAX_TOTAL_BYTES,
             max_untracked: MAX_UNTRACKED,
             lockfiles: DEFAULT_LOCKFILES.map(String::from).to_vec(),
+            in_app: false,
             lang: Lang::default(),
         }
     }
@@ -320,9 +323,9 @@ pub fn new_file_diff(rel: &str, bytes: &[u8], executable: bool) -> String {
 
 /// 未追跡ファイル 1 つを、全体が追加された行の差分にする。
 /// 読む前にサイズで弾くので、巨大なファイルをメモリに載せない。symlink は辿らない。
-fn untracked_chunk(root: &Path, rel: &str, max_file_bytes: usize, lang: Lang) -> Result<Option<(String, String)>, Excluded> {
+fn untracked_chunk(root: &Path, rel: &str, limits: &Limits) -> Result<Option<(String, String)>, Excluded> {
     use std::os::unix::fs::PermissionsExt;
-    let tx = &lang.texts().exclude;
+    let (tx, max_file_bytes) = (&limits.lang.texts().exclude, limits.max_file_bytes);
     let skip = |reason: String| Excluded { path: rel.to_string(), reason };
     if rel.contains('\n') {
         // `diff --git` の 1 行に収められない。差分の形式を壊さないよう、取り込まない
@@ -341,7 +344,8 @@ fn untracked_chunk(root: &Path, rel: &str, max_file_bytes: usize, lang: Lang) ->
         return Err(skip(tx.empty.into()));
     }
     if meta.len() as usize > max_file_bytes {
-        return Err(skip(fill(tx.file_too_big, &[("bytes", &meta.len().to_string()), ("max", &max_file_bytes.to_string())])));
+        let reason = fill(tx.file_too_big, &[("bytes", &meta.len().to_string()), ("max", &max_file_bytes.to_string())]);
+        return Err(skip(reason + if limits.in_app { tx.hint_file_app } else { "" }));
     }
     let bytes = std::fs::read(&full).map_err(|e| skip(fill(tx.unreadable, &[("cause", &e.to_string())])))?;
     Ok(Some((rel.to_string(), new_file_diff(rel, &bytes, meta.permissions().mode() & 0o111 != 0))))
@@ -357,7 +361,7 @@ pub fn untracked_chunks_with(root: &Path, paths: &[String], limits: &Limits) -> 
     let mut chunks = Vec::new();
     let mut excluded = Vec::new();
     for rel in paths.iter().take(limits.max_untracked) {
-        match untracked_chunk(root, rel, limits.max_file_bytes, limits.lang) {
+        match untracked_chunk(root, rel, limits) {
             Ok(Some(c)) => chunks.push(c),
             Ok(None) => {}
             Err(e) => excluded.push(e),
@@ -392,12 +396,12 @@ pub fn select_with(chunks: Vec<(String, String)>, limits: &Limits) -> (Vec<FileD
         } else if bytes > limits.max_file_bytes {
             excluded.push(Excluded {
                 path,
-                reason: fill(tx.file_too_big, &[("bytes", &bytes.to_string()), ("max", &limits.max_file_bytes.to_string())]),
+                reason: fill(tx.file_too_big, &[("bytes", &bytes.to_string()), ("max", &limits.max_file_bytes.to_string())]) + if limits.in_app { tx.hint_file_app } else { "" },
             });
         } else if total + bytes > limits.max_total_bytes {
             excluded.push(Excluded {
                 path,
-                reason: fill(tx.total_too_big, &[("max", &limits.max_total_bytes.to_string())]),
+                reason: fill(tx.total_too_big, &[("max", &limits.max_total_bytes.to_string())]) + if limits.in_app { tx.hint_total_app } else { "" },
             });
         } else {
             total += bytes;
@@ -839,6 +843,26 @@ mod tests {
         std::fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
         std::fs::write(dir.join("c.txt"), "c\n").unwrap();
         dir
+    }
+
+    /// 大きさの上限の理由には、アプリ（`in_app`）のときだけ、どの設定で変えるかを足す。差分・未追跡の 1 ファイル超過と、合計超過。
+    #[test]
+    fn size_limit_reasons_name_the_setting_only_in_the_app() {
+        let dir = base_repo("limit-hint");
+        let tx = &Lang::Ja.texts().exclude;
+        for in_app in [true, false] {
+            let per_file = take_with(dir.to_str().unwrap(), &Limits { max_file_bytes: 1, in_app, ..Limits::default() }).unwrap();
+            let total = take_with(dir.to_str().unwrap(), &Limits { max_total_bytes: 1, in_app, ..Limits::default() }).unwrap();
+            for (snap, own, other) in [(&per_file, tx.hint_file_app, tx.hint_total_app), (&total, tx.hint_total_app, tx.hint_file_app)] {
+                // a.txt（追跡）と c.txt（未追跡）の両方
+                for path in ["a.txt", "c.txt"] {
+                    let r = &snap.excluded.iter().find(|e| e.path == path).unwrap().reason;
+                    assert_eq!(r.ends_with(own), in_app, "{path}: {r}");
+                    assert!(!r.contains(other), "{path}: {r}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn paths(s: &Snapshot) -> Vec<&str> {

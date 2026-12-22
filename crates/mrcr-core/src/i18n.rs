@@ -389,6 +389,10 @@ pub struct SpecTexts {
     pub stdin_once: &'static str,
     pub stdin_read: &'static str,
     pub stdin_name: &'static str,
+    /// 文字数の上限のエラーに足す、変え方（アプリ）
+    pub hint_app: &'static str,
+    /// 同じく、CLI・Git フック（変えられない）
+    pub hint_cli: &'static str,
     pub folder_not_relative: &'static str,
     pub folder_parent_dir: &'static str,
     pub resolve_folder: &'static str,
@@ -509,6 +513,9 @@ pub struct ExcludeTexts {
     pub empty: &'static str,
     pub file_too_big: &'static str,
     pub total_too_big: &'static str,
+    /// 大きさの上限の理由に足す、変え方（アプリだけ）
+    pub hint_file_app: &'static str,
+    pub hint_total_app: &'static str,
     pub untracked_more_path: &'static str,
     pub untracked_more_reason: &'static str,
 }
@@ -1721,7 +1728,7 @@ pub static TEXTS_JA: Texts = Texts {
         replace_store: "設計書フォルダの設定を置き換えられません（{path}）: {cause}",
         canon: "設計書フォルダを確かめられません（{path}）: {cause}",
         not_directory: "設計書フォルダがフォルダではありません（{path}）",
-        too_many: "設計書フォルダは、{max} 個まで登録できます。どれかの登録を外してから、足してください",
+        too_many: "設計書フォルダは、{max} 個まで登録できます（この上限は変えられません）。どれかの登録を外してから、足してください",
         lock: "設計書フォルダの設定のロックを取れません（{path}）: {cause}",
     },
     hook_err: HookErrTexts {
@@ -1735,7 +1742,7 @@ pub static TEXTS_JA: Texts = Texts {
         bad_recipe_name: "観点の名前 `{name}` は使えません（英数字・ハイフン・下線だけ。{max} 文字まで）",
         bad_spec_path: "設計書のパスが正しくありません（空・長すぎる・改行を含む）",
         spec_colon: "設計書のパスに `:` は使えません（章の指定は、まだできません）",
-        too_many_specs: "設計書が多すぎます（{n} 件）。上限は {max} 件です",
+        too_many_specs: "設計書が多すぎます（{n} 件）。上限は {max} 件です（変えられません）",
         spec_ext: "設計書は .md または .txt のファイルだけ指定できます",
         spec_not_file: "設計書がファイルではありません: {path}",
         recipe_not_found: "観点 `{id}` が見つかりません",
@@ -1858,13 +1865,15 @@ pub static TEXTS_JA: Texts = Texts {
         heading_not_found: "指定された見出し「{title}」が見つかりません",
         bad_ext: "基準の文書は .md または .txt のみ対応しています",
         read_failed: "基準文書を読み込めません: {path}: {cause}",
-        too_many: "基準の文書が多すぎます（{n} 件）。上限は {max} 件です。必要なものに絞ってください。",
+        too_many: "基準の文書が多すぎます（{n} 件）。上限は {max} 件です（変えられません）。必要なものに絞ってください。",
         total_too_long: "基準の文書の合計の文字数（{total} 文字）が上限（{max} 文字）を超えています（{breakdown}）。対象の節（見出し）を絞り込むか、文書を減らしてください。",
         breakdown_item: "{name}: {n} 文字",
         breakdown_sep: "、",
         stdin_once: "標準入力（--spec -）は 1 回までです",
         stdin_read: "標準入力からの読み込みに失敗しました: {cause}",
         stdin_name: "標準入力の要件（{count}文字）",
+        hint_app: "上限は、設定の「送る内容」→「設計書の文字数の上限」で変えられます。",
+        hint_cli: "この上限は、CLI と Git フックでは変えられません。",
         folder_not_relative: "設計書フォルダからの相対パスを指定してください",
         folder_parent_dir: "設計書フォルダの外を指すパス（..）は指定できません",
         resolve_folder: "設計書フォルダを読めません: {cause}",
@@ -1914,7 +1923,7 @@ pub static TEXTS_JA: Texts = Texts {
     },
     notes: NotesTexts {
         no_such: "指摘 {index} 番は無い（{n} 件）",
-        memo_too_long: "メモが長すぎます（{max} 文字まで。いまは {n} 文字）",
+        memo_too_long: "メモが長すぎます（{max} 文字まで。この上限は変えられません。いまは {n} 文字）",
         only_fix: "「対応」にした指摘だけ、対応済みにできます（先に、仕分けを「対応」にしてください）",
         write_memo: "メモを書けない: {cause}",
         write_done: "対応済みの印を書けない: {cause}",
@@ -1933,7 +1942,7 @@ pub static TEXTS_JA: Texts = Texts {
         no_marker: "指示 `{id}` は使いませんでした（先頭に `<!-- paths: ... -->` のマーカーがありません。全体に当てることはしません）",
         no_globs: "指示 `{id}` は使いませんでした（マーカーに glob がありません）",
         empty: "指示 `{id}` は使いませんでした（本文が空です）",
-        too_long: "指示 `{id}` は使いませんでした（本文が {len} 文字で、上限の {max} 文字を超えています。切り詰めはしません）",
+        too_long: "指示 `{id}` は使いませんでした（本文が {len} 文字で、上限の {max} 文字を超えています。この上限は変えられません。切り詰めはしません）",
         unsupported_glob: "指示 `{id}` の glob `{glob}` は対応しない記法です（{syntax}・`[abc]`・先頭の `!`・不正な `**`）。文字のまま照合するため、何にも当たりません。複数ほしいときは、カンマで glob を並べてください",
     },
     datadir: DatadirTexts {
@@ -1953,6 +1962,8 @@ pub static TEXTS_JA: Texts = Texts {
         empty: "空のファイル",
         file_too_big: "1 ファイルの上限を超えた（{bytes} バイト > {max}）",
         total_too_big: "合計の上限を超えた（上限 {max} バイト）",
+        hint_file_app: "（設定の「1 ファイルの差分の上限」で変えられます）",
+        hint_total_app: "（設定の「送る差分の合計の上限」で変えられます）",
         untracked_more_path: "（他の未追跡 {n} 件）",
         untracked_more_reason: "未追跡が多すぎる（先頭 {n} 件だけ取り込んだ）",
     },
@@ -2480,7 +2491,7 @@ pub static TEXTS_EN: Texts = Texts {
         replace_store: "Cannot replace the design folder settings ({path}): {cause}",
         canon: "Cannot check the design folder ({path}): {cause}",
         not_directory: "The design folder is not a folder ({path})",
-        too_many: "You can register up to {max} design folders. Remove one first, then add this one",
+        too_many: "You can register up to {max} design folders (this limit cannot be changed). Remove one first, then add this one",
         lock: "Cannot lock the design folder settings ({path}): {cause}",
     },
     hook_err: HookErrTexts {
@@ -2494,7 +2505,7 @@ pub static TEXTS_EN: Texts = Texts {
         bad_recipe_name: "The aspect name `{name}` cannot be used (only letters, digits, hyphens and underscores; up to {max} characters)",
         bad_spec_path: "The design document path is invalid (empty, too long or containing a line break)",
         spec_colon: "`:` cannot be used in a design document path (specifying a section is not supported yet)",
-        too_many_specs: "Too many design documents ({n}). The limit is {max}",
+        too_many_specs: "Too many design documents ({n}). The limit is {max} and cannot be changed",
         spec_ext: "Only .md or .txt files can be specified as design documents",
         spec_not_file: "The design document is not a file: {path}",
         recipe_not_found: "The aspect `{id}` was not found",
@@ -2617,13 +2628,15 @@ pub static TEXTS_EN: Texts = Texts {
         heading_not_found: "The specified heading \"{title}\" was not found",
         bad_ext: "Reference documents support only .md or .txt",
         read_failed: "Cannot read the reference document: {path}: {cause}",
-        too_many: "Too many reference documents ({n}). The limit is {max}. Narrow them down to what you need.",
+        too_many: "Too many reference documents ({n}). The limit is {max} and cannot be changed. Narrow them down to what you need.",
         total_too_long: "The total number of characters in the reference documents ({total}) exceeds the limit ({max}) ({breakdown}). Narrow them down to sections (headings) or use fewer documents.",
         breakdown_item: "{name}: {n} characters",
         breakdown_sep: ", ",
         stdin_once: "Standard input (--spec -) can be used only once",
         stdin_read: "Failed to read from standard input: {cause}",
         stdin_name: "Requirements from standard input ({count} characters)",
+        hint_app: "You can change the limit in Settings → Diff & Context → Max design document size.",
+        hint_cli: "This limit cannot be changed for the CLI and Git hooks.",
         folder_not_relative: "Specify a path relative to the design folder",
         folder_parent_dir: "A path that points outside the design folder (..) cannot be specified",
         resolve_folder: "Cannot read the design folder: {cause}",
@@ -2673,7 +2686,7 @@ pub static TEXTS_EN: Texts = Texts {
     },
     notes: NotesTexts {
         no_such: "There is no finding #{index} ({n} findings)",
-        memo_too_long: "The memo is too long (up to {max} characters; it is {n} now)",
+        memo_too_long: "The memo is too long (up to {max} characters, which cannot be changed; it is {n} now)",
         only_fix: "Only findings marked \"Fix\" can be marked as done (first set the triage to \"Fix\")",
         write_memo: "Cannot write the memo: {cause}",
         write_done: "Cannot write the done mark: {cause}",
@@ -2692,7 +2705,7 @@ pub static TEXTS_EN: Texts = Texts {
         no_marker: "The instruction `{id}` was not used (it has no `<!-- paths: ... -->` marker at the top; it is not applied to everything)",
         no_globs: "The instruction `{id}` was not used (the marker has no glob)",
         empty: "The instruction `{id}` was not used (the body is empty)",
-        too_long: "The instruction `{id}` was not used (the body is {len} characters, over the limit of {max}; it is not truncated)",
+        too_long: "The instruction `{id}` was not used (the body is {len} characters, over the limit of {max}, which cannot be changed; it is not truncated)",
         unsupported_glob: "The glob `{glob}` of the instruction `{id}` uses unsupported syntax ({syntax}, `[abc]`, a leading `!`, an invalid `**`). It is matched literally, so it matches nothing. To specify several, list the globs separated by commas",
     },
     datadir: DatadirTexts {
@@ -2712,6 +2725,8 @@ pub static TEXTS_EN: Texts = Texts {
         empty: "Empty file",
         file_too_big: "Over the per-file limit ({bytes} bytes > {max})",
         total_too_big: "Over the total limit ({max} bytes)",
+        hint_file_app: " (change it in Settings: Max file size in diff)",
+        hint_total_app: " (change it in Settings: Max total diff size)",
         untracked_more_path: "(other untracked: {n})",
         untracked_more_reason: "Too many untracked files (only the first {n} were included)",
     },
@@ -3538,6 +3553,8 @@ mod builtin_recipe_tests {
             ("stdin_once", ja.stdin_once, en.stdin_once),
             ("stdin_read", ja.stdin_read, en.stdin_read),
             ("stdin_name", ja.stdin_name, en.stdin_name),
+            ("hint_app", ja.hint_app, en.hint_app),
+            ("hint_cli", ja.hint_cli, en.hint_cli),
             ("folder_not_relative", ja.folder_not_relative, en.folder_not_relative),
             ("folder_parent_dir", ja.folder_parent_dir, en.folder_parent_dir),
             ("resolve_folder", ja.resolve_folder, en.resolve_folder),
@@ -3548,7 +3565,7 @@ mod builtin_recipe_tests {
             ("folder_not_set", ja.folder_not_set, en.folder_not_set),
             ("ext_spec_failed", ja.ext_spec_failed, en.ext_spec_failed),
         ];
-        assert_eq!(all.len(), 26);
+        assert_eq!(all.len(), 28);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert_eq!(placeholders(j), placeholders(e), "{name}: {{…}} の名前が、日本語と英語で違います");
@@ -3720,10 +3737,12 @@ mod builtin_recipe_tests {
             ("empty", ja.empty, en.empty),
             ("file_too_big", ja.file_too_big, en.file_too_big),
             ("total_too_big", ja.total_too_big, en.total_too_big),
+            ("hint_file_app", ja.hint_file_app, en.hint_file_app),
+            ("hint_total_app", ja.hint_total_app, en.hint_total_app),
             ("untracked_more_path", ja.untracked_more_path, en.untracked_more_path),
             ("untracked_more_reason", ja.untracked_more_reason, en.untracked_more_reason),
         ];
-        assert_eq!(all.len(), 10);
+        assert_eq!(all.len(), 12);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");

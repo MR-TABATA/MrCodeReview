@@ -1641,6 +1641,13 @@ export const MESSAGES: Record<Lang, Messages> = {
         when: 'Increase for large refactorings or comprehensive changes.',
         unit: ' bytes',
       },
+      max_spec_chars: {
+        label: 'Max design document size',
+        description: 'Total character limit for the design, spec and convention files used as the review reference (a single file cannot exceed it either). Over the limit is an error; nothing is truncated. Applies to reviews run in the app; the CLI and Git hooks keep the recommended value.',
+        why: 'Enough for a requirements, design and tasks set without letting cost grow too much.',
+        when: 'Increase to use a large document as a whole instead of narrowing it to sections.',
+        unit: ' characters',
+      },
       max_untracked_files: {
         label: 'Max untracked files',
         description: 'Maximum number of newly added (untracked) files to include.',

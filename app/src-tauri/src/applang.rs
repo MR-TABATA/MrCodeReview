@@ -67,16 +67,12 @@ macro_rules! converters {
 }
 
 converters! {
-    /// スナップショットの失敗を、アプリのいまの表示言語で文にする（画面へ返す境目で使う）。
-    snapshot_error, snapshot_error_with: mrcr_core::snapshot::SnapshotError;
     /// 履歴（`store.rs`）の失敗を、アプリのいまの表示言語で文にする（画面へ返す境目で使う）。
     store_error, store_error_with: mrcr_core::store::StoreError;
     /// フックの設定・インストールの失敗を、アプリのいまの表示言語で文にする。
     hook_error, hook_error_with: mrcr_core::hooks::HookError;
     /// 信頼の記録の失敗を、アプリのいまの表示言語で文にする。
     trust_error, trust_error_with: mrcr_core::trust::TrustError;
-    /// 基準の文書の失敗を、アプリのいまの表示言語で文にする。
-    spec_error, spec_error_with: mrcr_core::spec::SpecError;
     /// 設計書フォルダの設定の失敗を、アプリのいまの表示言語で文にする。
     spec_folder_error, spec_folder_error_with: mrcr_core::spec_folder::SpecFolderError;
     /// API キーの保管の失敗を、アプリのいまの表示言語で文にする。
@@ -89,6 +85,31 @@ converters! {
     notes_error, notes_error_with: mrcr_core::notes::NotesError;
     /// エージェントの報告の失敗を、アプリのいまの表示言語で文にする。
     agent_report_error, agent_report_error_with: mrcr_core::agent_report::AgentReportError;
+}
+
+/// スナップショットの失敗を、アプリのいまの表示言語で文にする（画面へ返す境目で使う）。大きさの上限には、変え方を足す。
+pub fn snapshot_error(e: mrcr_core::snapshot::SnapshotError) -> String {
+    snapshot_error_with(&CURRENT, e)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn snapshot_error_with(cur: &Current, e: mrcr_core::snapshot::SnapshotError) -> String {
+    let m = e.message(cur.get());
+    match e {
+        mrcr_core::snapshot::SnapshotError::FileTooBig { .. } => m + cur.get().texts().exclude.hint_file_app,
+        _ => m,
+    }
+}
+
+/// 基準の文書の失敗を、アプリのいまの表示言語で文にする。文字数の上限には、変え方を足す。
+pub fn spec_error(e: mrcr_core::spec::SpecError) -> String {
+    spec_error_with(&CURRENT, e)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn spec_error_with(cur: &Current, e: mrcr_core::spec::SpecError) -> String {
+    let m = e.message(cur.get());
+    if e.is_length_limit() { format!("{m} {}", cur.get().texts().spec.hint_app) } else { m }
 }
 
 /// スナップショットの失敗を、枠の文に入れて文にする（枠も、いまの表示言語で組み立てる）。
@@ -118,6 +139,18 @@ mod tests {
     fn the_initial_state_is_the_default_language_and_an_unknown_index_falls_back_to_it() {
         assert_eq!(lang_at(0), Lang::default());
         assert_eq!(lang_at(usize::MAX), Lang::default());
+    }
+
+    #[test]
+    fn only_the_oversize_file_error_names_the_setting_in_both_languages() {
+        use mrcr_core::snapshot::SnapshotError;
+        for (code, lang) in SUPPORTED {
+            let cur = Current::new();
+            cur.set(*lang);
+            let hint = lang.texts().exclude.hint_file_app;
+            assert!(snapshot_error_with(&cur, SnapshotError::FileTooBig { bytes: 2, max: 1 }).ends_with(hint), "{code}");
+            assert!(!snapshot_error_with(&cur, SnapshotError::GitSpawn { cause: "x".into() }).contains(hint), "{code}");
+        }
     }
 
     #[test]

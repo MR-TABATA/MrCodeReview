@@ -60,6 +60,7 @@ export class SpecView {
   private files: string[] = [];
   private items: SpecItem[] = [];
   private pasteText: string = '';
+  private maxChars = MAX_SPEC_CHARS;
   private folders: SpecFolderInfo[] = [];
   /** 登録の一覧を読めなかった理由（読めたら null） */
   private foldersError: string | null = null;
@@ -327,6 +328,14 @@ export class SpecView {
     return trimmed ? [{ source_type: 'paste' as const, paste_text: trimmed }] : [];
   }
 
+  /** 文字数の上限。表示中のリポジトリで実際に効く設定の値を、呼び出し側が渡す（検査するのは Rust。ここは表示と、実行ボタンの可否） */
+  public setMaxChars(max: number): void {
+    if (max === this.maxChars) return;
+    this.maxChars = max;
+    this.updateCharCounter();
+    this.notifyChange();
+  }
+
   public isValid(): boolean {
     if (!this.enabled) {
       return true;
@@ -335,11 +344,14 @@ export class SpecView {
       return this.items.length >= 1 && this.items.length <= MAX_SPEC_FILES;
     }
     const chars = this.pasteText.trim().length;
-    return chars > 0 && chars <= MAX_SPEC_CHARS;
+    return chars > 0 && chars <= this.maxChars;
   }
 
   /** ファイルを 1 件、一覧に足す。同じファイル（節を選ぶ前のもの）が既にあるときと、上限のときは、足さない */
-  public async addFile(filePath: string, origin: SpecOrigin = 'file'): Promise<void> {
+  public async addFile(filePath: string, from: SpecOrigin = 'file'): Promise<void> {
+    // 「ファイルを選択…」やパス入力で、登録した設計書フォルダの中の絶対パスが来たら、設計書フォルダのファイルとして足す。
+    // リポジトリの中のファイルは、呼び出し側が相対パスにして渡すので、ここには当たらない
+    const origin: SpecOrigin = from === 'file' && this.folderOf(filePath.trim()) !== null ? 'folder' : from;
     const path = filePath.trim();
     if (!path) {
       return;
@@ -614,8 +626,8 @@ export class SpecView {
   private updateCharCounter(): void {
     const chars = this.pasteText.length;
     const estTokens = Math.ceil(chars / 2);
-    if (chars > MAX_SPEC_CHARS) {
-      this.charCounter.textContent = this.messages.specView.charCountOver(chars, MAX_SPEC_CHARS);
+    if (chars > this.maxChars) {
+      this.charCounter.textContent = this.messages.specView.charCountOver(chars, this.maxChars);
       this.charCounter.classList.add('over-limit');
     } else {
       this.charCounter.textContent = this.messages.specView.charCount(chars, estTokens);

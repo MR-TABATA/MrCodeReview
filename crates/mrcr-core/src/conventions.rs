@@ -84,10 +84,15 @@ impl Found {
 
 /// 規約ファイルを、基準の文書にする（`--spec` の分とは、呼び出し側で合わせて `spec::check_spec_set` に掛ける）。
 pub fn contexts(found: &Found) -> Result<Vec<SpecContext>, crate::spec::SpecError> {
+    contexts_within(found, crate::spec::MAX_SPEC_CHARS)
+}
+
+/// `contexts` の、1 件の文字数の上限を指定する形。
+pub fn contexts_within(found: &Found, max_chars: usize) -> Result<Vec<SpecContext>, crate::spec::SpecError> {
     found
         .files
         .iter()
-        .map(|(name, text)| SpecContext::new(SpecSource::File { path: name.clone(), section: None }, name.clone(), text.clone()))
+        .map(|(name, text)| SpecContext::new_within(SpecSource::File { path: name.clone(), section: None }, name.clone(), text.clone(), max_chars))
         .collect()
 }
 

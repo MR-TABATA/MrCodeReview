@@ -1045,7 +1045,8 @@ async fn list_spec_folder_sections(state: tauri::State<'_, AppState>, path: Stri
 
 fn spec_folder_sections(data_dir: &Path, path: &str) -> Result<Vec<spec::SectionMeta>, String> {
     let folders = spec_folder::list(data_dir).map_err(applang::spec_folder_error)?;
-    let ctx = spec::load_ext_spec_part(&folders, Path::new(path), None).map_err(applang::spec_error)?;
+    // 節の一覧は、文字数の上限をかけない（上限を超える文書も、節を選んで絞れるように）
+    let ctx = spec::load_ext_spec_part_within(&folders, Path::new(path), None, usize::MAX).map_err(applang::spec_error)?;
     Ok(spec::parse_markdown_sections(&ctx.content))
 }
 
@@ -1057,27 +1058,42 @@ async fn preview_spec(
     param: SpecParam,
 ) -> Result<SpecPreview, String> {
     let data_dir = state.data_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        repos::require_registered(&data_dir, &repo).map_err(|e| e.localized())?;
-        let top = snapshot::toplevel(&repo).map_err(applang::snapshot_error)?;
-        let folders = registered_spec_folders_if_used(&data_dir, std::slice::from_ref(&param))?;
-        let ctx = build_spec_context(Path::new(&top), &folders, &param)?;
-        let sections = if let spec::SpecSource::File { .. } = &ctx.source {
-            spec::parse_markdown_sections(&ctx.content)
-        } else {
-            Vec::new()
-        };
-        Ok(SpecPreview {
-            display_name: ctx.display_name,
-            content: ctx.content,
-            char_count: ctx.char_count,
-            estimated_tokens: ctx.char_count / 3,
-            content_hash: ctx.content_hash,
-            sections,
-        })
+    tauri::async_runtime::spawn_blocking(move || preview_spec_in(&data_dir, &repo, param)).await.map_err(|e| e.to_string())?
+}
+
+/// 画面の貼り付け欄が使う、このリポジトリで実際に効く、基準の文書の文字数の上限。
+#[tauri::command]
+async fn spec_char_limit(state: tauri::State<'_, AppState>, repo: String) -> Result<usize, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || spec_char_limit_of(&data_dir, &repo)).await.map_err(|e| e.to_string())?
+}
+
+fn spec_char_limit_of(data_dir: &Path, repo: &str) -> Result<usize, String> {
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
+    // 文書を直接指定したときは、個人の設定だけ
+    let top = if Path::new(repo).is_file() { None } else { Some(snapshot::toplevel(repo).map_err(applang::snapshot_error)?) };
+    Ok(settings::load_effective(data_dir, top.as_deref().map(Path::new))?.settings.max_spec_chars)
+}
+
+fn preview_spec_in(data_dir: &Path, repo: &str, param: SpecParam) -> Result<SpecPreview, String> {
+    repos::require_registered(data_dir, repo).map_err(|e| e.localized())?;
+    let top = snapshot::toplevel(repo).map_err(applang::snapshot_error)?;
+    let folders = registered_spec_folders_if_used(data_dir, std::slice::from_ref(&param))?;
+    let max_chars = settings::load_effective(data_dir, Some(Path::new(&top)))?.settings.max_spec_chars;
+    let ctx = build_spec_context(Path::new(&top), &folders, &param, max_chars)?;
+    let sections = if let spec::SpecSource::File { .. } = &ctx.source {
+        spec::parse_markdown_sections(&ctx.content)
+    } else {
+        Vec::new()
+    };
+    Ok(SpecPreview {
+        display_name: ctx.display_name,
+        content: ctx.content,
+        char_count: ctx.char_count,
+        estimated_tokens: ctx.char_count / 3,
+        content_hash: ctx.content_hash,
+        sections,
     })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 /// 指定に設計書フォルダのもの（`"folder"`）があるときだけ、登録した設計書フォルダを読む。
@@ -1090,7 +1106,7 @@ fn registered_spec_folders_if_used(data_dir: &Path, params: &[SpecParam]) -> Res
     }
 }
 
-fn build_spec_context(repo_root: &Path, folders: &[PathBuf], param: &SpecParam) -> Result<spec::SpecContext, String> {
+fn build_spec_context(repo_root: &Path, folders: &[PathBuf], param: &SpecParam, max_chars: usize) -> Result<spec::SpecContext, String> {
     match param.source_type.as_str() {
         "folder" => {
             // 設計書フォルダの設計書は、絶対パス（登録したフォルダのどれかの中）
@@ -1098,7 +1114,7 @@ fn build_spec_context(repo_root: &Path, folders: &[PathBuf], param: &SpecParam) 
             if path.is_empty() {
                 return Err(tx().spec_path_missing.into());
             }
-            spec::load_ext_spec_part(folders, Path::new(path), param.section.as_deref()).map_err(applang::spec_error)
+            spec::load_ext_spec_part_within(folders, Path::new(path), param.section.as_deref(), max_chars).map_err(applang::spec_error)
         }
         "file" => {
             let rel = param.file_path.as_deref().unwrap_or("").trim();
@@ -1118,13 +1134,14 @@ fn build_spec_context(repo_root: &Path, folders: &[PathBuf], param: &SpecParam) 
                 }
                 None => (full_text, rel.to_string()),
             };
-            spec::SpecContext::new(
+            spec::SpecContext::new_within(
                 spec::SpecSource::File {
                     path: rel.to_string(),
                     section: param.section.clone(),
                 },
                 display_name,
                 content,
+                max_chars,
             )
             .map_err(applang::spec_error)
         }
@@ -1135,10 +1152,11 @@ fn build_spec_context(repo_root: &Path, folders: &[PathBuf], param: &SpecParam) 
             }
             let count = text.chars().count();
             let display_name = format!("貼り付けた要件（{}文字）", count);
-            spec::SpecContext::new(
+            spec::SpecContext::new_within(
                 spec::SpecSource::DirectPaste,
                 display_name,
                 text,
+                max_chars,
             )
             .map_err(applang::spec_error)
         }
@@ -1150,7 +1168,7 @@ fn build_spec_context(repo_root: &Path, folders: &[PathBuf], param: &SpecParam) 
 ///
 /// CLI（`spec::load_spec_set`）と同じ規則: 1 件でも読めなければ全体を失敗にする／同じファイル・同じ節は 1 件にまとめる／
 /// 貼り付けは 1 件まで／件数と合計の文字数は `spec::check_spec_set` で確かめる（超えたら切り捨てずにエラー）。
-fn build_spec_set(repo_root: &Path, folders: &[PathBuf], params: &[SpecParam]) -> Result<Vec<spec::SpecContext>, String> {
+fn build_spec_set(repo_root: &Path, folders: &[PathBuf], params: &[SpecParam], max_chars: usize) -> Result<Vec<spec::SpecContext>, String> {
     let mut out: Vec<spec::SpecContext> = Vec::new();
     let mut seen: Vec<(PathBuf, Option<String>)> = Vec::new();
     let mut seen_folder: Vec<(PathBuf, Option<String>)> = Vec::new();
@@ -1189,9 +1207,9 @@ fn build_spec_set(repo_root: &Path, folders: &[PathBuf], params: &[SpecParam]) -
             }
             _ => {}
         }
-        out.push(build_spec_context(repo_root, folders, p)?);
+        out.push(build_spec_context(repo_root, folders, p, max_chars)?);
     }
-    spec::check_spec_set(&out).map_err(applang::spec_error)?;
+    spec::check_spec_set_within(&out, max_chars).map_err(applang::spec_error)?;
     Ok(out)
 }
 
@@ -1398,7 +1416,7 @@ fn run_review_with_specs(
 
     // 基準文書（設計書・仕様書）のコンテキスト構築
     let folders = registered_spec_folders_if_used(data_dir, spec_params)?;
-    let mut spec_ctxs = build_spec_set(Path::new(&top), &folders, spec_params)?;
+    let mut spec_ctxs = build_spec_set(Path::new(&top), &folders, spec_params, settings.max_spec_chars)?;
     // 観点 `conventions`: 規約ファイル（根の CLAUDE.md・AGENTS.md）を基準にする。確認が済んでいなければ、送らず、理由つきで止める。
     // 指定された設計書は、規約ファイルに足す（件数・文字数は合わせて数える）。規約ファイルは、ほかの観点には渡さない
     let is_conventions = recipe.id == mrcr_core::conventions::RECIPE_ID;
@@ -1409,9 +1427,9 @@ fn run_review_with_specs(
         if let Some(why) = gate.conventions_blocked(applang::get()) {
             return Err(i18n::fill(tx().recipe_cannot_run, &[("id", &recipe_id), ("why", &why)]));
         }
-        let mut all = mrcr_core::conventions::contexts(&gate.conv).map_err(applang::spec_error)?;
+        let mut all = mrcr_core::conventions::contexts_within(&gate.conv, settings.max_spec_chars).map_err(applang::spec_error)?;
         all.extend(spec_ctxs);
-        mrcr_core::spec::check_spec_set(&all).map_err(applang::spec_error)?;
+        mrcr_core::spec::check_spec_set_within(&all, settings.max_spec_chars).map_err(applang::spec_error)?;
         spec_ctxs = all;
     }
     if spec_ctxs.is_empty() && recipe.needs_spec {
@@ -2359,6 +2377,7 @@ pub fn run() {
             continue_info,
             list_spec_files,
             list_spec_sections,
+            spec_char_limit,
             list_spec_folders,
             add_spec_folder,
             remove_spec_folder,
@@ -2713,6 +2732,118 @@ mod tests {
     }
 
     /// 設定の上限が、文書の直接指定（プレビューとレビュー実行）にも効く。上げれば通り、既定のままなら弾き、設定ファイルが壊れていれば、既定値に戻さずエラーにする。
+    #[test]
+    fn a_folder_design_document_follows_the_limit_given_by_the_setting() {
+        let fx = FolderFx::new("spec-limit", true);
+        std::fs::write(fx.docs.join("big.md"), "a".repeat(spec::MAX_SPEC_CHARS + 1)).unwrap();
+        let folders = [fx.docs.clone()];
+        let params = [fx.sp("big.md", None)];
+        let e = build_spec_set(&fx.repo, &folders, &params, spec::MAX_SPEC_CHARS).unwrap_err();
+        assert!(e.ends_with(i18n::Lang::Ja.texts().spec.hint_app), "{e}");
+        assert_eq!(build_spec_set(&fx.repo, &folders, &params, spec::MAX_SPEC_CHARS + 1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_spec_limit_setting_reaches_both_the_preview_and_the_review() {
+        let fx = FolderFx::new("spec-setting", true);
+        std::fs::write(fx.docs.join("big.md"), "a".repeat(35_000)).unwrap();
+        let repo = fx.repo.to_str().unwrap();
+        let preview = || preview_spec_in(&fx.data, repo, fx.sp("big.md", None));
+        // 推奨値（30,000）: どちらも失敗
+        assert!(preview().is_err());
+        assert!(fx.run(&[fx.sp("big.md", None)]).is_err());
+        std::fs::write(settings::path(&fx.data), r#"{"max_spec_chars": 40000}"#).unwrap();
+        assert_eq!(preview().unwrap().char_count, 35_000);
+        assert!(fx.run(&[fx.sp("big.md", None)]).unwrap().error.is_none());
+    }
+
+    #[test]
+    fn repo_files_and_pasted_text_follow_the_spec_limit_setting() {
+        let fx = FolderFx::new("spec-repo-paste", true);
+        std::fs::write(fx.repo.join("docs/big.md"), "a".repeat(35_000)).unwrap();
+        std::fs::write(fx.repo.join("docs/small.md"), "a".repeat(1_001)).unwrap();
+        let file = spec_file("docs/big.md", None);
+        let paste = spec_paste(&"a".repeat(35_000));
+        for p in [&file, &paste] {
+            assert!(fx.run(std::slice::from_ref(p)).is_err(), "推奨値では失敗");
+        }
+        std::fs::write(settings::path(&fx.data), r#"{"max_spec_chars": 40000}"#).unwrap();
+        for p in [&file, &paste] {
+            assert!(fx.run(std::slice::from_ref(p)).unwrap().error.is_none());
+        }
+        std::fs::write(settings::path(&fx.data), r#"{"max_spec_chars": 1000}"#).unwrap();
+        for p in [spec_file("docs/small.md", None), spec_paste(&"a".repeat(1_001))] {
+            assert!(fx.run(&[p]).is_err(), "下げた上限にも従う");
+        }
+    }
+
+    /// 画面に渡す上限は、個人の設定に、リポジトリ側の設定を重ねた値
+    #[test]
+    fn the_limit_given_to_the_screen_is_the_effective_one() {
+        let fx = FolderFx::new("spec-screen-limit", false);
+        let repo = fx.repo.to_str().unwrap();
+        assert_eq!(spec_char_limit_of(&fx.data, repo).unwrap(), spec::MAX_SPEC_CHARS);
+        std::fs::write(settings::path(&fx.data), r#"{"max_spec_chars": 40000}"#).unwrap();
+        assert_eq!(spec_char_limit_of(&fx.data, repo).unwrap(), 40_000);
+        std::fs::create_dir_all(fx.repo.join(".mrcodereview")).unwrap();
+        std::fs::write(fx.repo.join(".mrcodereview/settings.json"), r#"{"max_spec_chars": 50000}"#).unwrap();
+        assert_eq!(spec_char_limit_of(&fx.data, repo).unwrap(), 50_000);
+    }
+
+    #[test]
+    fn the_total_of_conventions_and_specs_follows_the_spec_limit_setting() {
+        let repo = demo_repo("conventions-total");
+        let repo_s = repo.to_str().unwrap();
+        let data = std::env::temp_dir().join(format!("mrcr-conv-total-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        repos::add(&data, repo_s, None).unwrap();
+        std::fs::write(settings::path(&data), r#"{"max_spec_chars": 40000}"#).unwrap();
+        let run = |conv: usize, spec_chars: usize| {
+            std::fs::write(repo.join("CLAUDE.md"), "a".repeat(conv)).unwrap();
+            let shown = repo_trust_checked(&data, repo_s).unwrap();
+            repo_trust_confirm_conventions_checked(&data, repo_s, &shown.conventions.hash).unwrap();
+            run_review_with_specs(&data, repo_s, "conventions", "mock", None, Some("ja"), &[spec_paste(&"b".repeat(spec_chars))])
+        };
+        assert!(run(20_000, 15_000).unwrap().error.is_none());
+        assert!(run(25_000, 20_000).is_err());
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_conventions_recipe_follows_the_spec_limit_setting() {
+        let repo = demo_repo("conventions-limit");
+        let repo_s = repo.to_str().unwrap();
+        let data = std::env::temp_dir().join(format!("mrcr-conv-limit-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        repos::add(&data, repo_s, None).unwrap();
+        let run_with = |chars: usize, limit: Option<usize>| {
+            std::fs::write(repo.join("CLAUDE.md"), "a".repeat(chars)).unwrap();
+            let shown = repo_trust_checked(&data, repo_s).unwrap();
+            repo_trust_confirm_conventions_checked(&data, repo_s, &shown.conventions.hash).unwrap();
+            match limit {
+                Some(n) => std::fs::write(settings::path(&data), format!(r#"{{"max_spec_chars": {n}}}"#)).unwrap(),
+                None => {
+                    let _ = std::fs::remove_file(settings::path(&data));
+                }
+            }
+            run_review_checked(&data, repo_s, "conventions", "mock", None)
+        };
+        assert!(run_with(35_000, None).is_err(), "推奨値では失敗");
+        assert!(run_with(35_000, Some(40_000)).is_ok(), "上げた設定に従う");
+        assert!(run_with(1_001, Some(1_000)).is_err(), "下げた設定にも従う");
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_design_document_over_the_limit_still_lists_its_sections() {
+        let fx = FolderFx::new("big-sections", true);
+        std::fs::write(fx.docs.join("big.md"), format!("# 一\n{}\n## 二\n本文\n", "a".repeat(spec::MAX_SPEC_CHARS))).unwrap();
+        let sections = spec_folder_sections(&fx.data, &fx.abs("big.md")).unwrap();
+        assert_eq!(sections.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["一", "二"]);
+    }
+
     #[test]
     fn a_document_given_directly_follows_the_max_file_bytes_setting_in_preview_and_review() {
         let dir = std::env::temp_dir().join(format!("mrcr-doc-limit-{}", std::process::id()));
@@ -4027,7 +4158,7 @@ mod tests {
         assert!(rec.prompt.contains("節の本文GF2") && rec.prompt.contains("要件の本文GG1"));
         assert!(!rec.prompt.contains("外の本文GF1"), "節の指定は効く");
         // プレビューも、フォルダの設計書を読める
-        let ctx = build_spec_context(&fx.repo, &[fx.docs.clone()], &fx.sp("other.md", None)).unwrap();
+        let ctx = build_spec_context(&fx.repo, &[fx.docs.clone()], &fx.sp("other.md", None), spec::MAX_SPEC_CHARS).unwrap();
         assert_eq!(ctx.display_name, "MyDocs/other.md");
     }
 
