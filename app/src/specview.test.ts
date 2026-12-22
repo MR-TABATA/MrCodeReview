@@ -321,6 +321,35 @@ describe('SpecView: 設計書フォルダ（リポジトリの外。全体で最
     expect(names(view)).toEqual(['MyDocs/design.md', 'MyDocs/sub/tasks.md']);
   });
 
+  it('adds a file of a registered folder as a folder document even when it comes from "choose file"', async () => {
+    const { view, seen } = makeFolder({ onPickFile: async () => [`${D}/design.md`, 'docs/a.md', `${D}-other/x.md`] });
+    view.setFolders(list(info()));
+    (view.root.querySelector('.spec-file-btn') as HTMLButtonElement).click();
+    await flush();
+    expect(seen.params).toEqual([
+      { source_type: 'folder', file_path: `${D}/design.md`, section: null },
+      { source_type: 'file', file_path: 'docs/a.md', section: null },
+      { source_type: 'file', file_path: `${D}-other/x.md`, section: null },
+    ]);
+  });
+
+  it('judges and labels pasted text with the limit it is given, both raised and lowered', () => {
+    const { view, seen } = make();
+    view.setEnabled(true);
+    view.setMode('paste');
+    const textarea = view.root.querySelector('.spec-textarea') as HTMLTextAreaElement;
+    const counter = view.root.querySelector('.spec-char-counter') as HTMLElement;
+    textarea.value = 'a'.repeat(35_000);
+    textarea.dispatchEvent(new Event('input'));
+    expect(seen.valid).toBe(false);
+    view.setMaxChars(40_000);
+    expect(seen.valid).toBe(true);
+    expect(counter.className).not.toContain('over-limit');
+    view.setMaxChars(1_000);
+    expect(seen.valid).toBe(false);
+    expect(counter.textContent).toContain('1,000');
+  });
+
   it('does nothing when the dialog is cancelled, and shows the reason when it fails', async () => {
     const pick = vi.fn<(f: string) => Promise<string[] | null>>().mockResolvedValueOnce(null).mockRejectedValueOnce('登録した設計書フォルダの、どれの中にもないファイルです: /x.md');
     const { view, seen } = makeFolder({ onPickFolderFiles: pick });

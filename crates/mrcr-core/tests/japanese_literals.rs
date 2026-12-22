@@ -47,7 +47,7 @@ const ALLOWED: &[(&str, usize)] = &[
     // 内部の不変条件の expect（開発者向け）
     ("app/src-tauri/src/repodata.rs", 2),
     // 設定の項目の日本語の原文（英語は locales.ts。every_setting_and_group_has_english_text_in_locales が揃いを確かめる）
-    ("app/src-tauri/src/settings.rs", 133),
+    ("app/src-tauri/src/settings.rs", 139),
     // 区切りの記号だけ
     ("app/src/batchresults.ts", 1),
     // エージェントの返答を読む語（対応した／対応しなかった）・プロンプトの雛形の検出

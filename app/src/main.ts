@@ -61,7 +61,7 @@ function unattributedNote(n: number): string {
 import { recipeBar } from './recipebar';
 import { groupSkipped, launchOf, needsSpecOf, notCovered, planRun, type RunPlan } from './runplan';
 import { SpecView } from './specview';
-import { createSpecFolderApi, MAX_SPEC_FOLDERS } from './specfolder-api';
+import { createSpecFolderApi, MAX_SPEC_FOLDERS, repoRelative } from './specfolder-api';
 import { fixAllBySeverity as runFixAllBySeverity, fixAllSeverityButtons } from './fixall';
 import { newReportState, reportFileName, reportOptions, reportPanel, reportRange, htmlNodes, type ReportState } from './reportview';
 import { periodSince, usagePanel, type Period, type UsageState } from './usageview';
@@ -322,12 +322,8 @@ const specViewInstance: SpecView | null =
             });
             const picked = typeof selected === 'string' ? [selected] : Array.isArray(selected) ? selected : [];
             if (picked.length === 0) return null;
-            // リポジトリの中のファイルは、リポジトリからの相対パスにする（外のものは、そのまま渡し、バックエンドが断る）
-            return picked.map((p) => {
-              if (!state.repo || !p.startsWith(state.repo)) return p;
-              const rel = p.slice(state.repo.length);
-              return rel.startsWith('/') ? rel.slice(1) : rel;
-            });
+            // リポジトリの中のファイルは、リポジトリからの相対パスにする。外のものは絶対パスのまま渡す（登録した設計書フォルダの中なら、画面がそちらとして足す。それ以外は、バックエンドが断る）
+            return picked.map((p) => repoRelative(state.repo, p));
           } catch (e) {
             console.error('Failed to open file picker', e);
             return null;
@@ -426,6 +422,7 @@ async function refreshPreview(): Promise<void> {
   state.preview = null;
   state.previewError = '';
   if (!state.repo) return render();
+  void refreshSpecLimit(state.repo);
   const basesError = await loadBases();
   try {
     state.preview = await invoke<SnapshotInfo>('preview_snapshot', { repo: state.repo, base: state.base });
@@ -439,6 +436,16 @@ async function refreshPreview(): Promise<void> {
   render();
   void loadContinue();
   void refreshStats();
+}
+
+/** 貼り付け欄の文字数の上限を、このリポジトリで実際に効く設定の値にする。読めなければ、いまの値のまま（実行時に Rust が検査して、理由を出す） */
+async function refreshSpecLimit(repo: string): Promise<void> {
+  try {
+    const max = await invoke<number>('spec_char_limit', { repo });
+    if (state.repo === repo) specViewInstance?.setMaxChars(max);
+  } catch (e) {
+    console.error('spec_char_limit', e);
+  }
 }
 
 /** 仕分け・対応済みを続けて押しても、履歴の件数の読み直しは、最後の操作の少しあとに 1 回だけ。 */

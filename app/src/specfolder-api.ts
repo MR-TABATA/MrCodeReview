@@ -8,6 +8,13 @@ export type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise
 /** 登録できる設計書フォルダの数（バックエンドの `spec_folder::MAX_FOLDERS` と同じ） */
 export const MAX_SPEC_FOLDERS = 3;
 
+/** ファイル選択で得た絶対パスを、リポジトリの中のものだけ、リポジトリからの相対パスにする。名前が前方一致するだけの別のフォルダ（`repo-docs`）は、中ではない */
+export function repoRelative(repo: string, path: string): string {
+  if (!repo) return path;
+  const root = repo.replace(/[/\\]+$/, '');
+  return path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+}
+
 export const emptyFolderList = (): SpecFolderList => ({ folders: [], error: null });
 
 export function createSpecFolderApi(invoke: Invoke) {

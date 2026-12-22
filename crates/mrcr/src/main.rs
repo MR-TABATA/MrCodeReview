@@ -343,7 +343,7 @@ fn resolve_target_repo(data_dir: &Path, raw_repo: &Path, lang: &str) -> Result<P
 /// 失敗は、文にして返す（呼び出し側が、終了コード 2 で出す）。
 fn load_ext_specs(data_dir: &Path, args: &[String], lang: Lang) -> Result<Vec<mrcr_core::spec::SpecContext>, String> {
     let folders = mrcr_core::spec_folder::list(data_dir).map_err(|e| e.message(lang))?;
-    mrcr_core::spec::load_ext_spec_set(&folders, args).map_err(|e| e.message(lang))
+    mrcr_core::spec::load_ext_spec_set(&folders, args).map_err(|e| e.cli_message(lang))
 }
 
 fn run_review(args: ReviewArgs) -> i32 {
@@ -543,7 +543,7 @@ fn run_review(args: ReviewArgs) -> i32 {
                 match mrcr_core::conventions::contexts(&gate.conv) {
                     Ok(v) => v,
                     Err(e) => {
-                        eprintln!("{}", fill(t.err_recipe, &[("id", mrcr_core::conventions::RECIPE_ID), ("e", &e.message(Lang::from_code(&args.lang).unwrap_or_default()))]));
+                        eprintln!("{}", fill(t.err_recipe, &[("id", mrcr_core::conventions::RECIPE_ID), ("e", &e.cli_message(Lang::from_code(&args.lang).unwrap_or_default()))]));
                         return 2;
                     }
                 }
@@ -604,7 +604,7 @@ fn run_review(args: ReviewArgs) -> i32 {
         match mrcr_core::spec::load_spec_set(&repo_path, &args.spec, &mut read_stdin, Lang::from_code(&args.lang).unwrap_or_default()) {
             Ok(v) => v,
             Err(e) => {
-                eprintln!("{}", fill(t.err_plain, &[("e", &e.message(Lang::from_code(&args.lang).unwrap_or_default()))]));
+                eprintln!("{}", fill(t.err_plain, &[("e", &e.cli_message(Lang::from_code(&args.lang).unwrap_or_default()))]));
                 return 2;
             }
         }
@@ -617,7 +617,7 @@ fn run_review(args: ReviewArgs) -> i32 {
         ) {
             Ok(ctx) => vec![ctx],
             Err(e) => {
-                eprintln!("{}", fill(t.err_plain, &[("e", &e.message(Lang::from_code(&args.lang).unwrap_or_default()))]));
+                eprintln!("{}", fill(t.err_plain, &[("e", &e.cli_message(Lang::from_code(&args.lang).unwrap_or_default()))]));
                 return 2;
             }
         }
@@ -630,7 +630,7 @@ fn run_review(args: ReviewArgs) -> i32 {
         let ext = load_ext_specs(&data_dir, &args.ext_spec, lang)
             .and_then(|ext| {
                 shared_spec_ctxs.extend(ext);
-                mrcr_core::spec::check_spec_set(&shared_spec_ctxs).map_err(|e| e.message(lang))
+                mrcr_core::spec::check_spec_set(&shared_spec_ctxs).map_err(|e| e.cli_message(lang))
             });
         if let Err(msg) = ext {
             eprintln!("{}", fill(t.err_plain, &[("e", &msg)]));
@@ -666,7 +666,7 @@ fn run_review(args: ReviewArgs) -> i32 {
             let mut all = conv_ctxs.clone();
             all.extend(shared_spec_ctxs.iter().cloned());
             if let Err(e) = mrcr_core::spec::check_spec_set(&all) {
-                eprintln!("{}", fill(t.err_recipe, &[("id", &r.id), ("e", &e.message(Lang::from_code(&args.lang).unwrap_or_default()))]));
+                eprintln!("{}", fill(t.err_recipe, &[("id", &r.id), ("e", &e.cli_message(Lang::from_code(&args.lang).unwrap_or_default()))]));
                 return 2;
             }
             all

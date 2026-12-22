@@ -307,3 +307,22 @@ fn the_command_checks_quotes_against_every_document_and_names_the_source_file() 
     assert_eq!((f[1].spec_verified, f[1].spec_source.as_deref()), (Some(true), Some("docs/b.md")), "2 件目の文書の原文でも成功し、その文書名が付く");
     assert_eq!((f[2].spec_verified, f[2].spec_source.as_deref()), (Some(false), None));
 }
+
+/// アプリの設定で上限を上げても、CLI は推奨値のまま。終了コード 2 と、「変えられない」の案内を出す。
+#[test]
+fn spec_over_the_limit_says_the_cli_limit_cannot_be_changed_even_if_the_app_setting_is_raised() {
+    let (repo, data) = setup_repo();
+    std::fs::write(data.0.join("settings.json"), r#"{"max_spec_chars": 40000}"#).unwrap();
+    std::fs::write(repo.0.join("big.md"), "a".repeat(30_001)).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_mrcr"))
+        .args(["review", "--recipe", "spec", "--spec", "big.md"])
+        .env("MRCR_DATA_DIR", &data.0)
+        .env("ANTHROPIC_API_KEY", "sk-ant-test-dummy")
+        .current_dir(&repo.0)
+        .output()
+        .unwrap();
+
+    assert_eq!(o.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert!(stderr.contains("この上限は、CLI と Git フックでは変えられません"), "{stderr}");
+}

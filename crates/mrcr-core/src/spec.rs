@@ -13,6 +13,23 @@ use std::path::{Component, Path, PathBuf};
 /// 基準文書の最大許容文字数（サイレント切り捨て防止。超過時はエラーで中断）
 pub const MAX_SPEC_CHARS: usize = 30_000;
 
+impl SpecError {
+    /// 文字数の上限の失敗か（設定で変えられるかを、呼び出し側が文に足す）。
+    pub fn is_length_limit(&self) -> bool {
+        match self {
+            SpecError::TooLong { .. } | SpecError::TotalTooLong { .. } => true,
+            SpecError::FolderSpecFailed { cause, .. } => cause.is_length_limit(),
+            _ => false,
+        }
+    }
+
+    /// CLI・Git フックに出す文。文字数の上限には「変えられない」を足す。
+    pub fn cli_message(&self, lang: Lang) -> String {
+        let m = self.message(lang);
+        if self.is_length_limit() { format!("{m} {}", lang.texts().spec.hint_cli) } else { m }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SectionMeta {
     pub level: usize,
@@ -119,13 +136,18 @@ pub struct SpecContext {
 
 impl SpecContext {
     pub fn new(source: SpecSource, display_name: String, content: String) -> Result<Self, SpecError> {
+        Self::new_within(source, display_name, content, MAX_SPEC_CHARS)
+    }
+
+    /// `new` の、文字数の上限を指定する形（アプリは、設定の値を渡す。CLI・Git フックは `new`＝推奨値）。
+    pub fn new_within(source: SpecSource, display_name: String, content: String, max_chars: usize) -> Result<Self, SpecError> {
         let trimmed = content.trim().to_string();
         if trimmed.is_empty() {
             return Err(SpecError::Empty);
         }
         let char_count = trimmed.chars().count();
-        if char_count > MAX_SPEC_CHARS {
-            return Err(SpecError::TooLong { n: char_count, max: MAX_SPEC_CHARS });
+        if char_count > max_chars {
+            return Err(SpecError::TooLong { n: char_count, max: max_chars });
         }
         let hash = fnv1a64(&trimmed);
         Ok(Self {
@@ -399,7 +421,7 @@ pub fn extract_section_content(text: &str, heading_title: &str) -> Result<String
 /// 基準の文書として渡せる件数の上限（複数ファイルの指定。要件・設計・タスクの 3 枚＋余裕）。
 pub const MAX_SPEC_FILES: usize = 5;
 /// 渡した基準の文書の、合計の文字数の上限（サイレント切り捨て防止。超過時はエラー）。
-pub const MAX_SPEC_TOTAL_CHARS: usize = 30_000;
+pub const MAX_SPEC_TOTAL_CHARS: usize = MAX_SPEC_CHARS;
 
 /// `PATH` または `PATH:##節` を、（パス, 節）に分ける。
 pub fn split_spec_arg(arg: &str) -> (String, Option<String>) {
@@ -460,7 +482,7 @@ fn folder_display_prefix(folder: &Path) -> String {
 /// 設計書フォルダの中のファイル 1 つ（任意で節）を、基準の文書として読む。パスと節を別々に受ける形（画面用。パスに `:` があっても、節と取り違えない）。
 pub fn load_folder_spec_part(folder: &Path, rel: &str, section: Option<&str>) -> Result<SpecContext, SpecError> {
     let section = section.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    load_file_parts(folder, rel.trim().to_string(), section, safe_folder_relative_path, Some(&folder_display_prefix(folder)))
+    load_file_parts(folder, rel.trim().to_string(), section, safe_folder_relative_path, Some(&folder_display_prefix(folder)), MAX_SPEC_CHARS)
 }
 
 /// `load_spec_file`・`load_folder_spec_file` の本体。`resolve` が、根（リポジトリか設計書フォルダ）の外へ出ないことを確かめる。
@@ -471,7 +493,7 @@ fn load_file_in(
     name_prefix: Option<&str>,
 ) -> Result<SpecContext, SpecError> {
     let (rel, section) = split_spec_arg(arg);
-    load_file_parts(root, rel, section, resolve, name_prefix)
+    load_file_parts(root, rel, section, resolve, name_prefix, MAX_SPEC_CHARS)
 }
 
 fn load_file_parts(
@@ -480,6 +502,7 @@ fn load_file_parts(
     section: Option<String>,
     resolve: fn(&Path, &Path) -> Result<PathBuf, SpecError>,
     name_prefix: Option<&str>,
+    max_chars: usize,
 ) -> Result<SpecContext, SpecError> {
     let safe_path = resolve(root, Path::new(&rel))?;
     if !is_supported_spec_extension(&safe_path) {
@@ -495,13 +518,19 @@ fn load_file_parts(
         Some(sec) => (extract_section_content(&full_text, sec)?, format!("{name} # {sec}")),
         None => (full_text, name.clone()),
     };
-    SpecContext::new(SpecSource::File { path: name, section }, display_name, content)
+    SpecContext::new_within(SpecSource::File { path: name, section }, display_name, content, max_chars)
 }
 
 /// 登録した設計書フォルダの中のファイル（絶対パス。任意で節）を、基準の文書として読む。パスと節を別々に受ける形（画面用）。
 pub fn load_ext_spec_part(folders: &[PathBuf], abs: &Path, section: Option<&str>) -> Result<SpecContext, SpecError> {
+    load_ext_spec_part_within(folders, abs, section, MAX_SPEC_CHARS)
+}
+
+/// `load_ext_spec_part` の、文字数の上限を指定する形。
+pub fn load_ext_spec_part_within(folders: &[PathBuf], abs: &Path, section: Option<&str>, max_chars: usize) -> Result<SpecContext, SpecError> {
     let (folder, rel) = locate_in_folders(folders, abs)?;
-    load_folder_spec_part(&folder, &rel, section)
+    let section = section.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    load_file_parts(&folder, rel.trim().to_string(), section, safe_folder_relative_path, Some(&folder_display_prefix(&folder)), max_chars)
 }
 
 /// `--ext-spec` の指定（複数可。`絶対パス` または `絶対パス:##節`）を、登録した設計書フォルダの中の基準の文書の一覧にする。指定した順のまま。
@@ -529,13 +558,18 @@ pub fn load_ext_spec_set(folders: &[PathBuf], args: &[String]) -> Result<Vec<Spe
 
 /// 複数の基準の文書の、件数と合計の文字数を確かめる。超えたら、切り捨てずにエラー（内訳つき）。
 pub fn check_spec_set(ctxs: &[SpecContext]) -> Result<(), SpecError> {
+    check_spec_set_within(ctxs, MAX_SPEC_TOTAL_CHARS)
+}
+
+/// `check_spec_set` の、合計の文字数の上限を指定する形。件数の上限は、変えられない。
+pub fn check_spec_set_within(ctxs: &[SpecContext], max_total: usize) -> Result<(), SpecError> {
     if ctxs.len() > MAX_SPEC_FILES {
         return Err(SpecError::TooMany { n: ctxs.len(), max: MAX_SPEC_FILES });
     }
     let total: usize = ctxs.iter().map(|c| c.char_count).sum();
-    if total > MAX_SPEC_TOTAL_CHARS {
+    if total > max_total {
         let breakdown = ctxs.iter().map(|c| (c.display_name.clone(), c.char_count)).collect();
-        return Err(SpecError::TotalTooLong { total, max: MAX_SPEC_TOTAL_CHARS, breakdown });
+        return Err(SpecError::TotalTooLong { total, max: max_total, breakdown });
     }
     Ok(())
 }
@@ -582,6 +616,21 @@ pub fn load_spec_set(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_length_limit_can_be_given_and_only_length_errors_get_the_cli_hint() {
+        let long = "a".repeat(MAX_SPEC_CHARS + 1);
+        let e = SpecContext::new(SpecSource::DirectPaste, "a".into(), long.clone()).unwrap_err();
+        assert!(e.is_length_limit());
+        assert!(e.cli_message(Lang::Ja).ends_with(Lang::Ja.texts().spec.hint_cli));
+        assert!(e.cli_message(Lang::En).ends_with(Lang::En.texts().spec.hint_cli));
+        let ctx = SpecContext::new_within(SpecSource::DirectPaste, "a".into(), long, MAX_SPEC_CHARS + 1).unwrap();
+        let two = [ctx.clone(), ctx];
+        assert!(check_spec_set_within(&two, 2 * (MAX_SPEC_CHARS + 1)).is_ok());
+        let over = check_spec_set_within(&two, 2 * MAX_SPEC_CHARS + 1).unwrap_err();
+        assert!(over.is_length_limit());
+        assert_eq!(SpecError::Empty.cli_message(Lang::Ja), SpecError::Empty.message(Lang::Ja));
+    }
     use std::fs;
 
     /// 設計書フォルダの試験用の、空の一時フォルダ（タグごとに別）。
