@@ -460,7 +460,12 @@ pub struct NotesTexts {
 pub struct RelatedTexts {
     pub no_names: &'static str,
     pub search_failed: &'static str,
-    pub too_many: &'static str,
+    pub partial: &'static str,
+    pub not_looked_up: &'static str,
+    pub version_unread: &'static str,
+    pub version_mismatch: &'static str,
+    pub version_timeout: &'static str,
+    pub unreadable: &'static str,
     pub budget: &'static str,
     pub none_found: &'static str,
     pub git_spawn: &'static str,
@@ -1931,7 +1936,12 @@ pub static TEXTS_JA: Texts = Texts {
     related: RelatedTexts {
         no_names: "関連コード: 差分から、調べる名前が見つかりませんでした",
         search_failed: "関連コード: 「{name}」を探せませんでした（{e}）",
-        too_many: "関連コード: 「{name}」は使用箇所が {total} か所と多く、手がかりにならないので除きました",
+        partial: "関連コード: 「{name}」は使用箇所が {total} か所あり、上限のため {shown} か所だけ送りました",
+        version_unread: "関連コード: {file} は、差分と同じ版を読めなかったので、中身だけを変えた定義の使う側を調べていません（{e}）",
+        version_mismatch: "内容が、差分と違います",
+        version_timeout: "git cat-file が {secs} 秒で終わらなかった",
+        not_looked_up: "関連コード: 定義を変えた名前のうち {n} 個は、調べる名前の数の上限（{max} 個）を超えたので、使用箇所を調べていません: {names}",
+        unreadable: "関連コード: 「{name}」を使っているファイルを読めなかったので、前後を付けず、使っている行だけにしました: {files}",
         budget: "関連コード: 合計の上限（{max} バイト）に達したので、残りの使用箇所は送りませんでした",
         none_found: "関連コード: 差分に出ていない使用箇所は見つかりませんでした",
         git_spawn: "git を起動できません: {e}",
@@ -2694,7 +2704,12 @@ pub static TEXTS_EN: Texts = Texts {
     related: RelatedTexts {
         no_names: "Related code: no names to look up were found in the diff",
         search_failed: "Related code: could not search for \"{name}\" ({e})",
-        too_many: "Related code: \"{name}\" has {total} usages, which is too many to be a clue, so it was left out",
+        partial: "Related code: \"{name}\" has {total} usages, but only {shown} were sent because of the size limit",
+        version_unread: "Related code: the version of {file} in the diff could not be read, so the users of definitions changed only inside were not looked up ({e})",
+        version_mismatch: "the content differs from the diff",
+        version_timeout: "git cat-file did not finish in {secs} seconds",
+        not_looked_up: "Related code: {n} of the names whose definition changed were not looked up, because of the limit on names ({max}): {names}",
+        unreadable: "Related code: files using \"{name}\" could not be read, so only the lines using it are included, without context: {files}",
         budget: "Related code: the total limit ({max} bytes) was reached, so the remaining usages were not sent",
         none_found: "Related code: no usages outside the diff were found",
         git_spawn: "Cannot start git: {e}",
@@ -3673,13 +3688,18 @@ mod builtin_recipe_tests {
         let all: Vec<(&str, &str, &str)> = vec![
             ("no_names", ja.no_names, en.no_names),
             ("search_failed", ja.search_failed, en.search_failed),
-            ("too_many", ja.too_many, en.too_many),
+            ("partial", ja.partial, en.partial),
+            ("not_looked_up", ja.not_looked_up, en.not_looked_up),
+            ("version_unread", ja.version_unread, en.version_unread),
+            ("version_mismatch", ja.version_mismatch, en.version_mismatch),
+            ("version_timeout", ja.version_timeout, en.version_timeout),
+            ("unreadable", ja.unreadable, en.unreadable),
             ("budget", ja.budget, en.budget),
             ("none_found", ja.none_found, en.none_found),
             ("git_spawn", ja.git_spawn, en.git_spawn),
             ("grep_timeout", ja.grep_timeout, en.grep_timeout),
         ];
-        assert_eq!(all.len(), 7);
+        assert_eq!(all.len(), 12);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");

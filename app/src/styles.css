@@ -900,6 +900,9 @@ button.small.run {
    Badges, Tags & Chips (Rectangular Schedule Tags — No Pill Spam)
    ========================================================================== */
 
+/* 部品ごとの display が、hidden より優先されて、隠したものが見えてしまうのを防ぐ */
+[hidden] { display: none !important; }
+
 .badge {
   display: inline-flex;
   align-items: center;

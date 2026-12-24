@@ -678,7 +678,12 @@ fn run_review(args: ReviewArgs) -> i32 {
         };
 
         let related_block = if r.needs_related {
-            related::render(&related::collect(&repo_path, &snap, &related::Limits::default(), Lang::from_code(&args.lang).unwrap_or_default()))
+            let rel = related::collect(&repo_path, &snap, &related::Limits::default(), Lang::from_code(&args.lang).unwrap_or_default());
+            // 除いた名前・一部だけ送った名前を、黙って落とさない（標準出力の結果には混ぜない）
+            for n in &rel.notes {
+                eprintln!("{n}");
+            }
+            related::render(&rel)
         } else {
             String::new()
         };

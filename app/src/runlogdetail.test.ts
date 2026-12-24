@@ -58,6 +58,8 @@ describe('実行の記録（結果のページの下）', () => {
     expect(has(el, '比較元', 'HEAD~2（直した）')).toBe(true);
     expect(has(el, '設計書', '設計書.md、仕様.md')).toBe(true);
     expect(has(el, '関連コード', '3 件')).toBe(true);
+    const withLines = runLogDetail(review({ related: { names: [], snippets: [{}], lines: [{}, {}, {}], notes: [] } as never }), 'ja');
+    expect(has(withLines, '関連コード', '4 件')).toBe(true);
   });
 
   it('トークンが報告されないときは「なし」。失敗したときは、その理由と、費用があれば費用を出す', () => {

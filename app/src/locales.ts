@@ -1697,16 +1697,16 @@ export const MESSAGES: Record<Lang, Messages> = {
       },
       related_max_names: {
         label: 'Max symbol names searched for context',
-        description: 'Maximum number of changed functions/types to search call sites for.',
+        description: 'Maximum number of names in the diff to search call sites for. Functions, types and constants you changed come first, then names found only on removed lines, then the rest, starting with the least used.',
         why: 'Focuses search on primary changed symbols.',
         when: 'Increase if many symbols were modified.',
         unit: ' symbols',
       },
       related_hits_per_name: {
-        label: 'Max call sites per symbol',
-        description: 'Maximum usage snippets included per symbol name.',
-        why: 'Gives representative usage samples without repetitive snippets.',
-        when: 'Increase to see more callers.',
+        label: 'Call sites shown with context, per symbol',
+        description: 'Maximum usages per symbol sent with surrounding lines. For symbols whose definition changed, the remaining usages are also sent, one line each, up to the total size limit.',
+        why: 'A few usages with context show how a symbol is used; single lines are enough to check the rest, such as argument counts.',
+        when: 'Increase if single lines are not enough and more callers need context.',
         unit: ' hits',
       },
       related_context_lines: {
@@ -1715,13 +1715,6 @@ export const MESSAGES: Record<Lang, Messages> = {
         why: 'Provides enough context to understand caller invocation.',
         when: 'Increase to see larger caller functions.',
         unit: ' lines',
-      },
-      related_skip_over_hits: {
-        label: 'Skip symbols with too many hits',
-        description: 'Threshold above which common symbols are excluded from caller search.',
-        why: 'Common utility names appear everywhere and would clutter context.',
-        when: 'Adjust threshold for widespread helper names.',
-        unit: ' hits',
       },
       history_limit: {
         label: 'Review history display count',

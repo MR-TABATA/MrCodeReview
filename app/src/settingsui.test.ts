@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+// @ts-expect-error node の型は入れていない（vitest は、CSS を import すると中身を空にするので、ファイルを直に読む）
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi } from 'vitest';
 import { settingsPanel, type SettingsPanelState } from './settingsui';
 import type { SettingMeta, SettingsView } from './types';
@@ -482,5 +484,18 @@ describe('設定画面: 多言語（英語モード）', () => {
     expect(st.draft.language).toBe('auto');
     expect(onLangChange).toHaveBeenCalledTimes(1);
     expect(onLangChange).toHaveBeenCalledWith('auto');
+  });
+});
+
+describe('隠した部品が、見た目でも隠れている', () => {
+  // jsdom は、hidden をいつも優先するので、見た目では確かめられない（本物の WebKit では、.badge の display が勝って、印が出たままになった）
+  it('hidden を、部品ごとの display より優先する指定が、CSS にある', () => {
+    expect(readFileSync('src/styles.css', 'utf8')).toMatch(/^\[hidden\] \{ display: none !important; \}$/m);
+  });
+
+  it('推奨どおりの項目の印は隠し、変えた項目の印だけを出す', () => {
+    const { card } = setup({ ...RECOMMENDED, history_limit: 100 });
+    const hidden = (key: string) => (card(key).querySelector('.warnb') as HTMLElement).hidden;
+    expect([hidden('max_file_bytes'), hidden('history_limit')]).toEqual([true, false]);
   });
 });

@@ -47,7 +47,7 @@ const ALLOWED: &[(&str, usize)] = &[
     // 内部の不変条件の expect（開発者向け）
     ("app/src-tauri/src/repodata.rs", 2),
     // 設定の項目の日本語の原文（英語は locales.ts。every_setting_and_group_has_english_text_in_locales が揃いを確かめる）
-    ("app/src-tauri/src/settings.rs", 139),
+    ("app/src-tauri/src/settings.rs", 134),
     // 区切りの記号だけ
     ("app/src/batchresults.ts", 1),
     // エージェントの返答を読む語（対応した／対応しなかった）・プロンプトの雛形の検出
@@ -67,7 +67,7 @@ const ALLOWED: &[(&str, usize)] = &[
     // すでに日英の対がある行・AI へ送る文
     ("crates/mrcr-core/src/recipe_check.rs", 11),
     // プロンプトの見出し・節の文
-    ("crates/mrcr-core/src/related.rs", 6),
+    ("crates/mrcr-core/src/related.rs", 11),
     // 除外の理由・基準の件名（画面に出る可能性があり、見直しを待つ）
     ("crates/mrcr-core/src/snapshot.rs", 3),
     // 開発者向けの診断・保存される試験データ

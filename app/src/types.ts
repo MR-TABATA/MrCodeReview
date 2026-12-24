@@ -250,11 +250,25 @@ export interface RelatedName {
   /** 差分に出ていない使用箇所の数 */
   hits: number;
   status: 'sent' | 'none' | 'too_many' | 'budget';
+  /** そのうち、送った使用箇所の数（古い記録には無い） */
+  shown?: number | null;
+}
+
+/** 前後を付けずに、その行だけを送った使用箇所。 */
+export interface RelatedLine {
+  name: string;
+  file: string;
+  line: number;
+  text: string;
 }
 
 export interface Related {
   names: RelatedName[];
   snippets: RelatedSnippet[];
+  /** 古い記録には無い */
+  lines?: RelatedLine[];
+  /** 定義を変えたのに、上限で調べなかった名前（無いとき・古い記録では、項目ごと無い） */
+  not_looked_up?: string[];
   notes: string[];
 }
 
