@@ -342,7 +342,7 @@ fn names(files: &[FileDiff], versions: &HashMap<String, String>) -> Vec<(String,
             }
             // 足しただけの定義には、使う側がまだ無いはずなので、削除された行だけを見る
             if mark == '-' {
-                if let Some(name) = defined_name(&f.path, body).filter(|n| n.len() >= MIN_NAME_LEN && !is_stop(n)) {
+                if let Some(name) = defined_name(&f.path, body).or_else(|| constant_def(&f.path, body)).filter(|n| n.len() >= MIN_NAME_LEN && !is_stop(n)) {
                     let s = seen.entry(name.to_string()).or_default();
                     s.removed = true;
                     s.definition = true;
@@ -463,7 +463,7 @@ fn enclosing_defs(path: &str, content: &str, changed: &[Changed]) -> Vec<(String
     let outline = Outline::new(path, content);
     let lines = &outline.lines;
     let added: HashSet<u32> = changed.iter().filter(|c| c.added).map(|c| c.at).collect();
-    let removed: HashSet<&str> = changed.iter().filter(|c| !c.added).filter_map(|c| member_def(path, c.text, true).or_else(|| type_def(path, c.text))).collect();
+    let removed: HashSet<&str> = changed.iter().filter(|c| !c.added).filter_map(|c| member_def(path, c.text, true).or_else(|| type_def(path, c.text)).or_else(|| constant_def(path, c.text))).collect();
     let mut known: HashSet<(String, u32)> = HashSet::new();
     let mut out: Vec<(String, DefSite)> = Vec::new();
     let mut push = |name: &str, line: u32| {
@@ -483,6 +483,8 @@ fn enclosing_defs(path: &str, content: &str, changed: &[Changed]) -> Vec<(String
         if let Some(name) = own.filter(|n| c.added && !is_constructor(n)) {
             push(name, c.at);
         }
+        // 定数の値を変えただけなら、その名前で探す。クラスの名前では探さない（足した定数は、`enum` の値かもしれないので、これまでどおり）
+        own = own.or_else(|| constant_def(path, c.text).filter(|n| !c.added || removed.contains(n)));
         let continued = continues_above(c.text.trim_start());
         let mut limit = indent_of(c.text) + usize::from(continued);
         if c.added || c.at != gone_at {
@@ -640,6 +642,41 @@ fn without_generics(s: &str) -> String {
             _ => depth == 0,
         })
         .collect()
+}
+
+/// 1 行で書いた定数の定義なら、その名前（`LIMIT = 30`・`static final int LIMIT = 30;`・`#define LIMIT 30`）。
+/// 関数の中の変数と取り違えないように、大文字だけの名前か、クラスの定数と分かる語が付いたものに限る。
+fn constant_def<'a>(path: &str, line: &'a str) -> Option<&'a str> {
+    if is_prose(path) || is_terraform(path) {
+        return None;
+    }
+    let t = line.trim_start();
+    if is_c_family(path) {
+        if let Some(rest) = t.strip_prefix('#').and_then(|r| r.trim_start().strip_prefix("define ")) {
+            return leading_ident(rest.trim_start()).map(|(n, _)| n);
+        }
+    }
+    let at = t.find('=')?;
+    if t[at..].starts_with("==") {
+        return None;
+    }
+    // 型の注釈（`LIMIT: int`・`limit: number`）を外す
+    let head = t[..at].split(':').next()?.trim_end();
+    if head.is_empty() || head.ends_with(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == ']')) || head.contains(['(', '.', '"', '\'']) {
+        return None;
+    }
+    let head = head.trim_end_matches(['[', ']']);
+    let start = head.bytes().rposition(|b| !is_ident_char(b)).map_or(0, |i| i + 1);
+    let (name, _) = leading_ident(&head[start..])?;
+    let upper = name.chars().any(|c| c.is_ascii_uppercase()) && !name.chars().any(|c| c.is_ascii_lowercase());
+    let words: Vec<&str> = head[..start].split_whitespace().collect();
+    if words.is_empty() {
+        return (upper && (path.ends_with(".py") || path.ends_with(".rb"))).then_some(name);
+    }
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    let fixed = has(&["const", "final", "readonly", "constexpr", "val"]);
+    let of_class = has(&["static", "public", "private", "protected", "internal"]);
+    (fixed && (upper || of_class)).then_some(name)
 }
 
 /// 定義の語が付かない形の、定義の名前（`totalPrice(sku) {`・`int get_price(int sku)`・`handler = () => {`・`LIMITS = {`）。
@@ -1930,6 +1967,51 @@ mod tests {
             let t0 = std::time::Instant::now();
             enclosing_defs("data.json", &text, &changed);
             assert!(t0.elapsed() < Duration::from_secs(3), "{unit:?}: {:?}", t0.elapsed());
+        }
+    }
+
+    #[test]
+    fn a_constant_changed_on_one_line_shows_all_of_its_many_users() {
+        for (tag, file, line, name) in [
+            ("c-py", "a.py", "UPLOAD_LIMIT = 30", "UPLOAD_LIMIT"),
+            ("c-py-type", "a.py", "UPLOAD_LIMIT: int = 30", "UPLOAD_LIMIT"),
+            ("c-py-class", "a.py", "class Conf:\n    UPLOAD_LIMIT = 30", "UPLOAD_LIMIT"),
+            ("c-java", "A.java", "class Conf {\n  private static final Map<String, Integer> LIMITS = of(30);\n}", "LIMITS"),
+            ("c-cs", "A.cs", "class Conf {\n  public const int MaxItems = 30;\n}", "MaxItems"),
+            ("c-ts", "a.ts", "class Conf {\n  static readonly maxItems: number = 30;\n}", "maxItems"),
+            ("c-kt", "a.kt", "class Conf {\n  companion object {\n    const val MAX_ITEMS = 30\n  }\n}", "MAX_ITEMS"),
+            ("c-rs", "a.rs", "impl Conf {\n    pub const MAX_ITEMS: usize = 30;\n}", "MAX_ITEMS"),
+            ("c-cpp", "a.cpp", "class Conf {\n  static constexpr int kMaxItems = 30;\n};", "kMaxItems"),
+            ("c-define", "a.h", "#define MAX_ITEMS 30", "MAX_ITEMS"),
+            ("c-rb", "a.rb", "class Conf\n  MAX_ITEMS = 30\nend", "MAX_ITEMS"),
+        ] {
+            let before = format!("{line}\n");
+            let mut files = own(&[(file, &before)]);
+            files.extend((0..60).map(|i| (format!("u{i:02}.txt"), format!("use({name})\n"))));
+            files.extend((0..3).map(|i| (format!("v{i}.txt"), "new Conf()\n".to_string())));
+            let (rel, _) = run_change(tag, &files, file, &before.replace("30", "3000"), &Limits::default());
+            assert_eq!((report(&rel, name).hits, report(&rel, name).shown), (60, Some(60)), "{tag}");
+            assert!(!rel.names.iter().any(|n| n.name == "Conf"), "{tag}: 定数の値を変えただけで、クラスを使う全部は見せない");
+        }
+    }
+
+    #[test]
+    fn a_line_that_only_looks_like_a_constant_is_not_a_definition() {
+        for (path, line) in [
+            ("a.py", "    limit = 30"),
+            ("a.py", "    if LIMIT == 3:"),
+            ("a.py", "LIMIT == 3"),
+            ("a.py", "LIMIT += 1"),
+            ("a.py", "Conf.LIMIT = 3"),
+            ("a.py", "call(LIMIT=3)"),
+            ("a.ts", "  const options = {"),
+            ("a.ts", "  LIMIT = 3;"),
+            ("a.cpp", "  const int count = size;"),
+            ("A.java", "    final int count = 3;"),
+            ("a.rs", "    let LIMIT = 3;"),
+            ("a.md", "LIMIT = 30"),
+        ] {
+            assert_eq!(constant_def(path, line), None, "{path}: {line}");
         }
     }
 }
