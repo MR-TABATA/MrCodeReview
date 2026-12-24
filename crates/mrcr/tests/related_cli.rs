@@ -69,7 +69,7 @@ fn review(callers: usize, lang: &str) -> (String, String) {
 #[test]
 fn left_out_and_partly_sent_names_are_told_on_stderr_in_both_languages() {
     let (out, err) = review(3_000, "ja");
-    assert!(err.contains("「commonLabel」は使用箇所が 60 か所と多く"), "{err}");
+    assert!(err.contains("「commonLabel」は使用箇所が 60 か所あり"), "{err}");
     assert!(err.contains("「getPrice」は使用箇所が 3000 か所あり"), "{err}");
     assert!(!out.contains("関連コード:"), "結果には混ぜない: {out}");
     let (_, err) = review(3_000, "en");

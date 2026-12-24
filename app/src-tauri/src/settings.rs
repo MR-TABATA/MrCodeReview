@@ -49,7 +49,6 @@ pub struct Settings {
     pub related_max_names: usize,
     pub related_hits_per_name: usize,
     pub related_context_lines: usize,
-    pub related_skip_over_hits: usize,
     // 画面
     pub history_limit: usize,
     pub language: String,
@@ -83,7 +82,6 @@ impl Default for Settings {
             related_max_names: related::MAX_NAMES,
             related_hits_per_name: related::HITS_PER_NAME,
             related_context_lines: related::CONTEXT_LINES,
-            related_skip_over_hits: related::SKIP_OVER_HITS,
             history_limit: 500,
             language: "auto".into(),
             initial_triage_high: "fix".into(),
@@ -112,7 +110,6 @@ impl Settings {
             max_names: self.related_max_names,
             hits_per_name: self.related_hits_per_name,
             context_lines: self.related_context_lines,
-            skip_over_hits: self.related_skip_over_hits,
             lockfiles: self.ignored_lockfiles.clone(),
         }
     }
@@ -352,7 +349,7 @@ pub fn meta() -> Vec<Meta> {
             label: "調べる名前の数",
             kind: "integer",
             unit: "個",
-            description: "差分で変更した名前（関数・型・定数・設定のキーなど）のうち、使用箇所を調べる名前の数の上限です。削除・変更された名前、定義らしい行にある名前の順に選びます。",
+            description: "差分で変更した名前（関数・型・定数・設定のキーなど）のうち、使用箇所を調べる名前の数の上限です。自分で変えた関数・型・定数、消した行にだけある名前、そのほかの順に選びます。そのほかの名前は、使用箇所の少ないものから選びます。",
             why_recommended: "変更の中心になる名前は、多くても十数個です。それより多く調べても、ありふれた名前のノイズが増えるだけです。",
             when_to_change: "大きな変更で、多くの名前が絡むときに上げます。",
             recommended: json!(d.related_max_names),
@@ -386,20 +383,6 @@ pub fn meta() -> Vec<Meta> {
             recommended: json!(d.related_context_lines),
             min: Some(0.0),
             max: Some(30.0),
-            repo_scope: true,
-        },
-        Meta {
-            key: "related_skip_over_hits",
-            group: "関連コード",
-            label: "「ありふれた名前」と見なす使用箇所の数",
-            kind: "integer",
-            unit: "か所",
-            description: "変えた行に出てくる名前を、これより多くの場所で使っているときは、ありふれた言葉と見なし、使っている場所のコードを AI に見せません（差分は、いつもどおり送ります。見せなかった名前は、実行メモに残ります）。自分で変えた関数・型・定数は、中身だけの変更でも、何か所で使っていても見せます。",
-            why_recommended: "`name` や `value` のような名前は、リポジトリ中に何百か所もあり、どこを見ても、食い違いの手がかりにはなりません。",
-            when_to_change: "大きなリポジトリで、重要な名前まで除かれてしまうときに上げます。",
-            recommended: json!(d.related_skip_over_hits),
-            min: Some(5.0),
-            max: Some(5_000.0),
             repo_scope: true,
         },
         Meta {
@@ -536,7 +519,8 @@ pub fn load_effective(dir: &Path, repo_root: Option<&Path>) -> Result<Effective,
         return Ok(none());
     }
     let text = std::fs::read_to_string(&file).map_err(|e| format!("リポジトリ側の設定を読めない（{}）: {e}", file.display()))?;
-    let v: Value = serde_json::from_str(&text).map_err(|e| format!("リポジトリ側の設定 {} が正しくありません: {e}", file.display()))?;
+    let mut v: Value = serde_json::from_str(&text).map_err(|e| format!("リポジトリ側の設定 {} が正しくありません: {e}", file.display()))?;
+    drop_retired(&mut v);
     let Value::Object(overrides) = v else {
         return Err(format!("リポジトリ側の設定 {} は、{{ \"項目\": 値 }} の形で書いてください", file.display()));
     };
@@ -572,6 +556,15 @@ pub fn load_effective(dir: &Path, repo_root: Option<&Path>) -> Result<Effective,
     Ok(Effective { settings, repo_keys, repo_file: Some(file) })
 }
 
+/// やめた設定の項目。前の版で保存したファイルに残っていても、エラーにせず、読み飛ばす（次に保存すると消える）。
+const RETIRED: &[&str] = &["related_skip_over_hits"];
+
+fn drop_retired(v: &mut Value) {
+    if let Some(o) = v.as_object_mut() {
+        o.retain(|k, _| !RETIRED.contains(&k.as_str()));
+    }
+}
+
 /// 設定ファイルを読む。無ければ推奨値。書かれていない項目は推奨値のまま。
 pub fn load(dir: &Path) -> Result<Settings, String> {
     let p = path(dir);
@@ -579,7 +572,9 @@ pub fn load(dir: &Path) -> Result<Settings, String> {
         return Ok(Settings::default());
     }
     let text = std::fs::read_to_string(&p).map_err(|e| format!("設定ファイルを読めない（{}）: {e}", p.display()))?;
-    let s: Settings = serde_json::from_str(&text).map_err(|e| format!("設定ファイル {} が正しくありません: {e}", p.display()))?;
+    let mut v: Value = serde_json::from_str(&text).map_err(|e| format!("設定ファイル {} が正しくありません: {e}", p.display()))?;
+    drop_retired(&mut v);
+    let s: Settings = serde_json::from_value(v).map_err(|e| format!("設定ファイル {} が正しくありません: {e}", p.display()))?;
     validate(&s).map_err(|e| format!("{e}（ファイル: {}）", p.display()))?;
     Ok(s)
 }
@@ -1022,5 +1017,17 @@ mod tests {
         missing.sort();
         missing.dedup();
         assert!(missing.is_empty(), "英語が無い: {missing:?}");
+    }
+
+    #[test]
+    fn a_retired_setting_left_in_a_file_is_ignored_and_dropped_on_save() {
+        let old = r#"{"related_skip_over_hits": 100, "related_max_names": 20}"#;
+        let user = scratch("retired-user");
+        std::fs::write(path(&user), old).unwrap();
+        assert_eq!(load(&user).unwrap().related_max_names, 20, "ほかの項目は、これまでどおり効く");
+        let repo = repo_with("retired", Some(r#"{"related_skip_over_hits": 5, "related_max_names": 30}"#));
+        let e = load_effective(&user, Some(&repo)).unwrap();
+        assert_eq!((e.settings.related_max_names, e.repo_keys), (30, vec!["related_max_names".to_string()]));
+        assert!(!meta().iter().any(|m| m.key == "related_skip_over_hits") && e.settings.to_record().get("related_skip_over_hits").is_none());
     }
 }

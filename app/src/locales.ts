@@ -1697,7 +1697,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       },
       related_max_names: {
         label: 'Max symbol names searched for context',
-        description: 'Maximum number of changed functions/types to search call sites for.',
+        description: 'Maximum number of names in the diff to search call sites for. Functions, types and constants you changed come first, then names found only on removed lines, then the rest, starting with the least used.',
         why: 'Focuses search on primary changed symbols.',
         when: 'Increase if many symbols were modified.',
         unit: ' symbols',
@@ -1715,13 +1715,6 @@ export const MESSAGES: Record<Lang, Messages> = {
         why: 'Provides enough context to understand caller invocation.',
         when: 'Increase to see larger caller functions.',
         unit: ' lines',
-      },
-      related_skip_over_hits: {
-        label: 'Skip symbols with too many hits',
-        description: 'If a name on a changed line is used in more places than this, it is treated as a common word and the code that uses it is not shown to the AI (the diff itself is always sent, and the names left out are listed in the run notes). Functions, types and constants you changed, even only inside, are always shown no matter how many places use them.',
-        why: 'Common utility names appear everywhere and would clutter context.',
-        when: 'Adjust threshold for widespread helper names.',
-        unit: ' hits',
       },
       history_limit: {
         label: 'Review history display count',

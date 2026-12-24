@@ -8,7 +8,7 @@
 //! - **定義を変えた名前**（関数・型・外から使える定数・Terraform のブロック）は、使用箇所が何か所でも、全部を送る。最初の数か所は前後つき、
 //!   残りはその行だけ。多く使われているほど、壊れる場所も多いため。上限で一部だけになったら、そのことを AI と利用者に伝える。
 //! - **中身だけを変えた定義**も同じ。変えた行から上へさかのぼって、囲む定義の名前を見つける（名前の行は、差分に出ていないことが多い）。
-//! - それ以外の、ありふれた名前（使用箇所が多すぎる）は、手がかりにならないので除く。**除いたものも記録する。**
+//! - それ以外の、変えた行に出てきただけの名前は、使用箇所の少ない（珍しくて手がかりになる）順に調べ、一部だけを見せる。
 //! - 上限（合計のバイト数・名前の数・1 つの名前あたりの件数・前後の行数）は、すべて設定。
 //! - 送ったもの・送らなかったものは、レビューの記録に残す（何を根拠に見たのかを、あとから確かめられる）。
 
@@ -32,8 +32,10 @@ pub const HITS_PER_NAME: usize = 6;
 const MAX_LISTED_NAMES: usize = 10;
 /// 使用箇所の前後に添える行数。
 pub const CONTEXT_LINES: usize = 3;
-/// これより使用箇所が多い名前は、ありふれていると見なして調べない（定義を変えた名前は、除かない）。
-pub const SKIP_OVER_HITS: usize = 40;
+/// 使用箇所を先に数えて、少ない順に並べる名前の数の上限（多いほど、検索が遅くなる）。
+const MAX_COUNTED: usize = 60;
+/// 使用箇所を先に数えるのを待つ時間。数えられなくても、順番が変わらないだけなので、短くする。
+const COUNT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// 使う側を並べるために、クラスやファイルの名前で探す回数の上限（1 回の収集の合計）。超えたら、並べ替えに使わないだけで、使用箇所は落とさない。
 const MAX_OWNER_SEARCHES: usize = 12;
@@ -49,7 +51,6 @@ pub struct Limits {
     pub max_names: usize,
     pub hits_per_name: usize,
     pub context_lines: usize,
-    pub skip_over_hits: usize,
     pub lockfiles: Vec<String>,
 }
 
@@ -60,7 +61,6 @@ impl Default for Limits {
             max_names: MAX_NAMES,
             hits_per_name: HITS_PER_NAME,
             context_lines: CONTEXT_LINES,
-            skip_over_hits: SKIP_OVER_HITS,
             lockfiles: crate::snapshot::DEFAULT_LOCKFILES.map(String::from).to_vec(),
         }
     }
@@ -95,7 +95,7 @@ pub struct NameReport {
     pub why: String,
     /// 差分に出ていない使用箇所の数（全体）
     pub hits: usize,
-    /// "sent" 送った / "none" 差分の外に使用箇所が無い / "too_many" ありふれていて除いた / "budget" 上限に達して送らなかった
+    /// "sent" 送った / "none" 差分の外に使用箇所が無い / "too_many" ありふれていて除いた（2.7.2 までの記録だけ） / "budget" 上限に達して送らなかった
     pub status: String,
     /// そのうち、送った使用箇所の数。古い記録には無い
     #[serde(default)]
@@ -843,19 +843,26 @@ fn parse_grep_line(line: &str) -> Option<Hit> {
 
 /// 名前を含む行（単語として）を探す。追跡されている・未追跡（`.gitignore` 外）のテキストファイル。
 fn grep(root: &Path, name: &str, lang: Lang) -> Result<Vec<Hit>, String> {
+    grep_with(root, &["-F"], name, GREP_TIMEOUT, lang)
+}
+
+/// `pattern` に、語として当たる行。`-o` を渡すと、`text` は、当たった語だけになる。
+fn grep_with(root: &Path, flags: &[&str], pattern: &str, timeout: Duration, lang: Lang) -> Result<Vec<Hit>, String> {
     let t = &lang.texts().related;
     let child = proc::spawn(
         Command::new("git")
             .arg("-C")
             .arg(root)
-            .args(["-c", "core.quotepath=false", "grep", "-n", "-w", "-F", "-I", "--untracked", "--no-color", "-e", name])
+            .args(["-c", "core.quotepath=false", "grep", "-n", "-w", "-I", "--untracked", "--no-color"])
+            .args(flags)
+            .args(["-e", pattern])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped()),
     )
     .map_err(|e| fill(t.git_spawn, &[("e", &e.to_string())]))?;
-    let out = proc::wait_with_timeout(child, GREP_TIMEOUT).map_err(|e| match e {
-        proc::Wait::Timeout => fill(t.grep_timeout, &[("secs", &GREP_TIMEOUT.as_secs().to_string())]),
+    let out = proc::wait_with_timeout(child, timeout).map_err(|e| match e {
+        proc::Wait::Timeout => fill(t.grep_timeout, &[("secs", &timeout.as_secs().to_string())]),
         proc::Wait::Io(e) => e,
     })?;
     match out.status.code() {
@@ -1025,7 +1032,8 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits, lang: Lang) -> Rel
             Err(e) => rel.notes.push(fill(t.version_unread, &[("file", &f.path), ("e", &e)])),
         }
     }
-    let candidates = names(&snap.files, &versions);
+    let mut candidates = names(&snap.files, &versions);
+    rarest_first(root, &mut candidates, &shown, limits, lang);
     if candidates.is_empty() {
         rel.notes.push(t.no_names.into());
         return rel;
@@ -1043,6 +1051,10 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits, lang: Lang) -> Rel
     let mut wanted: Vec<(usize, Vec<Hit>)> = Vec::new();
 
     for (name, seen) in candidates.into_iter().take(limits.max_names) {
+        if seen.defines.is_empty() {
+            // 自分で変えたものの使う側を、先に全部送る。ほかの名前は、残りの枠を使う
+            send_lines(&mut rel, std::mem::take(&mut wanted), &mut budget, &mut budget_hit);
+        }
         let why = why(&seen);
         let hits = match grep(root, &name, lang) {
             Ok(h) => h,
@@ -1056,8 +1068,7 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits, lang: Lang) -> Rel
         let mut outside: Vec<Hit> = hits
             .into_iter()
             .filter(|h| {
-                let base = h.file.rsplit('/').next().unwrap_or(&h.file);
-                !limits.lockfiles.iter().any(|l| l == base) && !shown.get(&h.file).is_some_and(|rs| rs.iter().any(|(s, e)| h.line >= *s && h.line <= *e))
+                is_outside(h, &shown, limits)
                     && !seen.defines.iter().any(|d| d.body_only && d.file == h.file && d.line == h.line)
             })
             .collect();
@@ -1071,12 +1082,6 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits, lang: Lang) -> Rel
             continue;
         }
         let defines = !seen.defines.is_empty();
-        if !defines && total > limits.skip_over_hits {
-            report.status = "too_many".into();
-            rel.notes.push(fill(t.too_many, &[("name", &name), ("total", &total.to_string())]));
-            rel.names.push(report);
-            continue;
-        }
         if defines {
             let closer = owners.closer(&seen.defines);
             outside.sort_by_key(|h| !closer.is_close(&h.file)); // 安定な並べ替え（同じ組の中は、ファイル名の順のまま）
@@ -1122,20 +1127,7 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits, lang: Lang) -> Rel
         }
     }
 
-    for (i, rest) in wanted {
-        let report = &mut rel.names[i];
-        for h in rest {
-            let line = UsageLine { name: report.name.clone(), file: h.file, line: h.line, text: cut(h.text.trim()) };
-            let size = usage_line(&line).len();
-            if size > budget {
-                budget_hit = true;
-                break;
-            }
-            budget -= size;
-            rel.lines.push(line);
-            report.shown = report.shown.map(|n| n + 1);
-        }
-    }
+    send_lines(&mut rel, wanted, &mut budget, &mut budget_hit);
     for r in rel.names.iter_mut().filter(|r| r.status == "sent") {
         let n = r.shown.unwrap_or(0);
         if n < r.hits {
@@ -1152,6 +1144,56 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits, lang: Lang) -> Rel
         rel.notes.push(t.none_found.into());
     }
     rel
+}
+
+/// 使っている行だけを送る。`wanted` は、`rel.names` の番号と、その使用箇所の組。
+fn send_lines(rel: &mut Related, wanted: Vec<(usize, Vec<Hit>)>, budget: &mut usize, budget_hit: &mut bool) {
+    for (i, rest) in wanted {
+        let report = &mut rel.names[i];
+        for h in rest {
+            let line = UsageLine { name: report.name.clone(), file: h.file, line: h.line, text: cut(h.text.trim()) };
+            let size = usage_line(&line).len();
+            if size > *budget {
+                *budget_hit = true;
+                break;
+            }
+            *budget -= size;
+            rel.lines.push(line);
+            report.shown = report.shown.map(|n| n + 1);
+        }
+    }
+}
+
+/// 差分にもう出ている範囲でも、ロックファイルでもない使用箇所か。
+fn is_outside(h: &Hit, shown: &HashMap<String, Vec<(u32, u32)>>, limits: &Limits) -> bool {
+    let base = h.file.rsplit('/').next().unwrap_or(&h.file);
+    !limits.lockfiles.iter().any(|l| l == base) && !shown.get(&h.file).is_some_and(|rs| rs.iter().any(|(s, e)| h.line >= *s && h.line <= *e))
+}
+
+/// 定義を変えていない名前を、調べる順に並べ替える: 消した行にだけある名前（使う側が取り残されやすい）→ 使用箇所の少ない名前 →
+/// 差分の外では使われていない名前。定義を変えた名前は、これまでどおり先頭のまま。
+fn rarest_first(root: &Path, candidates: &mut [(String, Seen)], shown: &HashMap<String, Vec<(u32, u32)>>, limits: &Limits, lang: Lang) {
+    let first = candidates.iter().position(|(_, s)| s.defines.is_empty()).unwrap_or(candidates.len());
+    let others = &mut candidates[first..];
+    if first >= limits.max_names || others.len() < 2 {
+        return;
+    }
+    let names: Vec<&str> = others.iter().take(MAX_COUNTED).map(|(n, _)| n.as_str()).collect();
+    // 数えられなくても、順番がこれまでどおりになるだけ（1 つずつ調べるときの失敗は、実行メモに残る）
+    // `-e` を並べると、名前の数だけ遅くなるので、1 つの式にまとめる（名前は、英数字と `_` だけ）
+    let Ok(hits) = grep_with(root, &["-o", "-E"], &names.join("|"), COUNT_TIMEOUT, lang) else { return };
+    let places: HashSet<(&str, &str, u32)> = hits.iter().filter(|h| is_outside(h, shown, limits)).map(|h| (h.text.as_str(), h.file.as_str(), h.line)).collect();
+    let mut count: HashMap<String, usize> = HashMap::new();
+    for (name, ..) in places {
+        *count.entry(name.to_string()).or_default() += 1;
+    }
+    // 安定な並べ替え（同じ数なら、これまでの点数の順）
+    let counted: HashSet<String> = names.iter().map(|n| n.to_string()).collect();
+    others.sort_by_key(|(name, s)| match count.get(name) {
+        Some(n) => (usize::from(!s.removed || s.added), *n),
+        None if !counted.contains(name) => (2, 0), // 多すぎて数えなかった名前
+        None => (3, 0),
+    });
 }
 
 /// 名前の並び。多いときは、先頭だけを出して `…` を付ける。
@@ -1326,21 +1368,43 @@ mod tests {
     }
 
     #[test]
-    fn common_names_are_skipped_and_reported_not_silently_dropped() {
+    fn a_name_used_in_many_places_is_shown_in_part_and_the_total_is_told() {
         // 定義を変えたのではなく、変更した行に、たまたま出てきた名前
-        let many: String = (0..60).map(|i| format!("computeArea({i}, 1);\n")).collect();
-        let dir = repo("common", &[("page.js", "render(computeArea(1, 2));\n"), ("calls.js", &many)]);
-        std::fs::write(dir.join("page.js"), "render(computeArea(1, 3));\n").unwrap();
-        let rel = collect(&dir, &snap_of(&dir), &Limits::default(), Lang::Ja);
-        let r = rel.names.iter().find(|n| n.name == "computeArea").unwrap();
-        assert_eq!(r.status, "too_many");
-        assert_eq!(r.hits, 60);
-        assert!(rel.snippets.iter().all(|s| s.name != "computeArea"));
-        assert!(rel.notes.iter().any(|n| n.contains("computeArea") && n.contains("60 か所") && n.contains("除きました")), "{:?}", rel.notes);
-        // 上限を上げれば、送る
-        let rel2 = collect(&dir, &snap_of(&dir), &Limits { skip_over_hits: 100, ..Limits::default() }, Lang::Ja);
-        assert!(rel2.snippets.iter().any(|s| s.name == "computeArea"));
-        let _ = std::fs::remove_dir_all(&dir);
+        let many: String = (0..60).map(|i| format!("computeArea({i}, 1);\n\n\n\n\n\n\n\n")).collect();
+        let files = own(&[("page.js", "render(computeArea(1, 2));\n"), ("calls.js", &many)]);
+        let (rel, _) = run_change("common", &files, "page.js", "render(computeArea(1, 3));\n", &Limits::default());
+        let r = report(&rel, "computeArea");
+        assert_eq!((r.status.as_str(), r.hits, r.shown), ("sent", 60, Some(HITS_PER_NAME)));
+        assert!(rel.notes.iter().any(|n| n.contains("computeArea") && n.contains("60")), "{:?}", rel.notes);
+    }
+
+    #[test]
+    fn names_that_only_appear_on_the_changed_line_are_looked_up_from_the_rarest() {
+        let files = own(&[
+            ("page.js", "render(1);\n"),
+            ("calls.js", &"oftenUsedLongName(1);\n".repeat(60)),
+            ("some.js", &"sometimes(1);\n".repeat(5)),
+            ("rare.js", "rareOne(1);\n"),
+        ]);
+        let (rel, _) = run_change("rarest", &files, "page.js", "render(oftenUsedLongName, unusedElsewhere, sometimes, rareOne);\n", &Limits { max_names: 3, ..Limits::default() });
+        let order: Vec<&str> = rel.names.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(order, ["rareOne", "sometimes", "oftenUsedLongName"], "外で使われていない名前は、最後");
+    }
+
+    #[test]
+    fn a_name_that_was_only_removed_comes_before_rarer_names() {
+        let files = own(&[("page.js", "render(user.nickName);\n"), ("calls.js", &"show(user.nickName);\n".repeat(50)), ("rare.js", "rareOne(1);\n")]);
+        let (rel, _) = run_change("removed", &files, "page.js", "render(user.rareOne);\n", &Limits::default());
+        assert_eq!(rel.names[0].name, "nickName", "{:?}", rel.names);
+    }
+
+    #[test]
+    fn users_of_what_was_changed_take_the_budget_before_other_names() {
+        let mut files = own(&[("price.ts", "export function getPrice(sku) {\n  return roundUp(sku);\n}\n"), ("round.ts", &"// before\n// before\nroundUp(1);\n// after\n// after\n// after\n// after\n".repeat(60))]);
+        files.extend((0..60).map(|i| (format!("u{i:03}.ts"), format!("getPrice(\"sku{i:03}\");\n"))));
+        let (rel, _) = run_change("budget-order", &files, "price.ts", "export function getPrice(sku, tax) {\n  return roundUp(sku, tax);\n}\n", &Limits { max_bytes: 2_600, ..Limits::default() });
+        assert_eq!(report(&rel, "getPrice").shown, Some(60), "{:?}", rel.notes);
+        assert!(report(&rel, "roundUp").shown < Some(6), "この試験は、枠が足りないときのもの");
     }
 
     #[test]
@@ -1436,14 +1500,14 @@ mod tests {
     }
 
     #[test]
-    fn every_caller_of_a_changed_python_definition_is_shown_but_common_parameters_are_still_left_out() {
+    fn every_caller_of_a_changed_python_definition_is_shown_but_not_every_use_of_its_parameters() {
         for n in [5, 41, 200] {
             let mut files = own(&[("price.py", "def get_price(sku, region):\n    return 1\n")]);
             files.extend((0..n).map(|i| (format!("u{i:03}.py"), format!("# user\nv = get_price(\"sku{i:03}\", 1)\n"))));
             files.push(("areas.py".into(), "region = 1\n".repeat(60)));
             let (rel, text) = run_change("all-py", &files, "price.py", "def get_price(sku, region, tax):\n    return 1\n", &Limits::default());
             assert_eq!(missing(&text, n), Vec::<usize>::new(), "{n} か所のうち、見せていない場所がある");
-            assert_eq!(report(&rel, "region").status, "too_many", "引数の名前は、定義の行にあっても除く");
+            assert!(report(&rel, "region").shown < Some(60), "引数の名前は、定義の行にあっても、全部は見せない");
         }
     }
 
@@ -1505,7 +1569,7 @@ mod tests {
     }
 
     #[test]
-    fn terraform_renames_show_every_user_but_not_the_common_resource_type() {
+    fn terraform_renames_show_every_user_but_not_every_use_of_the_resource_type() {
         for n in [5, 41, 50] {
             let var = "variable \"subnet_group\" {\n  type = string\n}\n";
             let mut files = own(&[("modules/db/main.tf", var)]);
@@ -1520,7 +1584,8 @@ mod tests {
             let (rel, text) = run_change("tf-res", &files, "main.tf", &res.replace("orders", "orders_db"), &Limits::default());
             let absent: Vec<usize> = (0..n).filter(|i| !text.contains(&format!("u{i:03}.tf"))).collect();
             assert_eq!(absent, Vec::<usize>::new(), "resource: {n} ファイル");
-            assert_eq!(report(&rel, "aws_db_instance").status, if n > SKIP_OVER_HITS { "too_many" } else { "sent" });
+            let common = report(&rel, "aws_db_instance");
+            assert!(common.hits == n && common.shown <= Some(HITS_PER_NAME), "{common:?}");
         }
     }
 
@@ -1602,7 +1667,7 @@ mod tests {
     fn a_definition_that_was_only_added_does_not_send_every_namesake() {
         let files = own(&[("new.js", "// 空\n"), ("calls.js", &"formatLabel(1);\n".repeat(60))]);
         let (rel, _) = run_change("added", &files, "new.js", "// 空\nexport function formatLabel(a) {\n  return a;\n}\n", &Limits::default());
-        assert_eq!(report(&rel, "formatLabel").status, "too_many");
+        assert!(report(&rel, "formatLabel").shown < Some(60));
         assert!(rel.lines.is_empty(), "{:?}", rel.lines);
     }
 
@@ -2013,5 +2078,16 @@ mod tests {
         ] {
             assert_eq!(constant_def(path, line), None, "{path}: {line}");
         }
+    }
+
+    #[test]
+    fn counting_many_names_first_does_not_make_the_review_slow() {
+        let long: String = (0..40_000).map(|i| format!("let value_{i} = other_{i} + something_{};\n", i % 300)).collect();
+        let many: Vec<String> = (0..300).map(|i| format!("something_{i}")).collect();
+        let files = own(&[("page.js", "render(1);\n"), ("long.js", &long), ("rare.js", "rareOneIsHere(1);\n")]);
+        let t0 = std::time::Instant::now();
+        let (rel, _) = run_change("count-many", &files, "page.js", &format!("render(rareOneIsHere, {});\n", many.join(", ")), &Limits::default());
+        assert!(t0.elapsed() < Duration::from_secs(8), "{:?}", t0.elapsed());
+        assert_eq!(rel.names[0].name, "rareOneIsHere", "時間切れにならず、少ない順に並ぶ");
     }
 }
