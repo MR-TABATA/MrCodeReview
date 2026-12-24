@@ -74,6 +74,7 @@ import { fmtSeconds } from './duration';
 import { aspectsPanel } from './aspectsview';
 import { aspectGuidePanel } from './aspectguideview';
 import { createHistoryView, type HistoryView } from './historyfilter';
+import { relatedSection } from './relatedview';
 import { runLogDetail } from './runlogdetail';
 import type {
   HookStatus,
@@ -97,7 +98,6 @@ import type {
   ReportPreview,
   RecipeList,
   RecipeCheckReport,
-  Related,
   ReviewSummary,
   ReviewView,
   ContinueInfo,
@@ -3481,30 +3481,6 @@ function diffTab(r: ReviewView): HTMLElement {
     h('div', { class: 'dtool' }, whenToggle, toggle, now ? null : h('span', { class: 'muted' }, ut().app.hintAnchored)),
     now ? nowNote() : null,
     ...sections,
-  );
-}
-
-const relatedStatus = (status: string): string => ({ sent: ut().app.relSent, none: ut().app.relNone, too_many: ut().app.relTooMany, budget: ut().app.relBudget } as Record<string, string>)[status] ?? status;
-
-/** 送った関連コード（差分に出ていない使用箇所）。何を根拠に見たのかを、あとから確かめられる。 */
-function relatedSection(rel: Related | null): HTMLElement | null {
-  if (!rel) return null;
-  const sent = rel.snippets.length;
-  return h(
-    'div',
-    {},
-    h('h3', {}, ut().app.relatedH(sent)),
-    h('p', { class: 'note' }, ut().app.relatedNote),
-    h(
-      'ul',
-      { class: 'files' },
-      ...rel.names.map((n) =>
-        h('li', {}, h('code', {}, n.name), ut().app.relatedName(n.why, n.hits, relatedStatus(n.status))),
-      ),
-    ),
-    ...rel.snippets.map((s) =>
-      h('details', {}, h('summary', {}, ut().app.snippetSummary(s.name, s.file, s.start, s.end)), h('pre', { class: 'prompt' }, s.text)),
-    ),
   );
 }
 

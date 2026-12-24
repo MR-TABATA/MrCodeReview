@@ -1703,10 +1703,10 @@ export const MESSAGES: Record<Lang, Messages> = {
         unit: ' symbols',
       },
       related_hits_per_name: {
-        label: 'Max call sites per symbol',
-        description: 'Maximum usage snippets included per symbol name.',
-        why: 'Gives representative usage samples without repetitive snippets.',
-        when: 'Increase to see more callers.',
+        label: 'Call sites shown with context, per symbol',
+        description: 'Maximum usages per symbol sent with surrounding lines. For symbols whose definition changed, the remaining usages are also sent, one line each, up to the total size limit.',
+        why: 'A few usages with context show how a symbol is used; single lines are enough to check the rest, such as argument counts.',
+        when: 'Increase if single lines are not enough and more callers need context.',
         unit: ' hits',
       },
       related_context_lines: {
@@ -1718,7 +1718,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       },
       related_skip_over_hits: {
         label: 'Skip symbols with too many hits',
-        description: 'Threshold above which common symbols are excluded from caller search.',
+        description: 'Symbols with more usages than this are treated as too common and left out. Symbols whose definition changed are never left out.',
         why: 'Common utility names appear everywhere and would clutter context.',
         when: 'Adjust threshold for widespread helper names.',
         unit: ' hits',
