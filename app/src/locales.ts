@@ -1718,7 +1718,7 @@ export const MESSAGES: Record<Lang, Messages> = {
       },
       related_skip_over_hits: {
         label: 'Skip symbols with too many hits',
-        description: 'Symbols with more usages than this are treated as too common and left out. Symbols whose definition changed are never left out.',
+        description: 'Symbols with more usages than this are treated as too common and left out. Symbols whose definition changed, even only inside its body, are never left out.',
         why: 'Common utility names appear everywhere and would clutter context.',
         when: 'Adjust threshold for widespread helper names.',
         unit: ' hits',

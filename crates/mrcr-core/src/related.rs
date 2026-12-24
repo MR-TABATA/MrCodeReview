@@ -7,6 +7,7 @@
 //! - 名前は、削除・変更されたもの、定義らしい行にあるものを優先する（呼び出し元が壊れうるのは、そちら）。
 //! - **定義を変えた名前**（関数・型・外から使える定数・Terraform のブロック）は、使用箇所が何か所でも、全部を送る。最初の数か所は前後つき、
 //!   残りはその行だけ。多く使われているほど、壊れる場所も多いため。上限で一部だけになったら、そのことを AI と利用者に伝える。
+//! - **中身だけを変えた定義**も同じ。変えた行から上へさかのぼって、囲む定義の名前を見つける（名前の行は、差分に出ていないことが多い）。
 //! - それ以外の、ありふれた名前（使用箇所が多すぎる）は、手がかりにならないので除く。**除いたものも記録する。**
 //! - 上限（合計のバイト数・名前の数・1 つの名前あたりの件数・前後の行数）は、すべて設定。
 //! - 送ったもの・送らなかったものは、レビューの記録に残す（何を根拠に見たのかを、あとから確かめられる）。
@@ -125,8 +126,19 @@ struct Seen {
     removed: bool,
     added: bool,
     definition: bool,
-    /// この名前の定義そのものを、変えた・消した場所。空でなければ、使う側を全部見せる
+    /// この名前の定義を、変えた・消した場所（中身だけの変更も含む）。空でなければ、使う側を全部見せる
     defines: Vec<DefSite>,
+}
+
+impl Seen {
+    /// 調べる順。定義の行を変えた名前 → 中身だけを変えた定義の名前 → それ以外
+    fn rank(&self) -> u8 {
+        match self.defines.iter().map(|d| d.body_only).min() {
+            Some(false) => 2,
+            Some(true) => 1,
+            None => 0,
+        }
+    }
 }
 
 /// 変えた定義の場所（使う側を、関係の深い順に並べるために使う）。
@@ -136,6 +148,8 @@ struct DefSite {
     /// 変更後のファイルでの行番号（消した行なら、消した位置の次の行）
     line: u32,
     indent: usize,
+    /// 中身だけが変わった（`line` は、定義の行そのもの）
+    body_only: bool,
 }
 
 /// 手がかりにならない語（キーワード・どこにでもある名前）。小文字で比べる。
@@ -272,6 +286,10 @@ fn defined_name<'a>(path: &str, line: &'a str) -> Option<&'a str> {
     }
 }
 
+fn is_js(path: &str) -> bool {
+    matches!(path.rsplit('.').next().unwrap_or(""), "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" | "vue" | "svelte")
+}
+
 fn is_c_family(path: &str) -> bool {
     matches!(path.rsplit('.').next().unwrap_or(""), "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "m" | "mm")
 }
@@ -292,9 +310,11 @@ fn is_def_word(w: &str) -> bool {
 }
 
 /// 差分の変更行（追加・削除）から、名前を、調べる価値の高い順に返す。
-fn names(files: &[FileDiff]) -> Vec<(String, Seen)> {
+/// `versions` は、差分の新しい側のファイルの中身（無いファイルでは、囲む定義を探さない）。
+fn names(files: &[FileDiff], versions: &HashMap<String, String>) -> Vec<(String, Seen)> {
     let mut seen: HashMap<String, Seen> = HashMap::new();
     for f in files {
+        let mut changed: Vec<Changed> = Vec::new();
         let mut in_hunk = false;
         let mut new_line = 0u32; // 次に来る行の、変更後のファイルでの行番号
         for line in f.text.lines() {
@@ -316,6 +336,7 @@ fn names(files: &[FileDiff]) -> Vec<(String, Seen)> {
                 }
             };
             let at = new_line;
+            changed.push(Changed { at, added: mark == '+', text: body });
             if mark == '+' {
                 new_line += 1;
             }
@@ -325,7 +346,7 @@ fn names(files: &[FileDiff]) -> Vec<(String, Seen)> {
                     let s = seen.entry(name.to_string()).or_default();
                     s.removed = true;
                     s.definition = true;
-                    s.defines.push(DefSite { file: f.path.clone(), line: at, indent: indent_of(body) });
+                    s.defines.push(DefSite { file: f.path.clone(), line: at, indent: indent_of(body), body_only: false });
                 }
             }
             let def = is_definition(body);
@@ -342,21 +363,404 @@ fn names(files: &[FileDiff]) -> Vec<(String, Seen)> {
                 s.definition |= def;
             }
         }
+        if let Some(content) = versions.get(&f.path) {
+            for (name, site) in enclosing_defs(&f.path, content, &changed) {
+                seen.entry(name).or_default().defines.push(site);
+            }
+        }
     }
-    let score = |s: &Seen| (if s.defines.is_empty() { 0 } else { 10 }) + (if s.removed { 3 } else { 0 }) + (if s.added { 1 } else { 0 }) + (if s.definition { 2 } else { 0 }) + (if s.removed && s.added { 2 } else { 0 });
+    let score = |s: &Seen| (if s.removed { 3 } else { 0 }) + (if s.added { 1 } else { 0 }) + (if s.definition { 2 } else { 0 }) + (if s.removed && s.added { 2 } else { 0 });
     let mut v: Vec<(String, Seen)> = seen.into_iter().collect();
-    // 点数の高い順 → 長い名前（具体的）→ 名前の順（結果を安定させる）
-    v.sort_by(|a, b| score(&b.1).cmp(&score(&a.1)).then(b.0.len().cmp(&a.0.len())).then(a.0.cmp(&b.0)));
+    // 定義を変えた名前が先 → 点数の高い順 → 長い名前（具体的）→ 名前の順（結果を安定させる）
+    v.sort_by(|a, b| b.1.rank().cmp(&a.1.rank()).then(score(&b.1).cmp(&score(&a.1))).then(b.0.len().cmp(&a.0.len())).then(a.0.cmp(&b.0)));
     v
 }
 
 fn why(s: &Seen) -> String {
+    if s.rank() == 1 {
+        return "中身が変更された定義".into();
+    }
     let base = match (s.removed, s.added) {
         (true, true) => "差分で変更された名前（削除と追加の両方にある）",
         (true, false) => "差分で削除された名前",
         _ => "差分で追加・使われた名前",
     };
     if s.definition { format!("{base}・定義らしい行") } else { base.to_string() }
+}
+
+// ── 変えた行を囲む定義 ─────────────────────────────────────────────────────────
+
+/// 差分で変えた 1 行。`at` は、変更後のファイルでの行番号（消した行なら、消した位置の次の行）。
+struct Changed<'a> {
+    at: u32,
+    added: bool,
+    text: &'a str,
+}
+
+/// コメントと空行。中身を変えたことにはしない。
+fn is_comment_or_blank(line: &str) -> bool {
+    let t = line.trim();
+    t.is_empty() || t == "#" || ["//", "/*", "*/", "* ", "# "].iter().any(|p| t.starts_with(p)) || (t.ends_with("*/") && !t.contains("/*"))
+}
+
+/// 字下げが、囲む関係を表さない行（空行・コメント・`#ifdef`・`out:` のようなラベル）。さかのぼるときに読み飛ばす。
+fn is_skipped(path: &str, line: &str) -> bool {
+    let t = line.trim();
+    // JavaScript の `#total() {` は、非公開のメソッド
+    is_comment_or_blank(t) || (t.starts_with('#') && !is_js(path)) || (!path.ends_with(".py") && leading_ident(t).is_some_and(|(_, rest)| rest == ":"))
+}
+
+/// 複数行にまたがる引数の終わりや、`{` だけの行。始まりの行は、同じ字下げで、さらに上にある。
+fn continues_above(t: &str) -> bool {
+    t.starts_with([')', '}', ']']) || t.strip_prefix('{').is_some_and(is_comment_or_blank) || leading_ident(t).is_some_and(|(w, _)| w == "where")
+}
+
+/// 作るときの処理。クラスの名前で呼ばれる。
+fn is_constructor(name: &str) -> bool {
+    matches!(name, "__init__" | "constructor" | "new" | "init" | "initialize")
+}
+
+/// 型の定義の行なら、その名前。引数や戻り値に `type`・`struct` があるだけの関数は含めない。
+fn type_def<'a>(path: &str, line: &'a str) -> Option<&'a str> {
+    let c = is_c_family(path);
+    if is_terraform(path) || (c && line.split('{').next().is_some_and(|h| h.contains(['(', '=']))) {
+        return None;
+    }
+    if let Some(name) = type_name(line).filter(|_| !c) {
+        return Some(name);
+    }
+    let mut rest = line.trim_start();
+    loop {
+        let (word, after) = leading_ident(rest)?;
+        let next = after.trim_start();
+        match word {
+            "pub" => rest = next.strip_prefix('(').and_then(|r| r.split_once(')')).map_or(next, |(_, r)| r.trim_start()),
+            "export" | "default" | "declare" | "const" | "abstract" | "public" | "private" | "protected" | "internal" | "final" | "static" | "sealed" | "partial" | "typedef" => rest = next,
+            "enum" | "type" | "interface" | "class" | "struct" | "trait" if after.starts_with(char::is_whitespace) => {
+                let (name, _) = leading_ident(next)?;
+                if matches!(name, "class" | "struct") {
+                    rest = next; // `enum class Color`
+                    continue;
+                }
+                return if c { defined_name(path, line).or(Some(name)) } else { Some(name) };
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// 関数・メソッド・定数の定義の行なら、その名前（型の定義は含めない）。
+fn member_def<'a>(path: &str, line: &'a str, after_params: bool) -> Option<&'a str> {
+    if type_def(path, line).is_some() {
+        return None;
+    }
+    defined_name(path, line).or_else(|| block_name(path, line, after_params))
+}
+
+/// 変えた行を囲む定義（名前と場所）。足したばかりの定義は、使う側がまだ無いはずなので含めない。
+/// 書き方を変えた定義（同じ名前の定義が、消した行にもある）は、`body_only` でない定義として含める。
+fn enclosing_defs(path: &str, content: &str, changed: &[Changed]) -> Vec<(String, DefSite)> {
+    let outline = Outline::new(path, content);
+    let lines = &outline.lines;
+    let added: HashSet<u32> = changed.iter().filter(|c| c.added).map(|c| c.at).collect();
+    let removed: HashSet<&str> = changed.iter().filter(|c| !c.added).filter_map(|c| member_def(path, c.text, true).or_else(|| type_def(path, c.text))).collect();
+    let mut known: HashSet<(String, u32)> = HashSet::new();
+    let mut out: Vec<(String, DefSite)> = Vec::new();
+    let mut push = |name: &str, line: u32| {
+        let rewritten = added.contains(&line);
+        if (rewritten && !removed.contains(name)) || name.len() < MIN_NAME_LEN || is_stop(name) || !known.insert((name.to_string(), line)) {
+            return;
+        }
+        out.push((name.to_string(), DefSite { file: path.to_string(), line, indent: outline.indent[line as usize - 1], body_only: !rewritten }));
+    };
+    let mut walked: HashSet<(usize, bool, bool)> = HashSet::new();
+    // 続けて消した行のうち、いまの行を囲むもの（外側から）。定義の行も一緒に消したとき、中身を、外側のクラスのものと取り違えない
+    let mut gone: Vec<&str> = Vec::new();
+    let mut gone_at = 0;
+    for c in changed.iter().filter(|c| !is_comment_or_blank(c.text)) {
+        let brace_below = lines.get(c.at as usize).is_some_and(|l| l.trim() == "{");
+        let mut own = member_def(path, c.text, c.added && brace_below);
+        if let Some(name) = own.filter(|n| c.added && !is_constructor(n)) {
+            push(name, c.at);
+        }
+        let continued = continues_above(c.text.trim_start());
+        let mut limit = indent_of(c.text) + usize::from(continued);
+        if c.added || c.at != gone_at {
+            gone.clear();
+        }
+        if !c.added {
+            gone_at = c.at;
+            while gone.last().is_some_and(|l| indent_of(l) >= limit) {
+                gone.pop();
+            }
+            if let Some(outer) = gone.first() {
+                limit = indent_of(outer);
+                own = own.or_else(|| gone.iter().rev().find_map(|l| member_def(path, l, true)));
+            }
+            let in_gone_type = gone.iter().any(|l| type_def(path, l).is_some());
+            if !continued && !is_skipped(path, c.text) {
+                gone.push(c.text);
+            }
+            if in_gone_type {
+                continue; // 型ごと消した。型の名前は、消した定義として調べる
+            }
+        }
+        let Some(first) = outline.above(c.at as usize - usize::from(c.at > 0), limit) else { continue };
+        // 同じ行から始まるなら、結果も同じ
+        if walked.insert((first, own.is_some(), own.is_some_and(is_constructor))) {
+            for (name, line) in outline.enclosing(first, own) {
+                push(name, line);
+            }
+        }
+    }
+    out
+}
+
+/// `{` や `},` だけの行が、これより続いたら、引数の終わりではない（データの並び）。
+const MAX_CONTINUED: usize = 8;
+
+/// ファイルの行と、それぞれを囲む行。1 行ごとに先頭まで見直さないように、先に 1 回で作る。
+struct Outline<'a> {
+    path: &'a str,
+    lines: Vec<&'a str>,
+    indent: Vec<usize>,
+    /// 上の、いちばん近い、読み飛ばさない行（長さは、行数 + 1）
+    prev: Vec<Option<usize>>,
+    /// 上の、いちばん近い、字下げがより浅い行
+    shallower: Vec<Option<usize>>,
+    /// 上の、いちばん近い、字下げが同じか、より浅い行
+    not_deeper: Vec<Option<usize>>,
+}
+
+impl<'a> Outline<'a> {
+    fn new(path: &'a str, content: &'a str) -> Self {
+        let lines: Vec<&str> = content.lines().collect();
+        let indent: Vec<usize> = lines.iter().map(|l| indent_of(l)).collect();
+        let (mut prev, mut shallower, mut not_deeper) = (vec![None], Vec::new(), Vec::new());
+        let mut open: Vec<usize> = Vec::new();
+        for (i, l) in lines.iter().enumerate() {
+            if is_skipped(path, l) {
+                prev.push(prev[i]);
+                shallower.push(None);
+                not_deeper.push(None);
+                continue;
+            }
+            while open.last().is_some_and(|t| indent[*t] > indent[i]) {
+                open.pop();
+            }
+            let near = open.last().copied();
+            not_deeper.push(near);
+            shallower.push(near.and_then(|t| if indent[t] < indent[i] { Some(t) } else { shallower[t] }));
+            open.push(i);
+            prev.push(Some(i));
+        }
+        Outline { path, lines, indent, prev, shallower, not_deeper }
+    }
+
+    /// `before` より上で、字下げが `limit` より浅い、いちばん近い行。
+    fn above(&self, before: usize, limit: usize) -> Option<usize> {
+        if limit == 0 {
+            return None;
+        }
+        let mut at = self.prev[before.min(self.lines.len())];
+        while let Some(i) = at.filter(|i| self.indent[*i] >= limit) {
+            at = self.shallower[i];
+        }
+        at
+    }
+
+    /// `first` から外側へたどって見つかる定義の、名前と行番号。内側から外側の順。`own` は、変えた行そのものが定義のときの、その名前。
+    ///
+    /// 関数の中なら、その関数と、さらに外側の関数（内側の関数は、外側からしか使えない）。メソッドの中のときは、クラスの名前は含めない
+    /// （クラスを使う全部が出て、枠を使い切るため）。ただし、作るときの処理は、クラスの名前にする（クラスが無ければ、そのままの名前）。
+    fn enclosing(&self, first: usize, own: Option<&str>) -> Vec<(&'a str, u32)> {
+        let mut out = Vec::new();
+        // 直前に見た行が、複数行の引数の終わり（`): number {`）か、`{` だけの行
+        let mut after_params = false;
+        let mut in_function = own.is_some();
+        let mut in_constructor = own.is_some_and(is_constructor);
+        let mut constructor: Option<(&str, u32)> = None;
+        let mut continued = 0;
+        let mut at = Some(first);
+        while let Some(i) = at {
+            let (l, t) = (self.lines[i], self.lines[i].trim());
+            if continues_above(t) && continued < MAX_CONTINUED {
+                continued += 1;
+                after_params = t.ends_with(['{', ':']) || after_params;
+                at = self.not_deeper[i];
+                continue;
+            }
+            continued = 0;
+            let line = i as u32 + 1;
+            if let Some(name) = type_def(self.path, l) {
+                if !in_function || in_constructor {
+                    out.push((name, line));
+                    constructor = None;
+                }
+                break;
+            }
+            if let Some(name) = member_def(self.path, l, after_params) {
+                out.extend(constructor.take());
+                in_function = true;
+                in_constructor = is_constructor(name);
+                if in_constructor {
+                    constructor = Some((name, line));
+                } else if !is_test(&self.lines, i) {
+                    out.push((name, line));
+                }
+            }
+            after_params = false;
+            at = self.shallower[i];
+        }
+        out.extend(constructor);
+        out
+    }
+}
+
+/// テストの関数。どこからも呼ばれないので、調べる名前の枠を使わない。
+fn is_test(lines: &[&str], at: usize) -> bool {
+    let above = lines[..at].iter().rev().map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
+    let own = lines[at].trim();
+    ["#[test", "#[tokio::test", "@Test"].iter().any(|p| above.starts_with(p)) || own.contains("def test_") || own.contains("testing.T")
+}
+
+/// `<…>` の中を除いた文字（戻り値の型 `Map<String, Integer>` のカンマを、引数の区切りと取り違えない）。
+fn without_generics(s: &str) -> String {
+    let mut depth = 0usize;
+    s.chars()
+        .filter(|c| match c {
+            '<' => {
+                depth += 1;
+                false
+            }
+            '>' if depth > 0 => {
+                depth -= 1;
+                false
+            }
+            _ => depth == 0,
+        })
+        .collect()
+}
+
+/// 定義の語が付かない形の、定義の名前（`totalPrice(sku) {`・`int get_price(int sku)`・`handler = () => {`・`LIMITS = {`）。
+/// 変えた行を囲む行にだけ使う。`after_params` は、その下に、複数行の引数の終わりか `{` だけの行があったか。
+fn block_name<'a>(path: &str, line: &'a str, after_params: bool) -> Option<&'a str> {
+    let ext = path.rsplit('.').next().unwrap_or("");
+    let t = line.trim();
+    if ext == "py" {
+        // ファイル直下の、複数行の定数
+        let (name, rest) = leading_ident(t)?;
+        return (indent_of(line) == 0 && rest.trim_start().starts_with([':', '=']) && t.ends_with(['{', '[', '('])).then_some(name);
+    }
+    let js = is_js(path);
+    if !js && !is_c_family(path) && !matches!(ext, "java" | "cs" | "php" | "dart" | "kt" | "kts") {
+        return None;
+    }
+    let mut rest = t;
+    while let Some((_, r)) = leading_ident(rest).filter(|(w, _)| {
+        matches!(*w, "public" | "private" | "protected" | "internal" | "static" | "async" | "override" | "final" | "readonly" | "abstract" | "export" | "default" | "virtual" | "inline" | "get" | "set")
+    }) {
+        if !r.starts_with(char::is_whitespace) {
+            // `get(key) {` は、`get` という名前のメソッド
+            break;
+        }
+        rest = r.trim_start();
+    }
+    let (first, after_first) = leading_ident(rest)?;
+    const NOT_DEFS: &[&str] = &[
+        "if", "else", "for", "foreach", "while", "switch", "case", "catch", "try", "finally", "do", "return", "with", "using", "lock", "synchronized", "await", "new", "throw", "const",
+        "let", "var", "val", "when", "yield", "typeof", "import",
+    ];
+    if NOT_DEFS.contains(&first) {
+        return None;
+    }
+    if js && after_first.trim_start().starts_with([':', '=']) && (rest.contains("=>") || rest.contains("function")) {
+        return Some(first);
+    }
+    let open = rest.find('(')?;
+    let mut head = rest[..open].trim_end();
+    if head.ends_with('>') {
+        // `map<T, List<T>>(…)` の、最後の `<…>` を外す
+        let mut depth = 0;
+        let start = head.rfind(|ch| {
+            depth += match ch { '>' => 1, '<' => -1, _ => 0 };
+            depth == 0
+        })?;
+        head = head[..start].trim_end();
+    }
+    if without_generics(head).contains(['=', '"', '\'', '`', '{', '}', ',']) || (matches!(ext, "kt" | "kts") && !head.split_whitespace().any(|w| w == "fun")) {
+        return None;
+    }
+    let start = head.bytes().rposition(|b| !is_ident_char(b)).map_or(0, |i| i + 1);
+    if head[..start].ends_with('.') {
+        // `items.forEach(…) {` は、呼び出し
+        return None;
+    }
+    let (name, _) = leading_ident(&head[start..])?;
+    // 引数のかっこが閉じたあとが、`{` か、戻り値の型と `{` なら、定義。閉じずに終わる行は、呼び出しとも見える
+    let mut depth = 0;
+    let close = rest[open..].find(|ch| {
+        depth += match ch { '(' => 1, ')' => -1, _ => 0 };
+        depth == 0
+    });
+    let is_def = match close {
+        Some(at) => {
+            let after = rest[open + at + 1..].trim();
+            (after.is_empty() && after_params) || (!after.starts_with("=>") && !after.starts_with(['.', ')', ',', ';']) && after.contains('{'))
+        }
+        None => after_params,
+    };
+    is_def.then_some(name)
+}
+
+/// 囲む定義を探すために、中身が要るファイルか。足した・消したファイルには、使う側を調べる定義が無い（サブモジュールは、中身が無い）。
+fn needs_version(f: &FileDiff) -> bool {
+    let mut head = f.text.lines().take_while(|l| !l.starts_with("@@ "));
+    !is_prose(&f.path) && f.text.contains("\n@@ ") && !head.any(|l| l.starts_with("new file mode") || l.starts_with("deleted file mode") || (l.starts_with("index ") && l.ends_with(" 160000")))
+}
+
+/// 差分の新しい側のファイルの中身。作業ツリーが差分と合わないとき（前のコミットのレビューなど）は、差分に書かれた版を Git から読む。
+fn new_version(root: &Path, f: &FileDiff, lang: Lang) -> Result<String, String> {
+    let t = &lang.texts().related;
+    if let Some(now) = carry::read_in_repo(root, &f.path).flatten().filter(|c| matches_new_side(c, &f.text)) {
+        return Ok(now);
+    }
+    let index = f.text.lines().take_while(|l| !l.starts_with("@@ ")).find_map(|l| l.strip_prefix("index ")).unwrap_or("");
+    let blob = index.split_whitespace().next().and_then(|r| r.split_once("..")).map_or("", |(_, new)| new);
+    if blob.is_empty() || !blob.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(t.version_mismatch.into());
+    }
+    let child = proc::spawn(Command::new("git").arg("-C").arg(root).args(["cat-file", "blob", blob]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))
+        .map_err(|e| fill(t.git_spawn, &[("e", &e.to_string())]))?;
+    let out = proc::wait_with_timeout(child, GREP_TIMEOUT).map_err(|e| match e {
+        proc::Wait::Timeout => fill(t.version_timeout, &[("secs", &GREP_TIMEOUT.as_secs().to_string())]),
+        proc::Wait::Io(e) => e,
+    })?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned()).filter(|c| matches_new_side(c, &f.text)).ok_or_else(|| t.version_mismatch.into())
+}
+
+/// `content` が、差分の新しい側と同じ行を、同じ場所に持つか。
+fn matches_new_side(content: &str, diff: &str) -> bool {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut at: Option<usize> = None;
+    for l in diff.lines() {
+        if let Some((start, len)) = l.strip_prefix("@@ ").and_then(new_side) {
+            at = Some(if len == 0 { start as usize } else { (start as usize).saturating_sub(1) });
+            continue;
+        }
+        let Some(n) = at.as_mut() else { continue };
+        if l.starts_with(['-', '\\']) {
+            continue;
+        }
+        if lines.get(*n) != Some(&l.get(1..).unwrap_or("")) {
+            return false;
+        }
+        *n += 1;
+    }
+    true
 }
 
 // ── 差分に、すでに出ている範囲 ───────────────────────────────────────────────────
@@ -518,6 +922,8 @@ fn dir_of(file: &str) -> &str {
 struct Owners<'a> {
     root: &'a Path,
     lang: Lang,
+    /// 差分と同じ版の中身（行番号は、この版で数えたもの）
+    versions: &'a HashMap<String, String>,
     found: HashMap<String, HashSet<String>>,
 }
 
@@ -543,7 +949,7 @@ impl Owners<'_> {
                 c.tf_dirs.insert(dir_of(&s.file).to_string());
             }
             // 字下げの無い定義は、クラスの中には無いので、ファイルを読まない
-            let class = if s.indent == 0 || is_terraform(&s.file) { None } else { carry::read_in_repo(self.root, &s.file).flatten().and_then(|t| enclosing_type(&t, s)) };
+            let class = if s.indent == 0 || is_terraform(&s.file) { None } else { self.versions.get(&s.file).and_then(|t| enclosing_type(t, s)) };
             if let Some(owner) = class.or_else(|| module_name(&s.file)) {
                 c.files.insert(s.file.clone());
                 c.files.extend(self.files_mentioning(&owner));
@@ -573,7 +979,16 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits, lang: Lang) -> Rel
     let mut rel = Related::default();
     let mut search_failed = false;
     let shown = shown_ranges(&snap.files);
-    let candidates = names(&snap.files);
+    let mut versions: HashMap<String, String> = HashMap::new();
+    for f in snap.files.iter().filter(|f| needs_version(f)) {
+        match new_version(root, f, lang) {
+            Ok(c) => {
+                versions.insert(f.path.clone(), c);
+            }
+            Err(e) => rel.notes.push(fill(t.version_unread, &[("file", &f.path), ("e", &e)])),
+        }
+    }
+    let candidates = names(&snap.files, &versions);
     if candidates.is_empty() {
         rel.notes.push(t.no_names.into());
         return rel;
@@ -586,7 +1001,7 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits, lang: Lang) -> Rel
     }
     let mut budget = limits.max_bytes;
     let mut budget_hit = false;
-    let mut owners = Owners { root, lang, found: HashMap::new() };
+    let mut owners = Owners { root, lang, versions: &versions, found: HashMap::new() };
     // 2 回目に、その行だけを送る使用箇所（`rel.names` の番号と組にする）
     let mut wanted: Vec<(usize, Vec<Hit>)> = Vec::new();
 
@@ -600,12 +1015,13 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits, lang: Lang) -> Rel
                 continue;
             }
         };
-        // 差分にすでに出ている範囲・ロックファイルは除く
+        // 差分にすでに出ている範囲・ロックファイル・中身を変えた定義の行そのものは除く
         let mut outside: Vec<Hit> = hits
             .into_iter()
             .filter(|h| {
                 let base = h.file.rsplit('/').next().unwrap_or(&h.file);
                 !limits.lockfiles.iter().any(|l| l == base) && !shown.get(&h.file).is_some_and(|rs| rs.iter().any(|(s, e)| h.line >= *s && h.line <= *e))
+                    && !seen.defines.iter().any(|d| d.body_only && d.file == h.file && d.line == h.line)
             })
             .collect();
         outside.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
@@ -791,7 +1207,7 @@ mod tests {
 
     #[test]
     fn names_prefer_removed_and_defined_and_skip_keywords_and_short_words() {
-        let n = names(&[fd("lib.js", SIG_DIFF)]);
+        let n = names(&[fd("lib.js", SIG_DIFF)], &HashMap::new());
         let order: Vec<&str> = n.iter().map(|(s, _)| s.as_str()).collect();
         assert_eq!(order[0], "computeArea", "削除と追加の両方にあり、定義らしい行 → 最優先");
         assert!(order.contains(&"width") && order.contains(&"height") && order.contains(&"size") == false, "size はありふれた語として除く");
@@ -800,7 +1216,7 @@ mod tests {
         let (_, s) = &n[0];
         assert!(s.removed && s.added && s.definition);
         // 短い語・数字だけの語は拾わない
-        let n2 = names(&[fd("a.js", "@@ -0,0 +1 @@\n+let a = 1234 + ab;\n")]);
+        let n2 = names(&[fd("a.js", "@@ -0,0 +1 @@\n+let a = 1234 + ab;\n")], &HashMap::new());
         assert!(n2.is_empty(), "{n2:?}");
     }
 
@@ -1127,7 +1543,7 @@ mod tests {
     #[test]
     fn the_enclosing_type_and_the_module_name_are_found() {
         let rust = "struct A;\n\nimpl<T: Into<u8>> fmt::Display for store::Cart<T> {\n    fn x() {}\n\n    fn save() {}\n}\nfn save() {}\n";
-        let at = |line, indent| enclosing_type(rust, &DefSite { file: "a.rs".into(), line, indent });
+        let at = |line, indent| enclosing_type(rust, &DefSite { file: "a.rs".into(), line, indent, body_only: false });
         assert_eq!(at(6, 4).as_deref(), Some("Cart"));
         assert_eq!(at(8, 0), None, "ファイル直下の関数を、上の impl の中と取り違えない");
         assert_eq!(type_name("impl<T> Cart<T> {"), Some("Cart"));
@@ -1203,8 +1619,8 @@ mod tests {
     #[test]
     fn owner_searches_are_reused_and_capped() {
         let dir = repo("owners", &[("shop.py", "x = 1\n"), ("user.py", "import shop\n")]);
-        let mut o = Owners { root: &dir, lang: Lang::Ja, found: HashMap::new() };
-        let site = |file: String| DefSite { file, line: 1, indent: 0 };
+        let mut o = Owners { root: &dir, lang: Lang::Ja, versions: &HashMap::new(), found: HashMap::new() };
+        let site = |file: String| DefSite { file, line: 1, indent: 0, body_only: false };
         for _ in 0..30 {
             assert!(o.closer(&[site("shop.py".into())]).is_close("user.py"));
         }
@@ -1250,5 +1666,270 @@ mod tests {
         let told = rel.notes.iter().find(|n| n.contains("調べていません")).unwrap();
         assert!(told.contains("28 個") && told.contains("calc_21") && !told.contains("calc_22") && told.contains('…'), "{told}");
         assert_eq!(rel.not_looked_up.len(), 28, "記録には全部残す");
+    }
+
+    // ── 中身だけを変えた定義も、使う側を見せる ─────────────────────────────
+
+    const FILL_TS: &str = "  step();\n  step();\n  step();\n  step();\n  step();\n";
+    const FILL_PY: &str = "    step()\n    step()\n    step()\n    step()\n    step()\n";
+
+    /// 中身だけを変え、使う側 `user` が AI に渡るか。
+    fn body_change(tag: &str, file: &str, before: &str, (from, to): (&str, &str), user: (&str, &str)) -> (Related, String) {
+        assert!(before.contains(from), "{tag}");
+        // 置き場の名前が、ほかのテストと重なると、同時に走ったときに、互いのフォルダを消してしまう
+        run_change(&format!("inside-{tag}"), &own(&[(file, before), user]), file, &before.replace(from, to), &Limits::default())
+    }
+
+    #[test]
+    fn changing_only_the_inside_of_a_definition_still_shows_its_users() {
+        let ts_fn = format!("export function getPrice(sku: string): number {{\n{FILL_TS}  return 100;\n}}\n");
+        let ts_multi = format!("export function getPrice(\n  sku: string,\n  region: string,\n): number {{\n{FILL_TS}  return 100;\n}}\n");
+        let ts_enum = "export enum OrderStatus {\n  A1,\n  A2,\n  A3,\n  A4,\n  A5,\n  Paid,\n}\n";
+        let ts_const = "export const uploadLimits = {\n  a1: 1,\n  a2: 1,\n  a3: 1,\n  a4: 1,\n  seconds: 30,\n};\n";
+        let ts_method = format!("export class Cart {{\n  other() {{\n    return 1;\n  }}\n\n  totalPrice(sku: string): number {{\n{}    return 100;\n  }}\n}}\n", FILL_TS.replace("  ", "    "));
+        let py_fn = format!("def get_price(\n    sku,\n):\n{FILL_PY}    return 100\n");
+        let py_enum = "class OrderStatus(Enum):\n    A1 = 1\n    A2 = 2\n    A3 = 3\n    A4 = 4\n    PAID = 9\n";
+        let py_const = "UPLOAD_LIMITS = {\n    \"a1\": 1,\n    \"a2\": 1,\n    \"a3\": 1,\n    \"a4\": 1,\n    \"seconds\": 30,\n}\n";
+        let rs_fn = "pub fn get_price<T>(sku: T) -> u32\nwhere\n    T: Copy,\n{\n    step();\n    step();\n    step();\n    step();\n    100\n}\n";
+        let c_fn = "static int\nother(void)\n{\n    return 1;\n}\n\nint get_price(int sku)\n{\n    step();\n    step();\n    step();\n#ifdef X\n    step();\n#endif\n    return 100;\n}\n";
+        for (tag, want, file, before, change, user) in [
+            ("ts-fn", "getPrice", "a.ts", ts_fn.as_str(), ("return 100", "return 10000"), ("user.ts", "show(getPrice(1));\n")),
+            ("ts-multi", "getPrice", "a.ts", &ts_multi, ("return 100", "return 10000"), ("user.ts", "show(getPrice(1));\n")),
+            ("ts-enum", "OrderStatus", "a.ts", ts_enum, ("  Paid,\n", "  Paid,\n  Refunded,\n"), ("user.ts", "switch (x as OrderStatus) {}\n")),
+            ("ts-const", "uploadLimits", "a.ts", ts_const, ("seconds: 30", "seconds: 30000"), ("user.ts", "wait(uploadLimits);\n")),
+            ("ts-method", "totalPrice", "a.ts", &ts_method, ("return 100", "return 10000"), ("user.ts", "show(cart.totalPrice(1));\n")),
+            ("py-fn", "get_price", "a.py", &py_fn, ("return 100", "return 10000"), ("user.py", "show(get_price(1))\n")),
+            ("py-enum", "OrderStatus", "a.py", py_enum, ("    PAID = 9\n", "    PAID = 9\n    REFUNDED = 10\n"), ("user.py", "if x == OrderStatus.A1: pass\n")),
+            ("py-const", "UPLOAD_LIMITS", "a.py", py_const, ("30", "30000"), ("user.py", "wait(UPLOAD_LIMITS)\n")),
+            ("rs-fn", "get_price", "a.rs", rs_fn, ("    100\n", "    10000\n"), ("user.rs", "fn x() { show(get_price(1)); }\n")),
+            ("c-fn", "get_price", "a.c", c_fn, ("return 100", "return 10000"), ("user.c", "void x(void) { show(get_price(1)); }\n")),
+            ("tf-var", "subnet_group", "m/v.tf", "variable \"subnet_group\" {\n  a = 1\n  b = 1\n  c = 1\n  d = 1\n  default = \"x\"\n}\n", ("\"x\"", "\"y\""), ("e/user.tf", "module \"m\" {\n  subnet_group = 1\n}\n")),
+            ("tf-res", "orders", "v.tf", "resource \"aws_db_instance\" \"orders\" {\n  a = 1\n  b = 1\n  c = 1\n  d = 1\n  port = 5432\n}\n", ("5432", "6432"), ("user.tf", "output \"x\" {\n  value = aws_db_instance.orders.id\n}\n")),
+            // 行を消しただけ
+            ("deleted", "get_price", "a.py", &py_fn, ("    step()\n    return 100\n", "    return 100\n"), ("user.py", "show(get_price(1))\n")),
+        ] {
+            let (rel, text) = body_change(tag, file, before, change, user);
+            assert_eq!(report(&rel, want).why, "中身が変更された定義", "{tag}");
+            assert!(text.contains(&format!("`{}`", user.0)), "{tag}: 使う側が渡っていない\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_common_name_whose_inside_changed_is_shown_in_full_with_its_module_first() {
+        let byok = format!("pub fn save(dir: u8) -> u8 {{\n{}    dir\n}}\n", "    step();\n".repeat(6));
+        let mut files = own(&[("src/byok.rs", &byok), ("src/z.rs", "fn y() {\n    byok::save(1);\n}\n")]);
+        files.extend((0..60).map(|i| (format!("src/a{i:02}.rs"), "fn x() {\n    settings::save(1);\n}\n".to_string())));
+        let (rel, text) = run_change("body-save", &files, "src/byok.rs", &byok.replace("    dir\n", "    dir + 1\n"), &Limits::default());
+        assert_eq!((report(&rel, "save").hits, report(&rel, "save").shown), (61, Some(61)), "定義の行そのものは、使用箇所に数えない");
+        assert!(report(&rel, "save").why.contains("中身が変更された定義"));
+        assert!(text.find("`src/z.rs`").unwrap() < text.find("src/a00.rs").unwrap(), "{text}");
+    }
+
+    #[test]
+    fn the_enclosing_name_is_looked_up_before_the_many_names_on_the_changed_line() {
+        let before = format!("def get_price(sku):\n{FILL_PY}    return old_name\n");
+        let many: Vec<String> = (0..30).map(|i| format!("some_quite_long_name_{i:02}")).collect();
+        let (rel, _) = body_change("body-many", "a.py", &before, ("old_name", &many.join(" + ")), ("user.py", "show(get_price(1))\n"));
+        assert_eq!(rel.names[0].name, "get_price", "{:?}", rel.names);
+    }
+
+    #[test]
+    fn an_old_commit_is_read_at_its_own_version_not_from_the_working_tree() {
+        let before = format!("def get_price(sku):\n{FILL_PY}    return 100\n");
+        let dir = repo("body-commit", &[("a.py", &before), ("user.py", "show(get_price(1))\n")]);
+        std::fs::write(dir.join("a.py"), before.replace("100", "10000")).unwrap();
+        git(&dir, &["commit", "-qam", "change"]);
+        // そのあとで、作業ツリーの行がずれた
+        std::fs::write(dir.join("a.py"), format!("{}{}", "def unrelated_thing():\n    pass\n\n\n".repeat(5), before)).unwrap();
+        let snap = snapshot::take_commit(dir.to_str().unwrap(), &snapshot::Limits::default(), "HEAD").unwrap();
+        let rel = collect(&dir, &snap, &Limits::default(), Lang::Ja);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(rel.names.iter().any(|n| n.name == "get_price") && !rel.names.iter().any(|n| n.name == "unrelated_thing"), "{:?}", rel.names);
+        assert!(rel.snippets.iter().any(|s| s.name == "get_price" && s.file == "user.py"));
+    }
+
+    #[test]
+    fn names_that_give_no_clue_about_users_are_not_added() {
+        let looked = |tag: &str, file: &str, before: &str, change: (&str, &str)| -> Vec<String> { body_change(tag, file, before, change, ("user.txt", "x\n")).0.names.into_iter().map(|n| n.name).collect() };
+        let has = |v: &[String], n: &str| v.iter().any(|x| x == n);
+        let new_fn = looked("n-new", "a.py", "x = 1\n", ("x = 1\n", "x = 1\n\n\ndef brand_new(a):\n    return a\n"));
+        assert_eq!(new_fn, ["brand_new"], "足しただけの関数は、変えた行の名前としてだけ拾う");
+        let comment = looked("n-comment", "a.py", &format!("def get_price(sku):\n{FILL_PY}    # old words\n    return 1\n"), ("old words", "new words"));
+        assert!(!has(&comment, "get_price"), "コメントだけの変更: {comment:?}");
+        let test = looked("n-test", "a.rs", "#[test]\nfn price_is_right() {\n    step();\n    step();\n    step();\n    step();\n    check(1);\n}\n", ("check(1)", "check(2)"));
+        assert!(!has(&test, "price_is_right"), "テストの関数は、どこからも呼ばれない: {test:?}");
+        let call = looked("n-call", "a.ts", "describeThing(\"x\", () => {\n  step();\n  step();\n  step();\n  step();\n  check(1);\n});\n", ("check(1)", "check(2)"));
+        assert!(!has(&call, "describeThing"), "呼び出しを、定義と取り違えない: {call:?}");
+        let method = looked("n-method", "a.py", &format!("class CartBox:\n    def total_price(self):\n{}        return 1\n", FILL_PY.replace("    ", "        ")), ("return 1", "return 2"));
+        assert!(has(&method, "total_price") && !has(&method, "CartBox"), "メソッドの中身なら、クラスを使う全部は見せない: {method:?}");
+        let ctor = looked("n-ctor", "a.py", &format!("class CartBox:\n    def __init__(self):\n{}        self.v = 1\n", FILL_PY.replace("    ", "        ")), ("self.v = 1", "self.v = 2"));
+        assert!(has(&ctor, "CartBox") && !has(&ctor, "__init__"), "作るときの処理なら、クラスの名前で探す: {ctor:?}");
+        let nested = looked("n-nested", "a.py", &format!("def outer_part():\n    def inner_part():\n{}        return 1\n", FILL_PY.replace("    ", "        ")), ("return 1", "return 2"));
+        assert!(has(&nested, "outer_part") && has(&nested, "inner_part"), "内側の関数は、外側からしか使えない: {nested:?}");
+    }
+
+    #[test]
+    fn block_name_tells_definitions_from_calls_and_control_flow() {
+        for (path, line, after_params, want) in [
+            ("a.ts", "  totalPrice(sku: string): number {", false, Some("totalPrice")),
+            ("a.ts", "  static async load_all<T>(x: T) {", false, Some("load_all")),
+            ("a.ts", "  get(key) {", false, Some("get")),
+            ("a.ts", "  handler = async (e) => {", false, Some("handler")),
+            ("a.ts", "  totalPrice(", true, Some("totalPrice")),
+            ("a.ts", "  someCall(", false, None),
+            ("a.ts", "  if (ready) {", false, None),
+            ("a.ts", "  } else if (x) {", false, None),
+            ("a.ts", "  items.forEach((i) => {", false, None),
+            ("a.ts", "  describe(\"x\", () => {", false, None),
+            ("a.ts", "  const total = sum(a) {", false, None),
+            ("a.java", "    public List<String> namesOf(int id) throws IOException {", false, Some("namesOf")),
+            ("a.cpp", "int Cart::total_price(int sku) const {", false, Some("total_price")),
+            ("a.c", "int get_price(int sku)", true, Some("get_price")),
+            ("a.c", "    check_all(sku);", false, None),
+            ("a.kt", "    launch(Dispatchers.IO) {", false, None),
+            ("a.kt", "    fun totalPrice(sku: Int): Int {", false, Some("totalPrice")),
+            ("a.py", "LIMITS = {", false, Some("LIMITS")),
+            ("a.py", "    local = {", false, None),
+            ("a.rs", "    Some(x) => {", false, None),
+        ] {
+            assert_eq!(block_name(path, line, after_params), want, "{path}: {line}");
+        }
+    }
+
+    /// `change` のとおりに変えたとき、調べた名前。
+    fn looked(tag: &str, file: &str, before: &str, change: (&str, &str)) -> Vec<String> {
+        body_change(tag, file, before, change, ("user.txt", "x\n")).0.names.into_iter().map(|n| n.name).collect()
+    }
+
+    fn has(v: &[String], n: &str) -> bool {
+        v.iter().any(|x| x == n)
+    }
+
+    #[test]
+    fn a_value_deep_inside_a_definition_still_leads_to_it() {
+        let src = format!("export function getPrice(sku: string): number {{\n  if (ready) {{\n    for (const x of list) {{\n{}      total = 100;\n    }}\n  }}\n  const options = {{\n{}    tax: 8,\n  }};\n  return total;\n}}\n", "      step();\n".repeat(5), "    a: 1,\n".repeat(5));
+        for (tag, change) in [("deep-if", ("total = 100", "total = 10000")), ("deep-options", ("tax: 8", "tax: 10"))] {
+            let v = looked(tag, "a.ts", &src, change);
+            assert!(has(&v, "getPrice") && !has(&v, "options"), "{tag}: {v:?}");
+        }
+        let tf = "resource \"aws_db_instance\" \"orders\" {\n  a = 1\n  b = 1\n  c = 1\n  d = 1\n  lifecycle {\n    x = 1\n    y = 1\n    z = 1\n    prevent_destroy = true\n  }\n}\n";
+        let (rel, text) = body_change("deep-tf", "v.tf", tf, ("= true", "= false"), ("user.tf", "output \"x\" {\n  value = aws_db_instance.orders.id\n}\n"));
+        assert_eq!(report(&rel, "orders").why, "中身が変更された定義");
+        assert!(text.contains("`user.tf`"), "{text}");
+    }
+
+    #[test]
+    fn a_changed_signature_is_looked_up_before_definitions_changed_only_inside() {
+        let bodies: String = (0..12).map(|i| format!("def a_rather_long_name_{i:02}():\n{FILL_PY}    return 1\n\n")).collect();
+        let before = format!("{bodies}def taxes(a):\n    pass\n");
+        let after = before.replace("return 1", "return 2").replace("taxes(a)", "taxes(a, b)");
+        let (rel, _) = run_change("rank", &own(&[("a.py", &before), ("user.py", "taxes(1)\n")]), "a.py", &after, &Limits::default());
+        assert_eq!(rel.names[0].name, "taxes", "{:?}", rel.names);
+        assert_eq!(rel.not_looked_up.len(), 1);
+    }
+
+    #[test]
+    fn a_function_named_like_a_constructor_is_looked_up_when_there_is_no_class() {
+        let v = looked("ctor-top", "a.ts", &format!("export function initialize(config) {{\n{FILL_TS}  return 100;\n}}\n"), ("100", "200"));
+        assert!(has(&v, "initialize"), "{v:?}");
+        let v = looked("ctor-class", "a.ts", &format!("export class CartBox {{\n  constructor(a) {{\n{}    this.v = 100;\n  }}\n}}\n", FILL_TS.replace("  ", "    ")), ("100", "200"));
+        assert!(has(&v, "CartBox") && !has(&v, "constructor"), "{v:?}");
+    }
+
+    #[test]
+    fn words_like_type_or_struct_in_a_signature_do_not_make_it_a_type() {
+        let ts = format!("export class CartBox {{\n  setKind(type: string) {{\n{}    return 100;\n  }}\n}}\n", FILL_TS.replace("  ", "    "));
+        let v = looked("type-arg", "a.ts", &ts, ("100", "200"));
+        assert!(has(&v, "setKind") && !has(&v, "CartBox"), "{v:?}");
+        let v = looked("struct-ret", "a.c", &format!("struct item *find_item(int id) {{\n{FILL_TS}  return 100;\n}}\n"), ("100", "200"));
+        assert!(has(&v, "find_item") && !has(&v, "item"), "{v:?}");
+        let v = looked("struct-def", "a.c", "typedef struct price_row {\n  int a;\n  int b;\n  int c;\n  int d;\n  int seconds;\n} price_row;\n", ("int seconds", "long seconds"));
+        assert!(has(&v, "price_row"), "{v:?}");
+    }
+
+    #[test]
+    fn comments_and_labels_at_the_line_start_do_not_stop_the_search() {
+        for (tag, file, head, odd) in [
+            ("odd-ts", "a.ts", "export function get_price(a) {", "// old();"),
+            ("odd-ts2", "a.ts", "export function get_price(a) {", "/* old();\nmore */"),
+            ("odd-py", "a.py", "def get_price(a):", "# old()"),
+            ("odd-py2", "a.py", "def get_price(a):", "#old()"),
+            ("odd-c", "a.c", "int get_price(int a) {", "out:"),
+        ] {
+            let end = if file == "a.py" { "" } else { "}\n" };
+            let v = looked(tag, file, &format!("{head}\n    step();\n{odd}\n{}    return 100;\n{end}", "    step();\n".repeat(5)), ("100", "200"));
+            assert!(has(&v, "get_price"), "{tag}: {v:?}");
+        }
+    }
+
+    #[test]
+    fn commas_inside_a_generic_return_type_do_not_hide_the_method() {
+        for (tag, file, head, want) in [
+            ("gen-java", "A.java", "public Map<String, List<Integer>> countBySku(int id) {", "countBySku"),
+            ("gen-cs", "A.cs", "Dictionary<string, int> GetCounts() {", "GetCounts"),
+            ("gen-ts", "a.ts", "pairUp<K, V extends Map<K, K>>(a: K) {", "pairUp"),
+        ] {
+            let v = looked(tag, file, &format!("class CartBox {{\n  {head}\n{}    return 100;\n  }}\n}}\n", "    step();\n".repeat(5)), ("100", "200"));
+            assert!(has(&v, want) && !has(&v, "CartBox"), "{tag}: {v:?}");
+        }
+    }
+
+    #[test]
+    fn a_method_whose_signature_was_rewritten_shows_all_of_its_many_users() {
+        let before = "export class CartBox {\n  totalPrice(sku) {\n    return 100;\n  }\n}\n";
+        for (tag, after) in [("sig-both", before.replace("(sku)", "(sku, region)").replace("100", "200")), ("sig-only", before.replace("(sku)", "(sku, region)"))] {
+            let mut files = own(&[("a.ts", before)]);
+            files.extend((0..60).map(|i| (format!("u{i:02}.ts"), "show(cart.totalPrice(1));\n".to_string())));
+            let (rel, _) = run_change(tag, &files, "a.ts", &after, &Limits::default());
+            assert_eq!((report(&rel, "totalPrice").hits, report(&rel, "totalPrice").shown), (60, Some(60)), "{tag}");
+            assert!(!rel.names.iter().any(|n| n.name == "CartBox"), "メソッドの行を変えただけで、クラスを使う全部は見せない: {tag}");
+        }
+        let added = looked("sig-added", "a.ts", before, ("  }\n}\n", "  }\n\n  brandNew(a) {\n    return 1;\n  }\n}\n"));
+        assert!(!has(&added, "CartBox"), "メソッドを足しただけ: {added:?}");
+    }
+
+    #[test]
+    fn an_old_commit_puts_the_users_of_its_own_class_first() {
+        let before = "class CartBox:\n    def save(self):\n        return 1\n";
+        let dir = repo("old-close", &[("m.py", before), ("a.py", "other.save()\n"), ("z.py", "CartBox().save()\n")]);
+        std::fs::write(dir.join("m.py"), before.replace("(self)", "(self, x)")).unwrap();
+        git(&dir, &["commit", "-qam", "change"]);
+        std::fs::write(dir.join("m.py"), format!("{}{before}", "class Unrelated:\n    pass\n\n".repeat(4))).unwrap();
+        let snap = snapshot::take_commit(dir.to_str().unwrap(), &snapshot::Limits::default(), "HEAD").unwrap();
+        let rel = collect(&dir, &snap, &Limits::default(), Lang::Ja);
+        let _ = std::fs::remove_dir_all(&dir);
+        let first = rel.snippets.iter().find(|s| s.name == "save" && s.file != "m.py").unwrap();
+        assert_eq!(first.file, "z.py", "{:?}", rel.snippets);
+    }
+
+    #[test]
+    fn a_file_whose_version_cannot_be_read_is_told_to_the_user() {
+        let before = format!("def get_price(a):\n{FILL_PY}    return 100\n");
+        let dir = repo("no-version", &[("a.py", &before), ("gone.py", "def old_one():\n    pass\n")]);
+        std::fs::write(dir.join("a.py"), before.replace("100", "200")).unwrap();
+        std::fs::remove_file(dir.join("gone.py")).unwrap();
+        std::fs::write(dir.join("new.py"), "def new_one():\n    pass\n").unwrap();
+        let snap = snap_of(&dir);
+        let quiet = collect(&dir, &snap, &Limits::default(), Lang::Ja);
+        // 差分を作ったあとで、どちらも変わった
+        std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
+        std::fs::write(dir.join("new.py"), "x = 1\n").unwrap();
+        let rel = collect(&dir, &snap, &Limits::default(), Lang::Ja);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!quiet.notes.iter().any(|n| n.contains("差分と同じ版")), "{:?}", quiet.notes);
+        let told: Vec<_> = rel.notes.iter().filter(|n| n.contains("差分と同じ版")).collect();
+        assert!(told.len() == 1 && told[0].contains("a.py"), "消した・足したファイルは、伝えない: {:?}", rel.notes);
+    }
+
+    #[test]
+    fn many_changed_lines_do_not_make_the_search_quadratic() {
+        let n = 30_000;
+        for unit in ["insert into t values (1);\n", "  {\n    \"a\": 1\n  },\n", "  { \"a\": 1 },\n"] {
+            let text = format!("[\n{}", unit.repeat(n / unit.lines().count()));
+            let changed: Vec<Changed> = text.lines().enumerate().skip(1).map(|(i, l)| Changed { at: i as u32 + 1, added: true, text: l }).collect();
+            let t0 = std::time::Instant::now();
+            enclosing_defs("data.json", &text, &changed);
+            assert!(t0.elapsed() < Duration::from_secs(3), "{unit:?}: {:?}", t0.elapsed());
+        }
     }
 }

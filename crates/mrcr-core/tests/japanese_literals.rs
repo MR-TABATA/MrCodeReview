@@ -67,7 +67,7 @@ const ALLOWED: &[(&str, usize)] = &[
     // すでに日英の対がある行・AI へ送る文
     ("crates/mrcr-core/src/recipe_check.rs", 11),
     // プロンプトの見出し・節の文
-    ("crates/mrcr-core/src/related.rs", 10),
+    ("crates/mrcr-core/src/related.rs", 11),
     // 除外の理由・基準の件名（画面に出る可能性があり、見直しを待つ）
     ("crates/mrcr-core/src/snapshot.rs", 3),
     // 開発者向けの診断・保存される試験データ
