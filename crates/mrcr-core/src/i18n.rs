@@ -462,6 +462,7 @@ pub struct RelatedTexts {
     pub search_failed: &'static str,
     pub too_many: &'static str,
     pub partial: &'static str,
+    pub not_looked_up: &'static str,
     pub unreadable: &'static str,
     pub budget: &'static str,
     pub none_found: &'static str,
@@ -1935,6 +1936,7 @@ pub static TEXTS_JA: Texts = Texts {
         search_failed: "関連コード: 「{name}」を探せませんでした（{e}）",
         too_many: "関連コード: 「{name}」は使用箇所が {total} か所と多く、手がかりにならないので除きました",
         partial: "関連コード: 「{name}」は使用箇所が {total} か所あり、上限のため {shown} か所だけ送りました",
+        not_looked_up: "関連コード: 定義を変えた名前のうち {n} 個は、調べる名前の数の上限（{max} 個）を超えたので、使用箇所を調べていません: {names}",
         unreadable: "関連コード: 「{name}」を使っているファイルを読めなかったので、前後を付けず、使っている行だけにしました: {files}",
         budget: "関連コード: 合計の上限（{max} バイト）に達したので、残りの使用箇所は送りませんでした",
         none_found: "関連コード: 差分に出ていない使用箇所は見つかりませんでした",
@@ -2700,6 +2702,7 @@ pub static TEXTS_EN: Texts = Texts {
         search_failed: "Related code: could not search for \"{name}\" ({e})",
         too_many: "Related code: \"{name}\" has {total} usages, which is too many to be a clue, so it was left out",
         partial: "Related code: \"{name}\" has {total} usages, but only {shown} were sent because of the size limit",
+        not_looked_up: "Related code: {n} of the names whose definition changed were not looked up, because of the limit on names ({max}): {names}",
         unreadable: "Related code: files using \"{name}\" could not be read, so only the lines using it are included, without context: {files}",
         budget: "Related code: the total limit ({max} bytes) was reached, so the remaining usages were not sent",
         none_found: "Related code: no usages outside the diff were found",
@@ -3681,13 +3684,14 @@ mod builtin_recipe_tests {
             ("search_failed", ja.search_failed, en.search_failed),
             ("too_many", ja.too_many, en.too_many),
             ("partial", ja.partial, en.partial),
+            ("not_looked_up", ja.not_looked_up, en.not_looked_up),
             ("unreadable", ja.unreadable, en.unreadable),
             ("budget", ja.budget, en.budget),
             ("none_found", ja.none_found, en.none_found),
             ("git_spawn", ja.git_spawn, en.git_spawn),
             ("grep_timeout", ja.grep_timeout, en.grep_timeout),
         ];
-        assert_eq!(all.len(), 9);
+        assert_eq!(all.len(), 10);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             assert!(has_japanese_text(j), "{name}: 日本語の文がありません: {j}");

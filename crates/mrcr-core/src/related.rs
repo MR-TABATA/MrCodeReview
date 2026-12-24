@@ -27,6 +27,8 @@ pub const MAX_BYTES: usize = 60_000;
 pub const MAX_NAMES: usize = 12;
 /// 1 つの名前について、前後つきで送る使用箇所の数の上限（定義を変えた名前は、残りも 1 行ずつ送る）。
 pub const HITS_PER_NAME: usize = 6;
+/// 調べなかった名前を、実行メモと AI への文に並べる数の上限（記録には全部残す）。
+const MAX_LISTED_NAMES: usize = 10;
 /// 使用箇所の前後に添える行数。
 pub const CONTEXT_LINES: usize = 3;
 /// これより使用箇所が多い名前は、ありふれていると見なして調べない（定義を変えた名前は、除かない）。
@@ -109,6 +111,9 @@ pub struct Related {
     /// 前後を付けずに、その行だけを送った使用箇所。古い記録には無い
     #[serde(default)]
     pub lines: Vec<UsageLine>,
+    /// 定義を変えたのに、調べる名前の数の上限で、使用箇所を調べなかった名前。古い記録には無い
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_looked_up: Vec<String>,
     /// 画面に出す実行メモ。
     pub notes: Vec<String>,
 }
@@ -573,6 +578,12 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits, lang: Lang) -> Rel
         rel.notes.push(t.no_names.into());
         return rel;
     }
+    // 変数や引数の名前が漏れるのは、ふつうのこと。定義を変えた名前が漏れたときだけ、黙って落とさずに伝える
+    rel.not_looked_up = candidates.iter().skip(limits.max_names).filter(|(_, s)| !s.defines.is_empty()).map(|(n, _)| n.clone()).collect();
+    if !rel.not_looked_up.is_empty() {
+        let (n, max) = (rel.not_looked_up.len().to_string(), limits.max_names.to_string());
+        rel.notes.push(fill(t.not_looked_up, &[("n", &n), ("max", &max), ("names", &listed(&rel.not_looked_up))]));
+    }
     let mut budget = limits.max_bytes;
     let mut budget_hit = false;
     let mut owners = Owners { root, lang, found: HashMap::new() };
@@ -690,6 +701,12 @@ pub fn collect(root: &Path, snap: &Snapshot, limits: &Limits, lang: Lang) -> Rel
     rel
 }
 
+/// 名前の並び。多いときは、先頭だけを出して `…` を付ける。
+fn listed(names: &[String]) -> String {
+    let more = if names.len() > MAX_LISTED_NAMES { ", …" } else { "" };
+    names.iter().take(MAX_LISTED_NAMES).map(String::as_str).collect::<Vec<_>>().join(", ") + more
+}
+
 fn usage_line(l: &UsageLine) -> String {
     format!("{}:{} | {}\n", l.file, l.line, l.text)
 }
@@ -697,7 +714,7 @@ fn usage_line(l: &UsageLine) -> String {
 /// プロンプトに入れる、関連コードの節。無ければ空。
 /// 差分より**前**に置く（画面の差分タブが、差分をプロンプトの最後から読むため）。
 pub fn render(rel: &Related) -> String {
-    if rel.snippets.is_empty() && rel.lines.is_empty() {
+    if rel.snippets.is_empty() && rel.lines.is_empty() && rel.not_looked_up.is_empty() {
         return String::new();
     }
     let mut out = String::from(
@@ -705,6 +722,9 @@ pub fn render(rel: &Related) -> String {
          差分で変更した名前が、ほかの場所でどう使われているかです。差分と食い違っていないかを見る材料で、**ここにあるコード自体は、レビューの対象ではありません。**\n\
          指摘は、差分に出ている行に付けてください（`evidence` も、差分の行を引用します）。食い違っている場所は、ファイル名と行番号で、`detail` に書いてください。\n",
     );
+    if !rel.not_looked_up.is_empty() {
+        out.push_str(&format!("\n定義を変えた名前のうち、次の {} 個は、使用箇所を調べていません（使う側が無い、という意味ではありません）: {}\n", rel.not_looked_up.len(), listed(&rel.not_looked_up)));
+    }
     for n in &rel.names {
         let snippets: Vec<&Snippet> = rel.snippets.iter().filter(|s| s.name == n.name).collect();
         let lines: String = rel.lines.iter().filter(|l| l.name == n.name).map(usage_line).collect();
@@ -1194,5 +1214,41 @@ mod tests {
         assert_eq!(o.found.len(), MAX_OWNER_SEARCHES);
         assert!(c.is_close("m49.py"), "探さなかったぶんも、定義と同じファイルは先に見せる");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 定義を `n` 個変え、`used` なら使う側も持つ。変えた行には、定義ではない名前も多く出てくる。
+    fn change_many(tag: &str, n: usize, used: bool) -> (Related, String) {
+        let before: String = (0..n).map(|i| format!("def calc_{i:02}(first_{i}, second_{i}):\n    return 1\n\n")).collect();
+        let user: String = if used { (0..n).map(|i| format!("calc_{i:02}(1, 2)\n")).collect() } else { "x = 1\n".into() };
+        run_change(tag, &own(&[("calc.py", &before), ("user.py", &user)]), "calc.py", &before.replace("):", ", tax):"), &Limits::default())
+    }
+
+    #[test]
+    fn redefined_names_beyond_the_limit_are_named_to_the_user_and_the_model() {
+        let (rel, text) = change_many("beyond", 15, true);
+        assert!(rel.names.iter().all(|n| n.name.starts_with("calc_")), "定義を変えた名前から先に調べる: {:?}", rel.names);
+        let told: Vec<&String> = rel.notes.iter().filter(|n| n.contains("調べていません")).collect();
+        assert_eq!(told.len(), 1, "{:?}", rel.notes);
+        for left in ["calc_12", "calc_13", "calc_14"] {
+            assert!(told[0].contains(left) && text.contains(left), "{left} が伝わっていない: {told:?}\n{text}");
+        }
+        assert!(told[0].contains("3 個") && told[0].contains("12 個"), "{told:?}");
+        // 使う側が 1 つも見つからなくても、AI に「使う側が無い」と思わせない
+        assert!(change_many("beyond-unused", 15, false).1.contains("calc_14"));
+    }
+
+    #[test]
+    fn nothing_is_said_when_every_redefined_name_was_looked_up() {
+        let (rel, text) = change_many("within", 12, true);
+        assert_eq!(rel.names.len(), 12);
+        assert!(!text.contains("調べていません") && !rel.notes.iter().any(|n| n.contains("調べていません")), "引数などの名前が漏れただけなら、伝えない: {:?}", rel.notes);
+    }
+
+    #[test]
+    fn a_long_list_of_names_not_looked_up_is_shortened_but_keeps_the_count() {
+        let (rel, _) = change_many("long", 40, true);
+        let told = rel.notes.iter().find(|n| n.contains("調べていません")).unwrap();
+        assert!(told.contains("28 個") && told.contains("calc_21") && !told.contains("calc_22") && told.contains('…'), "{told}");
+        assert_eq!(rel.not_looked_up.len(), 28, "記録には全部残す");
     }
 }

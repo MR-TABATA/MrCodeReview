@@ -267,6 +267,8 @@ export interface Related {
   snippets: RelatedSnippet[];
   /** 古い記録には無い */
   lines?: RelatedLine[];
+  /** 定義を変えたのに、上限で調べなかった名前（無いとき・古い記録では、項目ごと無い） */
+  not_looked_up?: string[];
   notes: string[];
 }
 
