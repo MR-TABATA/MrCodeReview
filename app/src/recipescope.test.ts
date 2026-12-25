@@ -70,6 +70,15 @@ describe('initialCheckedIds（初めて起動したときに、チェックし�
   });
 });
 
+describe('観点 refactor', () => {
+  it('コードの観点と同じく、Terraform だけの差分では隠し、コードの差分では出す', () => {
+    const list = [r('refactor'), ...TF.map((id) => r(id))];
+    const got = (files: string[]): string[] => recipesForDiff(list, files.map((path) => ({ path }))).map((x) => x.id);
+    expect(got(['infra/main.tf'])).toEqual(TF);
+    expect(got(['src/a.ts'])).toEqual(['refactor']);
+  });
+});
+
 describe('対象を絞ったセキュリティ（opt-in）', () => {
   const opt = (id: string): Recipe => ({ ...r(id), opt_in: true });
   const targeted = TARGETED_SECURITY_IDS.map(opt);

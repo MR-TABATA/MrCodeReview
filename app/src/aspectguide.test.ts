@@ -71,8 +71,8 @@ describe('全部の組み込み観点（日本語・英語の本文そのもの�
     ...load(import.meta.glob('../../recipes/en/*.md', { query: '?raw', import: 'default', eager: true }) as Record<string, string>, 'en'),
   ];
 
-  it('26 観点 × 2 言語が、すべて取り出せる（null が 1 つも無い）', () => {
-    expect(files.length).toBe(52);
+  it('27 観点 × 2 言語が、すべて取り出せる（null が 1 つも無い）', () => {
+    expect(files.length).toBe(54);
     expect(files.filter((f) => guideBlocks(f.text) === null).map((f) => f.name)).toEqual([]);
   });
 
@@ -126,7 +126,7 @@ describe('README の表をそのまま出す（README が正）', () => {
   });
 
   for (const [lang, md] of [['ja', readmeJa], ['en', readmeEn]] as const) {
-    it(`${lang}: 塊の順・見出し・行の順が、README と同じ。26 観点が過不足なく載る`, () => {
+    it(`${lang}: 塊の順・見出し・行の順が、README と同じ。27 観点が過不足なく載る`, () => {
       const model = guideModel(recipes, md);
       expect(model.map((s) => s.key)).toEqual(['code', 'targeted', 'reference', 'tf', 'doc']);
       const readme = parseReadmeSections(md).filter((s) => guideGroupOf({ id: s.rows[0].id } as never) !== 'repo');

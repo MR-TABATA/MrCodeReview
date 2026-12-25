@@ -34,7 +34,7 @@ export const TARGETED_SECURITY_IDS: readonly string[] = ['security-web', 'securi
 export const isSelectOnly = (r: Pick<Recipe, 'id' | 'opt_in'>): boolean => r.id === CONVENTIONS_ID || !!r.opt_in;
 
 /** コードの観点（組み込み）。Terraform だけの差分では出さない（インフラの担当に、コードの観点は要らない。見たいときは「すべての観点」）。 */
-export const CODE_IDS: readonly string[] = ['bugs', 'errors', 'security', 'performance', 'tests', 'consistency', 'types', 'comments', 'simplify'];
+export const CODE_IDS: readonly string[] = ['bugs', 'errors', 'security', 'performance', 'tests', 'consistency', 'types', 'comments', 'simplify', 'refactor'];
 
 const extOf = (path: string): string => {
   const base = path.split('/').pop() ?? path;
