@@ -321,6 +321,13 @@ pub fn new_file_diff(rel: &str, bytes: &[u8], executable: bool) -> String {
     out
 }
 
+/// 1 ファイルの上限を超えたときの「送らない」理由。画面では、設定で変えられる案内を足す。
+fn file_too_big_reason(bytes: u64, limits: &Limits) -> String {
+    let tx = &limits.lang.texts().exclude;
+    let reason = fill(tx.file_too_big, &[("bytes", &bytes.to_string()), ("max", &limits.max_file_bytes.to_string())]);
+    reason + if limits.in_app { tx.hint_file_app } else { "" }
+}
+
 /// 未追跡ファイル 1 つを、全体が追加された行の差分にする。
 /// 読む前にサイズで弾くので、巨大なファイルをメモリに載せない。symlink は辿らない。
 fn untracked_chunk(root: &Path, rel: &str, limits: &Limits) -> Result<Option<(String, String)>, Excluded> {
@@ -344,8 +351,7 @@ fn untracked_chunk(root: &Path, rel: &str, limits: &Limits) -> Result<Option<(St
         return Err(skip(tx.empty.into()));
     }
     if meta.len() as usize > max_file_bytes {
-        let reason = fill(tx.file_too_big, &[("bytes", &meta.len().to_string()), ("max", &max_file_bytes.to_string())]);
-        return Err(skip(reason + if limits.in_app { tx.hint_file_app } else { "" }));
+        return Err(skip(file_too_big_reason(meta.len(), limits)));
     }
     let bytes = std::fs::read(&full).map_err(|e| skip(fill(tx.unreadable, &[("cause", &e.to_string())])))?;
     Ok(Some((rel.to_string(), new_file_diff(rel, &bytes, meta.permissions().mode() & 0o111 != 0))))
@@ -396,7 +402,7 @@ pub fn select_with(chunks: Vec<(String, String)>, limits: &Limits) -> (Vec<FileD
         } else if bytes > limits.max_file_bytes {
             excluded.push(Excluded {
                 path,
-                reason: fill(tx.file_too_big, &[("bytes", &bytes.to_string()), ("max", &limits.max_file_bytes.to_string())]) + if limits.in_app { tx.hint_file_app } else { "" },
+                reason: file_too_big_reason(bytes as u64, limits),
             });
         } else if total + bytes > limits.max_total_bytes {
             excluded.push(Excluded {

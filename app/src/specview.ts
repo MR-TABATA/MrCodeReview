@@ -356,7 +356,7 @@ export class SpecView {
     if (!path) {
       return;
     }
-    if (this.items.some((it) => it.origin === origin && it.path === path && !it.section)) {
+    if (this.hasItem(origin, path)) {
       return;
     }
     if (this.items.length >= MAX_SPEC_FILES) {
@@ -504,9 +504,14 @@ export class SpecView {
     await this.addPicked(picked, 'folder');
   }
 
+  /** 同じ出どころ・同じパスの、節を選んでいない指定が、もうあるか */
+  private hasItem(origin: SpecOrigin, path: string): boolean {
+    return this.items.some((it) => it.origin === origin && it.path === path && !it.section);
+  }
+
   /** ダイアログで選んだ設計書を、まとめて足す（重複・指定済みは除く。上限まで。入りきらない分は、知らせる） */
   private async addPicked(picked: string[], origin: SpecOrigin): Promise<void> {
-    const has = (p: string) => this.items.some((it) => it.origin === origin && it.path === p.trim() && !it.section);
+    const has = (p: string) => this.hasItem(origin, p.trim());
     const wanted = picked.filter((p, i) => picked.indexOf(p) === i && !has(p));
     // 選び終わった時点の残り枠で数える（ダイアログを開いているあいだに、ほかの設計書が増えていても、超えない）
     const paths = wanted.slice(0, Math.max(0, MAX_SPEC_FILES - this.items.length));

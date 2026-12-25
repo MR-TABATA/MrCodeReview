@@ -481,8 +481,12 @@ fn folder_display_prefix(folder: &Path) -> String {
 
 /// 設計書フォルダの中のファイル 1 つ（任意で節）を、基準の文書として読む。パスと節を別々に受ける形（画面用。パスに `:` があっても、節と取り違えない）。
 pub fn load_folder_spec_part(folder: &Path, rel: &str, section: Option<&str>) -> Result<SpecContext, SpecError> {
+    load_folder_spec_part_within(folder, rel, section, MAX_SPEC_CHARS)
+}
+
+fn load_folder_spec_part_within(folder: &Path, rel: &str, section: Option<&str>, max_chars: usize) -> Result<SpecContext, SpecError> {
     let section = section.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    load_file_parts(folder, rel.trim().to_string(), section, safe_folder_relative_path, Some(&folder_display_prefix(folder)), MAX_SPEC_CHARS)
+    load_file_parts(folder, rel.trim().to_string(), section, safe_folder_relative_path, Some(&folder_display_prefix(folder)), max_chars)
 }
 
 /// `load_spec_file`・`load_folder_spec_file` の本体。`resolve` が、根（リポジトリか設計書フォルダ）の外へ出ないことを確かめる。
@@ -529,8 +533,7 @@ pub fn load_ext_spec_part(folders: &[PathBuf], abs: &Path, section: Option<&str>
 /// `load_ext_spec_part` の、文字数の上限を指定する形。
 pub fn load_ext_spec_part_within(folders: &[PathBuf], abs: &Path, section: Option<&str>, max_chars: usize) -> Result<SpecContext, SpecError> {
     let (folder, rel) = locate_in_folders(folders, abs)?;
-    let section = section.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    load_file_parts(&folder, rel.trim().to_string(), section, safe_folder_relative_path, Some(&folder_display_prefix(&folder)), max_chars)
+    load_folder_spec_part_within(&folder, &rel, section, max_chars)
 }
 
 /// `--ext-spec` の指定（複数可。`絶対パス` または `絶対パス:##節`）を、登録した設計書フォルダの中の基準の文書の一覧にする。指定した順のまま。
