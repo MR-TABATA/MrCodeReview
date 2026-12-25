@@ -364,9 +364,9 @@ mod tests {
     }
 
     #[test]
-    fn only_the_targeted_security_recipes_are_opt_in_among_the_builtins() {
+    fn only_these_builtins_are_opt_in() {
         // 既存の組み込み観点の動きを変えない（要件 4）。組み込みに opt-in を足すときは、この一覧を意図して直す。
-        let expected = ["security-web", "security-desktop", "security-llm", "security-oauth", "security-auth"];
+        let expected = ["security-web", "security-desktop", "security-llm", "security-oauth", "security-auth", "refactor"];
         for lang in ["ja", "en"] {
             let mut got: Vec<String> = list_with_lang(None, lang).into_iter().filter(|r| r.opt_in).map(|r| r.id).collect();
             got.sort();

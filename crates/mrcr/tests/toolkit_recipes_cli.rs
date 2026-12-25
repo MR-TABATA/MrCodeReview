@@ -99,6 +99,50 @@ fn all_includes_the_new_recipes() {
     }
 }
 
+#[test]
+fn refactor_is_opt_in_so_all_skips_it_and_naming_it_runs_it_with_related_code() {
+    let (repo, data) = setup();
+    std::fs::write(repo.0.join("SPEC.md"), "# 設計\n残高は 0 以上\n").unwrap();
+    let o = mrcr(&repo, &data, &["review", "--commit", "HEAD", "--mock", "--stdout", "--format", "json", "--all", "--spec", "SPEC.md"]);
+    assert!(o.status.code() == Some(0) || o.status.code() == Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+    let ids: Vec<String> = mrcr_core::store::load_all(&data.0).into_iter().map(|r| r.recipe.id).collect();
+    // 記録が 1 件も無いと、下の「含まれない」は何も確かめないので、通常の観点の記録があることを先に見る
+    assert!(ids.iter().any(|i| i == "bugs"), "--all の記録が残る: {ids:?}");
+    assert!(ids.iter().all(|i| i != "refactor"), "--all に refactor は含まれない: {ids:?}");
+
+    for (lang, title) in [("ja", "リファクタリングの提案"), ("en", "Refactoring Suggestions")] {
+        let (repo, data) = setup();
+        let o = mrcr(&repo, &data, &["review", "--commit", "HEAD", "--mock", "--stdout", "--format", "json", "--lang", lang, "-r", "refactor"]);
+        assert!(o.status.code() == Some(0) || o.status.code() == Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+        let recs = mrcr_core::store::load_all(&data.0);
+        assert_eq!(recs.len(), 1);
+        let r = &recs[0];
+        assert!(r.recipe.needs_related && !r.recipe.needs_spec, "関連コードを使い、設計書は要らない");
+        assert!(r.prompt.contains(title) && r.prompt.contains("pub frozen: bool"), "{lang}: 本文と差分が入る");
+        assert!(!r.prompt.contains("opt-in"), "印は LLM に送らない");
+    }
+}
+
+/// 差分で呼んでいる既存の関数（変えていないファイル）が、関連コードとして送る文に入る。重複・既存の関数の提案に要る。
+#[test]
+fn refactor_sends_the_unchanged_code_that_the_diff_refers_to() {
+    let repo = Tmp::new("rel");
+    let data = Tmp::new("reldata");
+    git(&repo.0, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.0.join("util.py"), "def format_shipping_label(order):\n    return 'UNCHANGED-HELPER-BODY ' + order\n").unwrap();
+    std::fs::write(repo.0.join("app.py"), "def show(order):\n    return order\n").unwrap();
+    git(&repo.0, &["add", "."]);
+    git(&repo.0, &["commit", "-q", "-m", "init"]);
+    std::fs::write(repo.0.join("app.py"), "def show(order):\n    return format_shipping_label(order)\n").unwrap();
+    git(&repo.0, &["commit", "-q", "-am", "change"]);
+
+    let o = mrcr(&repo, &data, &["review", "--commit", "HEAD", "--mock", "--stdout", "--format", "json", "-r", "refactor"]);
+    assert!(o.status.code() == Some(0) || o.status.code() == Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+    let recs = mrcr_core::store::load_all(&data.0);
+    assert_eq!(recs.len(), 1);
+    assert!(recs[0].prompt.contains("UNCHANGED-HELPER-BODY"), "変えていないファイルの関数が、送る文に入る: {}", recs[0].prompt);
+}
+
 const PLAN_DOC: &str = "# 新しい同期機能の構想\n\n- 目的: 端末間で、メモを同期する\n- 方式: 後で決める\n- 対象の端末の数: 未定\n";
 
 fn doc_repo() -> (Tmp, Tmp) {

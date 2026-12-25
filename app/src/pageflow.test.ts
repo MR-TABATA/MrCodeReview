@@ -1933,9 +1933,9 @@ describe('上部タブでページを切り替える', () => {
       expect(nav).not.toBeNull();
       // README の塊（見出しの記号と「（9 観点）」は、目次では除く）
       expect([...nav.querySelectorAll('.guide-index-group')].map((a) => a.textContent)).toEqual(['汎用コード', '対象を絞ったセキュリティ', '基準となる文書と照合する', 'Terraform / HCL', '文書']);
-      // README の 26 観点すべて。読み込んである観点はタイトル、無いものは ID
+      // README の 27 観点すべて。読み込んである観点はタイトル、無いものは ID
       const items = [...nav.querySelectorAll('.guide-index-item')].map((a) => a.textContent);
-      expect(items.length).toBe(26);
+      expect(items.length).toBe(27);
       expect(items).toContain('潜在バグ');
       expect(items).toContain('errors');
       const scroll = vi.fn();
@@ -1961,8 +1961,8 @@ describe('上部タブでページを切り替える', () => {
       render();
       expect(document.querySelector('main.detail.page > .page-head .page-title')?.textContent).toBe('観点内容');
       expect(document.querySelectorAll('.guide-table').length).toBe(5);
-      expect(document.querySelectorAll('.guide-table tbody tr').length).toBe(26);
-      expect(document.querySelector('.guide-group-head')?.textContent).toContain('汎用コード（9 観点）');
+      expect(document.querySelectorAll('.guide-table tbody tr').length).toBe(27);
+      expect(document.querySelector('.guide-group-head')?.textContent).toContain('汎用コード（10 観点）');
       expect(document.querySelector('.guide-group-targeted .guide-group-intro')?.textContent).toContain('-r <id>');
       const web = document.querySelector('tr[data-recipe="security-web"]')!;
       expect(web.querySelector('.guide-text > div')?.textContent).toMatch(/^Web アプリ特有の攻撃/); // README の文

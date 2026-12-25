@@ -5,7 +5,7 @@
 **AI is a black box. So don't just hand it over.**  
 Check what gets sent, choose the angles, and check for bugs and regressions before you commit.
 
-An open-source AI code review tool that inspects your uncommitted git changes aspect-by-aspect (bugs, errors, security, performance, tests, consistency, type invariants, comment accuracy, readability & duplication, against a spec or your repository conventions ×2, Terraform ×5, documents ×5) and verifies citation accuracy to detect hallucinations.
+An open-source AI code review tool that inspects your uncommitted git changes aspect-by-aspect (bugs, errors, security, performance, tests, consistency, type invariants, comment accuracy, readability & duplication, refactoring suggestions, against a spec or your repository conventions ×2, Terraform ×5, documents ×5) and verifies citation accuracy to detect hallucinations.
 
 Provides both a visual **Mac app (GUI)** and a command-line **CLI tool (`mrcr`)**, 100% free with no feature restrictions.
 
@@ -201,7 +201,7 @@ What the check does and does not do:
 
 Each recipe focuses on **one specific concern**. Select with `-r <id>` or run all with `--all`.
 
-### Code (9 angles)
+### Code (10 angles)
 
 | ID | Focus |
 |---|---|
@@ -214,6 +214,7 @@ Each recipe focuses on **one specific concern**. Select with `-r <id>` or run al
 | `types` | Type designs that let broken values or invalid states be created: contradictory states, unchecked invariants, leaking internals, easily swapped same-typed values |
 | `comments` | Comments that disagree with the code: stale descriptions, promises the code does not keep ("never fails", "thread-safe"), resolved TODOs |
 | `simplify` | Duplication and hard-to-read code that invites misreadings or missed fixes. Style and "could be shorter" are not reported |
+| `refactor` | **Not in `--all`; runs only with `-r refactor`.** Behavior-preserving rewrites that make the code easier to read and change, each with how to do it: merging duplication, splitting a function that has two jobs, early returns, using an existing function, loop rewrites. Severity is always `low`. Also uses related code outside the diff. It may suggest more than you want to change |
 
 ### Targeted security (5 angles, not in `--all`)
 
