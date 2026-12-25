@@ -1,6 +1,7 @@
 import { h } from './dom';
 import { msg, type Lang } from './i18n';
 import { extractDiff } from './diffview';
+import { relatedCount } from './relatedview';
 import type { ReviewView } from './types';
 
 /**
@@ -47,7 +48,7 @@ export function runLogDetail(
       row(t.base, baseText),
       row(t.diff, t.diffValue(r.snapshot.files.length, r.snapshot.diff_bytes)),
       row(t.specs, specs.length ? specs.map((s) => s.display_name).join('、') : t.none),
-      r.related ? row(t.related, t.relatedValue(r.related.snippets.length + (r.related.lines?.length ?? 0))) : null,
+      r.related ? row(t.related, t.relatedValue(relatedCount(r.related))) : null,
       row(t.prompt, t.promptValue(r.prompt.length)),
     ),
     diffBlock(r, t, diff.open ?? false, diff.onToggle),
