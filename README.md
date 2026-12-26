@@ -214,7 +214,7 @@ Each recipe focuses on **one specific concern**. Select with `-r <id>` or run al
 | `types` | Type designs that let broken values or invalid states be created: contradictory states, unchecked invariants, leaking internals, easily swapped same-typed values |
 | `comments` | Comments that disagree with the code: stale descriptions, promises the code does not keep ("never fails", "thread-safe"), resolved TODOs |
 | `simplify` | Duplication and hard-to-read code that invites misreadings or missed fixes. Style and "could be shorter" are not reported |
-| `refactor` | **Not in `--all`; runs only with `-r refactor`.** Behavior-preserving rewrites that make the code easier to read and change, each with how to do it: merging duplication, splitting a function that has two jobs, early returns, using an existing function, loop rewrites. Severity is always `low`. Also uses related code outside the diff. It may suggest more than you want to change |
+| `refactor` | **Not in `--all`; runs only with `-r refactor`.** Behavior-preserving rewrites that make the code easier to read and change, each with how to do it: merging duplication, splitting a function that has two jobs, early returns, using an existing function, loop rewrites. It also flags names that disagree with what the code does (`medium`) and names that invite mixing up values, such as a missing unit (`low`), with a replacement name. Every other suggestion is `low`. Also uses related code outside the diff. It may suggest more than you want to change |
 
 ### Targeted security (5 angles, not in `--all`)
 
