@@ -30,7 +30,7 @@ Provides both a visual **Mac app (GUI)** and a command-line **CLI tool (`mrcr`)*
 - **Claude Code & Antigravity Plugins**: Official plugins allow you to run reviews (`/mrcr`) and automatically fix findings with database reports (`/mrcr-handoff`) directly from chat interfaces.
 - **Git Hook (Background Review after Commit)**: Run `mrcr hook enable` to automatically review only the commit you just made in the background without blocking commits.
 - **Add Unlimited Custom Angles with Markdown**: Place Markdown files in `.mrcodereview/recipes/` to add unlimited custom review angles for terminal and CI/CD runs.
-- **Fail CI / pre-push by severity (`--fail-on`)**: `mrcr review --fail-on high` exits with code 1 only when a verified finding at or above the threshold (`high` / `medium` / `low`) exists, so low-severity noise does not break your pipeline. Every verified finding counts, whether its quote is on an added line or on a removed/context line.
+- **Fail CI / pre-push by severity (`--fail-on`)**: `mrcr review --fail-on high` exits with code 1 only when a verified finding at or above the threshold (`high` / `medium` / `low`) exists, so low-severity noise does not break your pipeline. Every verified finding counts, whether its quote is on an added line or on a removed/context line. MrCodeReview itself does not block commits: the built-in Git hook runs after the commit, and `--fail-on` only sets the exit code. Whether anything stops on it is up to your own hook or CI.
 - **Two-way MCP Server**: Run `mrcr mcp setup` to connect coding agents directly to the local database.
 
 <p align="center">
