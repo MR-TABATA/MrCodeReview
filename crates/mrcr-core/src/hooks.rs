@@ -384,11 +384,22 @@ fn single_quote(s: &str) -> String {
 
 const PATH_TAG: &str = "# mrcr-path: ";
 
+/// フックの台本が控えた値を、`mrcr hook run` に渡す環境変数の名前（台本と読む側で、同じものを使う）。
+pub const ENV_COMMIT: &str = "MRCR_HOOK_COMMIT";
+pub const ENV_REBASING: &str = "MRCR_HOOK_REBASING";
+
+/// フックが呼ばれた**その瞬間**の状態を控える。レビューは背景で動くので、始まるころには HEAD が進み、rebase が終わっていることがある。
+/// [`ENV_COMMIT`] は、いま作られたコミット。[`ENV_REBASING`] は、rebase の途中なら `1`（途中のコミットはレビューしない）。
+fn capture() -> String {
+    format!("{ENV_COMMIT}=$(git rev-parse HEAD); {ENV_REBASING}=; if [ -d \"$(git rev-parse --git-path rebase-merge)\" ] || [ -d \"$(git rev-parse --git-path rebase-apply)\" ]; then {ENV_REBASING}=1; fi; export {ENV_COMMIT} {ENV_REBASING};")
+}
+
 /// 記録したパスが実行できなければ、PATH 上の `mrcr` を使う（更新で場所が変わったとき）。どちらも無ければ、何も起きない（`status` が気づかせる）。
 fn block(cli: &Path) -> String {
     let q = single_quote(&cli.to_string_lossy());
+    let capture = capture();
     format!(
-        "{BEGIN}\n{PATH_TAG}{}\n( if [ -x {q} ]; then {q} hook run {HOOK_NAME}; elif command -v mrcr >/dev/null 2>&1; then mrcr hook run {HOOK_NAME}; fi >/dev/null 2>&1 & )\n{END}\n",
+        "{BEGIN}\n{PATH_TAG}{}\n( {capture} if [ -x {q} ]; then {q} hook run {HOOK_NAME}; elif command -v mrcr >/dev/null 2>&1; then mrcr hook run {HOOK_NAME}; fi >/dev/null 2>&1 & )\n{END}\n",
         cli.to_string_lossy()
     )
 }
