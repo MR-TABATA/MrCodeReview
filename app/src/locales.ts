@@ -915,7 +915,7 @@ export const MESSAGES: Record<Lang, Messages> = {
     hookUi: {
       tabLabel: 'Git フック',
       title: 'コミットのあとの自動レビュー',
-      desc: 'このリポジトリでコミットするたびに、直前のコミットだけを自動でレビューします。結果は、通常のレビュー履歴に入ります。コミットは止めません（止める機能は、まだありません）。',
+      desc: 'このリポジトリでコミットするたびに、直前のコミットだけを自動でレビューします（rebase の途中のコミットは除きます）。結果は、通常のレビュー履歴に入ります。コミットは止めません。',
       noRepo: '左のリポジトリを選ぶと、設定できます。',
       loading: '状態を読み取っています…',
       stateOn: 'ON（コミットのたびにレビューします）',
@@ -1826,7 +1826,7 @@ export const MESSAGES: Record<Lang, Messages> = {
     hookUi: {
       tabLabel: 'Git Hook',
       title: 'Automatic review after each commit',
-      desc: 'Each time you commit in this repository, the commit you just made is reviewed automatically. Results go into the normal review history. Commits are never blocked (blocking is not available yet).',
+      desc: 'Each time you commit in this repository, the commit you just made is reviewed automatically (except commits made in the middle of a rebase). Results go into the normal review history. Commits are never blocked.',
       noRepo: 'Select a repository on the left to configure it.',
       loading: 'Reading the current state…',
       stateOn: 'ON (reviews after every commit)',

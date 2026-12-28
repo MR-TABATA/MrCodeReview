@@ -294,6 +294,12 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool, lang: Lang) -> i3
         say(h.hook_off.to_string());
         return 0;
     };
+    // rebase の途中は、コミットが作り直されるたびに呼ばれる。レビューせず、飛ばしたことを残す。
+    if std::env::var(hooks::ENV_REBASING).is_ok_and(|v| v == "1") {
+        warn_log(lang, hooks::append_log(dir, &key, 0, h.skipped_rebase));
+        say(h.skipped_rebase.to_string());
+        return 0;
+    }
     let exe = match std::env::current_exe() {
         Ok(e) => e,
         Err(e) => {
@@ -302,10 +308,12 @@ fn run_hook(dir: &Path, name: &str, verbose: bool, mock: bool, lang: Lang) -> i3
         }
     };
 
-    // 開始時のコミットを固定する（観点の実行中に次のコミットが入っても、同じコミットを見続ける）
-    let full = git_out(&key, &["rev-parse", "HEAD"]);
-    let short = git_out(&key, &["rev-parse", "--short", "HEAD"]);
-    let subject = git_out(&key, &["log", "-1", "--format=%s"]);
+    // コミットを固定する（観点の実行中に次のコミットが入っても、同じコミットを見続ける）。
+    // フックのスクリプトが控えた値があれば、それを使う。無ければ（手で実行・古いスクリプト）、いまの HEAD。
+    let head = std::env::var(hooks::ENV_COMMIT).ok().filter(|c| !c.is_empty()).unwrap_or_else(|| "HEAD".into());
+    let full = git_out(&key, &["rev-parse", "--verify", "--end-of-options", &format!("{head}^{{commit}}")]);
+    let short = git_out(&key, &["rev-parse", "--short", &full]);
+    let subject = git_out(&key, &["log", "-1", "--format=%s", &full]);
     if full.is_empty() {
         warn_log(lang, hooks::append_log(dir, &key, 2, h.no_head));
         return 0;

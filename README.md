@@ -162,7 +162,7 @@ mrcr hook log                     # recent runs: commit, per-recipe findings and
 mrcr hook disable                 # remove the hook (recipe settings are kept)
 ```
 
-- **What it does**: after each `git commit` in that repository, a `post-commit` hook reviews **only that commit** (`mrcr review --commit <hash>`) in the background, one recipe at a time. If one recipe fails, the others still run. Results go into the normal review history, so you can triage them in the Mac app. The hook **never blocks** the commit. To stop on severity, run `mrcr review --fail-on high` from your own `pre-push` hook or CI.
+- **What it does**: after each `git commit` in that repository, a `post-commit` hook reviews **only that commit** (`mrcr review --commit <hash>`) in the background, one recipe at a time. If one recipe fails, the others still run. Results go into the normal review history, so you can triage them in the Mac app. **Commits made in the middle of a `git rebase` are not reviewed** (the skip is recorded in the run log; a hook installed by an earlier version picks this up after you disable and enable it again). The hook **never blocks** the commit. To stop on severity, run `mrcr review --fail-on high` from your own `pre-push` hook or CI.
 - **Existing hooks are kept**: only a clearly marked block is added to (or removed from) `.git/hooks/post-commit`. Repositories whose `core.hooksPath` points outside `.git` (e.g. husky) are refused instead of being modified.
 - **Recipes that need a spec document** (such as `spec`) require a spec file: one inside the repository (`.md` / `.txt`, relative path), or one inside a **design folder outside the repository** that you registered in the Mac app (absolute path; up to 3 folders, shared by all repositories). Set it in the Git Hook tab or with `mrcr hook enable -r spec --spec docs/spec.md` / `mrcr hook enable -r spec --ext-spec /Users/me/docs/design.md`. Together they are limited to 5 files. Note: once a hook that uses an external design document is saved, older versions of `mrcr` cannot read the hook settings file (`hooks.json`) at all.
 - **Settings are stored in the app data directory** (`hooks.json`, and the run log `hooks.log`), not in the repository, so a cloned repository can never change what runs on your commits.
@@ -172,7 +172,7 @@ mrcr hook disable                 # remove the hook (recipe settings are kept)
 - The `mrcr` CLI must be installed (Homebrew, or `npm i -g @mr-tabata/mrcr`). A copy started with `npx` lives in a temporary cache and cannot be used by the hook.
 - The hook runs the CLI, which reads the **`ANTHROPIC_API_KEY` environment variable**. A key saved in the Mac app (Keychain) is not visible to it. If the key is missing, the run is recorded as a failure in the run log (the commit is not affected).
 - **Every commit calls the LLM API once per selected recipe** (pay-as-you-go). Select only the recipes you need.
-- macOS only. Behavior with `git commit --amend` and rebase has not been verified.
+- macOS only. `git commit --amend` reviews the rewritten commit again. Commits made in the middle of a `git rebase` are not reviewed.
 
 ---
 

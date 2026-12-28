@@ -759,3 +759,161 @@ fn with_the_language_set_to_english_the_failure_reason_in_hooks_log_has_no_japan
     let shown = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     assert!(!has_ja(&shown), "出力に日本語が混ざっている: {shown}");
 }
+
+// ---- amend・rebase・cherry-pick（実際の git から、フックを呼ばせる） ----
+
+/// フックを呼ぶ git の操作。API キーは渡さないので、レビューは失敗として記録される（LLM は呼ばない）。
+fn hooked_git(repo: &Tmp, data: &Tmp, args: &[&str]) {
+    let o = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .env("MRCR_DATA_DIR", &data.0)
+        .env("LANG", "ja_JP.UTF-8")
+        .env_remove("LC_ALL")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("MRCR_MOCK_RESPONSE")
+        .env("GIT_EDITOR", "true")
+        .current_dir(&repo.0)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+}
+
+/// 背景のフックが書き終わるのを待つ。終わりの行が `n` 本そろってから、少し待って、余分な実行が無いことも分かるようにする。
+fn finished_log(data: &Tmp, n: usize) -> Vec<serde_json::Value> {
+    let read = || -> Vec<serde_json::Value> {
+        std::fs::read_to_string(data.0.join("hooks.log")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    };
+    let t = Instant::now();
+    while read().iter().filter(|l| !l["code"].is_null()).count() < n {
+        assert!(t.elapsed() < Duration::from_secs(30), "終わりの行が {n} 本そろわない: {:?}", read());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    read()
+}
+
+fn subjects(log: &[serde_json::Value]) -> Vec<String> {
+    let mut s: Vec<String> = log.iter().filter(|l| l["kind"] == "start").map(|l| l["subject"].as_str().unwrap().to_string()).collect();
+    s.sort();
+    s
+}
+
+/// ファイルを 1 つ書いて、ファイル名をメッセージにしてコミットする（フックを呼ばせるときは、使わない）。
+fn commit_file(repo: &Tmp, name: &str) {
+    std::fs::write(repo.0.join(name), "x\n").unwrap();
+    git(&repo.0, &["add", "."]);
+    git(&repo.0, &["commit", "-q", "-m", name]);
+}
+
+/// `feat` に 3 コミット、`main` に 1 コミット先。フックは、準備のあとに入れる。
+fn setup_branches() -> (Tmp, Tmp) {
+    let (repo, data) = setup_repo();
+    git(&repo.0, &["checkout", "-q", "-b", "feat"]);
+    for n in ["f1", "f2", "f3"] {
+        commit_file(&repo, n);
+    }
+    git(&repo.0, &["checkout", "-q", "main"]);
+    commit_file(&repo, "m");
+    git(&repo.0, &["checkout", "-q", "feat"]);
+    assert_eq!(mrcr(&repo, &data, &["hook", "enable"]).status.code(), Some(0));
+    (repo, data)
+}
+
+#[test]
+fn amend_reviews_the_rewritten_commit_once() {
+    let (repo, data) = setup_branches();
+    hooked_git(&repo, &data, &["commit", "-q", "--amend", "-m", "f3 reworded"]);
+    assert_eq!(subjects(&finished_log(&data, 1)), ["f3 reworded"]);
+}
+
+#[test]
+fn rebase_does_not_review_the_replayed_commits_and_says_so_in_the_log() {
+    let (repo, data) = setup_branches();
+    hooked_git(&repo, &data, &["rebase", "-q", "--exec", "true", "main"]);
+    let log = finished_log(&data, 3);
+    assert_eq!(subjects(&log), Vec::<String>::new());
+    assert_eq!(log.len(), 3, "{log:?}");
+    assert!(log.iter().all(|l| l["code"] == 0 && l["message"].as_str().unwrap().contains("rebase の途中")), "{log:?}");
+
+    // rebase が終わったあとの、普通のコミットは、レビューする
+    std::fs::write(repo.0.join("after"), "x\n").unwrap();
+    git(&repo.0, &["add", "."]);
+    hooked_git(&repo, &data, &["commit", "-q", "-m", "after"]);
+    assert_eq!(subjects(&finished_log(&data, 4)), ["after"]);
+}
+
+#[test]
+fn cherry_pick_of_several_commits_reviews_each_one_not_the_last_one_repeatedly() {
+    let (repo, data) = setup_branches();
+    git(&repo.0, &["checkout", "-q", "main"]);
+    hooked_git(&repo, &data, &["cherry-pick", "feat~2", "feat~1", "feat"]);
+    assert_eq!(subjects(&finished_log(&data, 3)), ["f1", "f2", "f3"]);
+}
+
+/// フックの台本が控えた値を指定して、`hook run` を手で呼ぶ。
+fn run_with_captured_commit(repo: &Tmp, data: &Tmp, commit: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_mrcr"))
+        .args(["hook", "run", "post-commit", "--mock"])
+        .env("MRCR_DATA_DIR", &data.0)
+        .env("LANG", "ja_JP.UTF-8")
+        .env_remove("LC_ALL")
+        .env_remove("MRCR_MOCK_RESPONSE")
+        .env(mrcr_core::hooks::ENV_COMMIT, commit)
+        .env_remove(mrcr_core::hooks::ENV_REBASING)
+        .current_dir(&repo.0)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_captured_commit_that_does_not_exist_is_logged_and_nothing_is_reviewed() {
+    let (repo, data) = setup_repo();
+    assert_eq!(mrcr(&repo, &data, &["hook", "enable"]).status.code(), Some(0));
+    assert_eq!(run_with_captured_commit(&repo, &data, "deadbeef").status.code(), Some(0));
+    let log = finished_log(&data, 1);
+    assert_eq!(subjects(&log), Vec::<String>::new());
+    assert!(log[0]["message"].as_str().unwrap().contains("コミットを特定できません"), "{log:?}");
+    assert!(mrcr_core::store::load_all(&data.0).is_empty());
+}
+
+#[test]
+fn the_captured_commit_is_reviewed_even_when_head_is_newer_and_an_empty_value_means_head() {
+    let (repo, data) = setup_repo();
+    assert_eq!(mrcr(&repo, &data, &["hook", "enable"]).status.code(), Some(0));
+    let old = Command::new("git").args(["rev-parse", "HEAD~1"]).current_dir(&repo.0).output().unwrap();
+    let old = String::from_utf8(old.stdout).unwrap().trim().to_string();
+
+    assert_eq!(run_with_captured_commit(&repo, &data, &old).status.code(), Some(0));
+    assert_eq!(subjects(&finished_log(&data, 1)), ["init"]);
+    assert_eq!(run_with_captured_commit(&repo, &data, "").status.code(), Some(0));
+    assert_eq!(subjects(&finished_log(&data, 2)), ["change a", "init"]);
+}
+
+#[test]
+fn a_commit_made_during_an_apply_style_rebase_is_not_reviewed() {
+    let (repo, data) = setup_branches();
+    // `main` でも `f1` を作り、`feat` の 1 つ目と衝突させる（準備のコミットは、フックに記録させない）
+    assert_eq!(mrcr(&repo, &data, &["hook", "disable"]).status.code(), Some(0));
+    git(&repo.0, &["checkout", "-q", "main"]);
+    std::fs::write(repo.0.join("f1"), "other\n").unwrap();
+    git(&repo.0, &["add", "."]);
+    git(&repo.0, &["commit", "-q", "-m", "conflicting"]);
+    git(&repo.0, &["checkout", "-q", "feat"]);
+    assert_eq!(mrcr(&repo, &data, &["hook", "enable"]).status.code(), Some(0));
+
+    let o = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "rebase", "--apply", "main"])
+        .current_dir(&repo.0)
+        .output()
+        .unwrap();
+    assert!(!o.status.success(), "衝突して止まる");
+    assert!(repo.0.join(".git/rebase-apply").is_dir(), "apply 方式の途中");
+
+    std::fs::write(repo.0.join("f1"), "merged\n").unwrap();
+    git(&repo.0, &["add", "f1"]);
+    hooked_git(&repo, &data, &["commit", "-q", "-m", "resolved"]);
+    let log = finished_log(&data, 1);
+    assert_eq!(subjects(&log), Vec::<String>::new());
+    assert!(log[0]["message"].as_str().unwrap().contains("rebase の途中"), "{log:?}");
+}

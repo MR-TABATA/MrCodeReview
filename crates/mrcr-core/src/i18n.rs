@@ -584,6 +584,7 @@ pub struct HookTexts {
     pub hook_off: &'static str,
     pub no_exe: &'static str,
     pub no_head: &'static str,
+    pub skipped_rebase: &'static str,
     pub start: &'static str,
     pub step_start: &'static str,
     pub spawn_failed: &'static str,
@@ -2050,6 +2051,7 @@ pub static TEXTS_JA: Texts = Texts {
         hook_off: "このリポジトリは、フックが OFF（または設定がありません）。何もしません",
         no_exe: "自分の実行ファイルを特定できません: {e}",
         no_head: "コミットを特定できません（HEAD が無い）",
+        skipped_rebase: "rebase の途中のコミットなので、レビューしませんでした",
         start: "コミット {short}「{subject}」を、{total} 個の観点でレビューします",
         step_start: "[{i}/{t}] {recipe} を実行中…",
         spawn_failed: "レビューを起動できません: {e}",
@@ -2819,6 +2821,7 @@ pub static TEXTS_EN: Texts = Texts {
         hook_off: "The hook is OFF for this repository (or there is no setting). Doing nothing",
         no_exe: "Could not identify my own executable: {e}",
         no_head: "Could not identify the commit (there is no HEAD)",
+        skipped_rebase: "Not reviewed: this commit was made in the middle of a rebase",
         start: "Reviewing commit {short} \"{subject}\" with {total} aspects",
         step_start: "[{i}/{t}] running {recipe}…",
         spawn_failed: "Could not start the review: {e}",
@@ -3308,6 +3311,7 @@ mod builtin_recipe_tests {
             ("hook_off", ja.hook_off, en.hook_off),
             ("no_exe", ja.no_exe, en.no_exe),
             ("no_head", ja.no_head, en.no_head),
+            ("skipped_rebase", ja.skipped_rebase, en.skipped_rebase),
             ("start", ja.start, en.start),
             ("step_start", ja.step_start, en.step_start),
             ("spawn_failed", ja.spawn_failed, en.spawn_failed),
@@ -3316,7 +3320,7 @@ mod builtin_recipe_tests {
             ("lost_notes", ja.lost_notes, en.lost_notes),
             ("end_say", ja.end_say, en.end_say),
         ];
-        assert_eq!(all.len(), 49);
+        assert_eq!(all.len(), 50);
         for (name, j, e) in all {
             assert!(!has_japanese_text(e), "{name}: 英語に日本語が混ざっています: {e}");
             if name == "end_say" {
