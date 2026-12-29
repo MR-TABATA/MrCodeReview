@@ -2950,12 +2950,7 @@ function richFindingCard(reviewId: string, f: Finding, index: number, status: Tr
   const chips = findingChips(f, status, carry, note, agent);
   const cont = continuityChip(reviewId, carry);
   if (cont) chips.unshift(cont);
-  const actions = [
-    done ? null : triageControls(index, status, hand, 'triage fc-triage', false, reviewId),
-    done ? null : dismissReasonBox(index, status, note, reviewId),
-    // 「CLI に渡す」を押した直後の案内は、閉じていても、見える所に出す（押した結果が見えなくならないように）
-    hand && !done ? handoffResult(index, state.handoffUi, handoffActs()) : null,
-  ];
+  const actions = findingActions(index, status, note, hand, done, reviewId);
   return h(
     'article',
     {
@@ -2992,7 +2987,6 @@ function richFindingCard(reviewId: string, f: Finding, index: number, status: Tr
     ...(open ? [] : actions),
     // 閉じているときだけ、内容の 1 行目（はみ出す分は「…」）。開いたら、下に全文を出す
     h('div', { class: 'fc-sub' }, open ? null : h('span', { class: 'fc-peek' }, f.detail), ...chips),
-    // 「CLI に渡す」を押した直後の案内は、閉じていても、見える所に出す（押した結果が見えなくならないように）
     open ? findingBody(reviewId, f, index, status, carry, note, hand, agent, byAgent, actions) : null,
   );
 }
@@ -3098,11 +3092,7 @@ function findingsTableFor(r: ReviewView): HTMLElement {
               'div',
               { class: 'fdetail-in' },
               // 仕分けのボタンは、表の行ではなく、開いた詳細の中の、説明と引用の下（一覧で、押し間違えて、仕分けが変わらないように）。「対応した」と申告された指摘は、読むだけ
-              findingBody(r.id, f, i, status, carry, note, true, agent, byAgent, [
-                done ? null : triageControls(i, status, true, 'triage fc-triage', false, r.id),
-                done ? null : dismissReasonBox(i, status, note, r.id),
-                done ? null : handoffResult(i, state.handoffUi, handoffActs()),
-              ]),
+              findingBody(r.id, f, i, status, carry, note, true, agent, byAgent, findingActions(i, status, note, true, done, r.id)),
             )
           : null,
       } satisfies FindingRow;
@@ -3169,6 +3159,17 @@ function findingCard(reviewId: string, f: Finding, index: number, status: Triage
     hand ? agentBox(agent, when, showNowDiff) : null,
     compact ? null : handlingBox(index, status, note, done, undefined, agent),
   );
+}
+
+/** 指摘 1 件の操作（仕分け・無視の理由・「CLI に渡す」の案内）。カードと表で同じ並びにする。「対応した」と申告された指摘には、出さない。 */
+function findingActions(index: number, status: TriageState, note: Note | undefined, hand: boolean, done: boolean, reviewId: string): (HTMLElement | null)[] {
+  if (done) return [];
+  return [
+    triageControls(index, status, hand, 'triage fc-triage', false, reviewId),
+    dismissReasonBox(index, status, note, reviewId),
+    // 「CLI に渡す」を押した直後の案内は、閉じていても、見える所に出す（押した結果が見えなくならないように）
+    hand ? handoffResult(index, state.handoffUi, handoffActs()) : null,
+  ];
 }
 
 /**

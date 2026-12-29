@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // 上部タブでページを切り替える流れ（タブを押す → state.page → 描画）を、画面の DOM で確かめる。
+import { setAppLang } from './i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invokeMock = vi.fn();
@@ -2113,5 +2114,67 @@ describe('「無視」の理由ボタン', () => {
     reasons()[0].click();
     await vi.waitFor(() => expect(document.querySelector('.handling-error')?.textContent).toContain('書けません'));
     expect(reasons()[0].getAttribute('aria-pressed')).toBe('false');
+  });
+
+  const input = () => document.querySelector<HTMLInputElement>('.dismiss-why input.memo')!;
+
+  it('理由を保存している最中にひとことを確定しても、理由は消えない', () => {
+    invokeMock.mockImplementation(() => new Promise(() => {}));
+    show('dismiss');
+    invokeMock.mockClear();
+    reasons()[2].click();
+    input().value = 'a';
+    input().dispatchEvent(new Event('change'));
+    expect(memos()).toEqual(['軽微', '軽微: a']);
+  });
+
+  it('上限いっぱいのメモに理由を足して断られたら、理由を画面に出し、元の文は欄に残る', async () => {
+    const long = 'あ'.repeat(2000);
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'set_memo') throw new Error('長すぎます');
+      return null;
+    });
+    show('dismiss', long);
+    reasons()[1].click();
+    await vi.waitFor(() => expect(document.querySelector('.handling-error')?.textContent).toContain('長すぎます'));
+    expect(input().value).toBe(long);
+    expect(reasons()[1].getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('エージェントが「対応した」と申告しても、無視の指摘の理由とひとことは、見えて直せる', () => {
+    show('dismiss', '軽微: a');
+    (state.selected as unknown as { agent_reports: unknown[] }).agent_reports = [{ verdict: 'did', text: '直した', reported_at: 1, source: 's' }];
+    render();
+    expect(reasons().length).toBe(3);
+    expect(input().value).toBe('a');
+  });
+
+  it('「無視」をやめて「待ち」にしても、メモは残り、上書きしない', async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === 'set_triage' ? handled('wait', '軽微: a') : null));
+    show('dismiss', '軽微: a');
+    invokeMock.mockClear();
+    document.querySelector<HTMLButtonElement>('.t-wait')!.click();
+    await vi.waitFor(() => expect(reasons().length).toBe(0));
+    expect(document.querySelector<HTMLInputElement>('input.memo')!.value).toBe('軽微: a');
+    expect(memos()).toEqual([]);
+  });
+
+  it('理由ボタンを押し下げても、ひとこと欄から焦点を奪わない', () => {
+    show('dismiss');
+    const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    reasons()[0].dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+  });
+
+  it('英語の画面では、理由と案内が英語になる', () => {
+    setAppLang('en');
+    try {
+      show('dismiss');
+      expect(reasons().map((b) => b.textContent)).toEqual(['False positive', 'Intended', 'Minor']);
+      expect(document.querySelector('.why-label')?.textContent).toBe('Why ignore? (optional)');
+      expect(input().placeholder).not.toMatch(/[ぁ-んァ-ヶ一-龠]/);
+    } finally {
+      setAppLang('ja');
+    }
   });
 });
