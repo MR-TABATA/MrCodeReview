@@ -9,6 +9,7 @@ import { getAppLang, msg, setAppLang, resolveLang, runLangChange, type Lang } fr
 import { confirmText, runUpdateCheck, type UpdateInfo } from './updateflow';
 import { inlineSegments, type DiffRow, type Seg } from './diff';
 import { buildView, buildViewFromDiff, type DiffView } from './diffview';
+import { composeMemo, DISMISS_REASONS, parseMemo, reasonLabel, type DismissReason } from './dismissreason';
 import { baseItems, baseLabel, CUSTOM, HEAD, rangeText } from './baseinfo';
 import { dirtyKeys } from './settingsmodel';
 import { combo, closeCombo } from './combo';
@@ -2949,6 +2950,12 @@ function richFindingCard(reviewId: string, f: Finding, index: number, status: Tr
   const chips = findingChips(f, status, carry, note, agent);
   const cont = continuityChip(reviewId, carry);
   if (cont) chips.unshift(cont);
+  const actions = [
+    done ? null : triageControls(index, status, hand, 'triage fc-triage', false, reviewId),
+    done ? null : dismissReasonBox(index, status, note, reviewId),
+    // 「CLI に渡す」を押した直後の案内は、閉じていても、見える所に出す（押した結果が見えなくならないように）
+    hand && !done ? handoffResult(index, state.handoffUi, handoffActs()) : null,
+  ];
   return h(
     'article',
     {
@@ -2981,32 +2988,34 @@ function richFindingCard(reviewId: string, f: Finding, index: number, status: Tr
       h('strong', { class: 'fc-title' }, f.title || ut().app.noTitle),
       h('span', { class: 'fc-caret' }, open ? '▾' : '▸'),
     ),
-    // 仕分け（対応・待ち・無視・CLI に渡す）は、見出しと内容の間。閉じていても押せる。「対応した」と申告された指摘は、読むだけ
-    done ? null : triageControls(index, status, hand, 'triage fc-triage', false, reviewId),
+    // 仕分け（対応・待ち・無視・CLI に渡す）は、閉じているときは見出しの下（閉じたまま押せる）。開いたら、説明と引用の下（読んでから押す）。「対応した」と申告された指摘は、読むだけ
+    ...(open ? [] : actions),
     // 閉じているときだけ、内容の 1 行目（はみ出す分は「…」）。開いたら、下に全文を出す
     h('div', { class: 'fc-sub' }, open ? null : h('span', { class: 'fc-peek' }, f.detail), ...chips),
     // 「CLI に渡す」を押した直後の案内は、閉じていても、見える所に出す（押した結果が見えなくならないように）
-    hand && !done ? handoffResult(index, state.handoffUi, handoffActs()) : null,
-    open ? findingBody(reviewId, f, index, status, carry, note, hand, agent, byAgent) : null,
+    open ? findingBody(reviewId, f, index, status, carry, note, hand, agent, byAgent, actions) : null,
   );
 }
 
 /** 開いた指摘の中身（全文・引用・申告の欄・メモ・仕分けの記録）。カード（richFindingCard）と、指摘の表の、開いた行で、同じものを使う。 */
-function findingBody(reviewId: string, f: Finding, index: number, status: TriageState, carry: Carry | null | undefined, note: Note | undefined, hand: boolean, agent: AgentReport | null | undefined, byAgent: boolean): HTMLElement {
+function findingBody(reviewId: string, f: Finding, index: number, status: TriageState, carry: Carry | null | undefined, note: Note | undefined, hand: boolean, agent: AgentReport | null | undefined, byAgent: boolean, actions: (HTMLElement | null)[]): HTMLElement {
   const loc = `${f.file || ut().app.noFile}${f.line === null ? '' : `:${f.line}`}`;
   return h(
     'div',
     { class: 'fc-body' },
     tagLine(findingTag(reviewId, index), copyText),
-    h('p', { class: 'fc-detail' }, f.detail),
     // 引用の出どころ（パス:行）は、見出しではなく、ここ。長いパスも、切らずに折り返して全部見せる
     h(
       'div',
-      { class: 'fc-evrow' },
-      h('div', { class: 'f-ev-label', title: ut().detail.groundingNote }, f.verified ? msg(getAppLang()).mainUi.quoteVerified : msg(getAppLang()).mainUi.quoteNotVerified),
-      h('code', { class: 'fc-loc' }, loc),
+      { class: 'fc-ev' },
+      h(
+        'div',
+        { class: 'fc-evrow' },
+        h('div', { class: 'f-ev-label', title: ut().detail.groundingNote }, f.verified ? msg(getAppLang()).mainUi.quoteVerified : msg(getAppLang()).mainUi.quoteNotVerified),
+        h('code', { class: 'fc-loc' }, loc),
+      ),
+      h('pre', { class: 'evidence' }, f.evidence || msg(getAppLang()).mainUi.noQuote),
     ),
-    h('pre', { class: 'evidence' }, f.evidence || msg(getAppLang()).mainUi.noQuote),
     f.spec_quote
       ? h(
           'div',
@@ -3024,8 +3033,11 @@ function findingBody(reviewId: string, f: Finding, index: number, status: Triage
           f.spec_source ? h('div', { class: 'f-ev-label spec-source' }, msg(getAppLang()).mainUi.specQuoteSource(f.spec_source)) : null,
         )
       : null,
+    // 説明は、何の話かを引用で見てから読めるように、引用の下
+    h('p', { class: 'fc-detail' }, f.detail),
     carryNote(carry),
     hand ? agentBox(agent, when, showNowDiff) : null,
+    ...actions,
     handlingBox(index, status, note, byAgent, reviewId, agent),
         );
 }
@@ -3085,10 +3097,12 @@ function findingsTableFor(r: ReviewView): HTMLElement {
           ? h(
               'div',
               { class: 'fdetail-in' },
-              // 仕分けのボタンは、表の行ではなく、開いた詳細の中（一覧で、押し間違えて、仕分けが変わらないように）。「対応した」と申告された指摘は、読むだけ
-              done ? null : triageControls(i, status, true, 'triage fc-triage', false, r.id),
-              !done ? handoffResult(i, state.handoffUi, handoffActs()) : null,
-              findingBody(r.id, f, i, status, carry, note, true, agent, byAgent),
+              // 仕分けのボタンは、表の行ではなく、開いた詳細の中の、説明と引用の下（一覧で、押し間違えて、仕分けが変わらないように）。「対応した」と申告された指摘は、読むだけ
+              findingBody(r.id, f, i, status, carry, note, true, agent, byAgent, [
+                done ? null : triageControls(i, status, true, 'triage fc-triage', false, r.id),
+                done ? null : dismissReasonBox(i, status, note, r.id),
+                done ? null : handoffResult(i, state.handoffUi, handoffActs()),
+              ]),
             )
           : null,
       } satisfies FindingRow;
@@ -3150,9 +3164,65 @@ function findingCard(reviewId: string, f: Finding, index: number, status: Triage
     carryNote(carry),
     // 「対応した」と申告された指摘は、読むだけ（仕分けと「CLI に渡す」は、出さない）。やり直すなら、もう一度レビューを実行する
     done ? null : triage,
+    done ? null : dismissReasonBox(index, status, note),
     hand && !done ? handoffResult(index, state.handoffUi, handoffActs()) : null,
     hand ? agentBox(agent, when, showNowDiff) : null,
     compact ? null : handlingBox(index, status, note, done, undefined, agent),
+  );
+}
+
+/**
+ * 「無視」の指摘の、理由のボタンと、ひとこと欄（対応メモを兼ねる）。選ばなくても「無視」のまま。
+ * 選んでいる理由は、画面の `aria-pressed` から読む（保存の返事の前に、次の保存が走っても、理由が消えないように）。
+ */
+function dismissReasonBox(index: number, status: TriageState, note?: Note, reviewId?: string): HTMLElement | null {
+  if (status !== 'dismiss') return null;
+  const lang = getAppLang();
+  const m = msg(lang).mainUi;
+  const { reason, text } = parseMemo(note?.memo ?? '');
+  const chosen = (box: Element): DismissReason | null => (box.querySelector('[aria-pressed="true"]')?.getAttribute('data-reason') as DismissReason | undefined) ?? null;
+  const input = h('input', {
+    class: 'memo',
+    type: 'text',
+    maxlength: '1980', // 上限 2000 字から、理由の語の分を引く
+    placeholder: m.reasonNotePlaceholder,
+    value: text,
+    onclick: (e: Event) => e.stopPropagation(),
+    onchange: (e) => {
+      const el = e.target as HTMLInputElement;
+      void saveMemo(index, composeMemo(chosen(el.closest('.dismiss-why')!), el.value, lang), reviewId);
+    },
+  });
+  return h(
+    'div',
+    { class: `dismiss-why${reason ? ' chosen' : ''}`, onclick: (e: Event) => e.stopPropagation() },
+    h(
+      'div',
+      { class: 'why-row' },
+      h('span', { class: 'why-label' }, m.reasonWhy),
+      ...DISMISS_REASONS.map((k) =>
+        h(
+          'button',
+          {
+            class: `hbtn reason${reason === k ? ' on' : ''}`,
+            type: 'button',
+            'data-reason': k,
+            'aria-pressed': String(reason === k),
+            // 押したときに、ひとこと欄から焦点を奪わない（欄の保存が先に走って画面が作り直され、押した操作が消えないように）
+            onmousedown: (e: Event) => e.preventDefault(),
+            onclick: (e: Event) => {
+              e.stopPropagation();
+              const box = (e.currentTarget as Element).closest('.dismiss-why')!;
+              const next = chosen(box) === k ? null : k; // もう一度押すと、理由を外す
+              for (const b of box.querySelectorAll('[data-reason]')) b.setAttribute('aria-pressed', String(b.getAttribute('data-reason') === next));
+              void saveMemo(index, composeMemo(next, box.querySelector('input')!.value, lang), reviewId);
+            },
+          },
+          reasonLabel(k, lang),
+        ),
+      ),
+    ),
+    input,
   );
 }
 
@@ -3194,7 +3264,7 @@ function handlingBox(index: number, status: TriageState, note?: Note, agentDone 
   return h(
     'div',
     { class: 'handling' },
-    h('div', { class: 'row' }, memo),
+    status === 'dismiss' ? null : h('div', { class: 'row' }, memo),
     status === 'fix'
       ? h(
           'div',
@@ -3377,7 +3447,7 @@ function diffTab(r: ReviewView): HTMLElement {
   }
   const mode = state.diffMode;
   const status = (i: number): TriageState => r.triage[i] ?? 'new';
-  const card = (i: number, compact: boolean): HTMLElement => findingCard(r.id, r.findings[i], i, status(i), r.carries?.[i], compact);
+  const card = (i: number, compact: boolean): HTMLElement => findingCard(r.id, r.findings[i], i, status(i), r.carries?.[i], compact, r.finding_notes[i]);
   const layer = (i: number): HTMLElement => h('div', { class: 'dlayer' }, card(i, true));
   const mark = (el: HTMLElement, i: number): void => el.classList.add('anchored', `sev-${r.findings[i].severity}`);
 

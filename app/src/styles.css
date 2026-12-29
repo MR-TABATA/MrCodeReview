@@ -281,7 +281,8 @@ select,
 .sinput,
 .base-input,
 .rdate,
-.handling .memo {
+.handling .memo,
+.dismiss-why .memo {
   width: 100%;
   padding: 6px 9px;
   border: 1px solid var(--line);
@@ -297,7 +298,8 @@ select:focus,
 .sinput:focus,
 .base-input:focus,
 .rdate:focus,
-.handling .memo:focus {
+.handling .memo:focus,
+.dismiss-why .memo:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-bg);
@@ -2712,7 +2714,7 @@ button.continue-run-btn {
 }
 
 .fdetail .triage { margin-top: 0; padding-bottom: 10px; border-bottom: 1px solid var(--line-subtle); }
-.fdetail .fc-body { margin: 10px 0 0 0; }
+.fdetail .fc-body { margin: 0; }
 
 @media (max-width: 899px) {
   .frow { grid-template-columns: 34px 120px 76px minmax(0, 1fr); }
@@ -2784,8 +2786,12 @@ button.continue-run-btn {
 .fc-sub:empty { display: none; }
 .fc-peek { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--muted); }
 .fc-sub .chip { flex: 0 0 auto; }
-.fc-body { margin: 10px 0 0 26px; }
-.fc-body .fc-detail { margin: 0 0 10px; max-width: 72ch; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.fc-body { margin: 10px 0 0 26px; display: flex; flex-direction: column; gap: 10px; }
+/* 開いた指摘の中は、左端をそろえ、間隔は gap の 1 つだけにする */
+.fc-body > * { margin: 0; }
+.fc-body > .fc-triage, .fc-body > .dismiss-why, .fc-body > .triage, .fc-body > .handling { margin: 0; }
+.fc-body > .fc-triage { padding: 0; border: 0; }
+.fc-body .fc-detail { max-width: 72ch; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .fc-tools { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .f-loc { margin: 4px 0; }
 .finding p { margin: 4px 0 8px; }
@@ -2858,6 +2864,14 @@ button.continue-run-btn {
 
 .fc-triage { margin: 6px 0 4px 26px; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .fc-triage button { padding: 3px 10px; font-size: 11.5px; white-space: nowrap; }
+
+.dismiss-why { margin: 2px 0 6px 26px; display: flex; flex-direction: column; gap: 6px; }
+.dismiss-why .why-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.dismiss-why .why-label { font-size: 11.5px; color: var(--muted); }
+.dismiss-why button.reason { padding: 3px 10px; font-size: 11.5px; white-space: nowrap; }
+.dismiss-why button.reason[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+/* 理由をまだ選んでいない「無視」は、薄くしない（ボタンが、押せないように見えるため） */
+.finding.fc.s-dismiss:has(.dismiss-why:not(.chosen)) { opacity: 1; }
 
 .handling {
   margin-top: 12px;

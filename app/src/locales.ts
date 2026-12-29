@@ -737,6 +737,10 @@ export interface Messages {
     falsePositiveBtn: string;
     falsePositiveTitle: string;
     falsePositiveMemo: string;
+    intendedMemo: string;
+    minorMemo: string;
+    reasonWhy: string;
+    reasonNotePlaceholder: string;
     doneRevertBtn: string;
     triageNoTimestamp: string;
     triageCarrySource: string;
@@ -1516,6 +1520,10 @@ export const MESSAGES: Record<Lang, Messages> = {
       falsePositiveBtn: '誤検知',
       falsePositiveTitle: 'この指摘は、誤検知です。仕分けを「無視」にして、メモに「誤検知」と残します',
       falsePositiveMemo: '誤検知',
+      intendedMemo: '意図どおり',
+      minorMemo: '軽微',
+      reasonWhy: '無視の理由（任意）',
+      reasonNotePlaceholder: 'ひとこと（任意。レポートに載ります）',
       doneRevertBtn: '✓ 対応済み（押すと戻す）',
       triageNoTimestamp: '仕分けた時刻: 記録なし（この機能より前の記録）',
       triageCarrySource: '前回のレビューから引き継ぎ',
@@ -2509,6 +2517,10 @@ export const MESSAGES: Record<Lang, Messages> = {
       falsePositiveBtn: 'False positive',
       falsePositiveTitle: 'This finding is a false positive. Sets the triage to "Ignore" and leaves "False positive" in the memo',
       falsePositiveMemo: 'False positive',
+      intendedMemo: 'Intended',
+      minorMemo: 'Minor',
+      reasonWhy: 'Why ignore? (optional)',
+      reasonNotePlaceholder: 'Short note (optional — included in reports)',
       doneRevertBtn: '✓ Done (click to undo)',
       triageNoTimestamp: 'Triaged at: Not recorded (created before this feature)',
       triageCarrySource: 'carried from previous review',
