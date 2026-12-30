@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // 上部タブでページを切り替える流れ（タブを押す → state.page → 描画）を、画面の DOM で確かめる。
+import { setAppLang } from './i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invokeMock = vi.fn();
@@ -2014,6 +2015,166 @@ describe('上部タブでページを切り替える', () => {
         expect(state.page).toBe(page);
         expect(state.selected?.id).toBe('prev');
       });
+    }
+  });
+});
+
+describe('「無視」の理由ボタン', () => {
+  const f = { file: 'a.rs', line: 1, severity: 'medium', title: '見出し', detail: '詳細', evidence: 'x', verified: true };
+  const summary = (id: string) => ({ id, created_at: 1_795_775_717_000, repo: '/r', recipe_title: 'バグ', provider_label: 'Mock', findings: 1 });
+  const notes = (memo: string) => [{ memo, done_at: null, done_head: null, triage_at: null }];
+  const handled = (status: string, memo: string) => ({ triage: [status], notes: notes(memo) });
+  const show = (status: string, memo = '', open = true) => {
+    state.selected = { ...fakeReview('why'), findings: [f], triage: [status], finding_notes: notes(memo), agent_reports: [null] } as unknown as ReviewView;
+    state.history = [summary('why')] as never;
+    state.page = 'history';
+    state.openCards = new Set(open ? [0] : []);
+    state.expandedFindings = new Set(open ? ['why:0'] : []);
+    state.handlingError = '';
+    render();
+  };
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="app"></div>';
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(null);
+  });
+  const reasons = () => [...document.querySelectorAll<HTMLButtonElement>('.dismiss-why button.reason')];
+  const memos = () => invokeMock.mock.calls.filter((c) => c[0] === 'set_memo').map((c) => (c[1] as { memo: string }).memo);
+
+  it('「無視」の指摘にだけ、3 つの理由と、欄が 1 つ出る', () => {
+    show('dismiss');
+    expect(reasons().map((b) => b.textContent)).toEqual(['誤検知', '意図どおり', '軽微']);
+    expect(document.querySelectorAll('input.memo').length).toBe(1);
+    for (const s of ['new', 'wait', 'fix']) {
+      show(s);
+      expect(reasons().length).toBe(0);
+      expect(document.querySelectorAll('input.memo').length).toBe(1);
+    }
+  });
+
+  it('開いた指摘では、引用、説明の順に読んだ下に、仕分けと理由のボタンがある', () => {
+    show('dismiss');
+    const after = (a: string, b: string) => !!(document.querySelector(a)!.compareDocumentPosition(document.querySelector(b)!) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(after('.fc-body .evidence', '.fc-detail')).toBe(true);
+    expect(after('.fc-detail', '.fc-triage')).toBe(true);
+    expect(after('.fc-triage', '.dismiss-why')).toBe(true);
+    expect(document.querySelectorAll('.fc-triage').length).toBe(1);
+  });
+
+  it('差分の画面でも出る（行の下の小さなカードと、差分に無い指摘の閉じたカード）', () => {
+    const diff = 'diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1 @@\n+x\n';
+    state.selected = { ...fakeReview('why-diff'), prompt: `前置き\n## 差分\n\n\`\`\`diff\n${diff}\`\`\`\n`, findings: [f, { ...f, file: 'other.rs' }], triage: ['dismiss', 'dismiss'], finding_notes: [...notes('軽微'), ...notes('')], agent_reports: [null, null] } as unknown as ReviewView;
+    state.page = 'result';
+    state.tab = 'diff';
+    state.openCards = new Set();
+    render();
+    expect(document.querySelector('.dlayer .dismiss-why.chosen [aria-pressed="true"]')?.textContent).toBe('軽微');
+    expect(document.querySelectorAll('.finding.fc:not(.open) .dismiss-why').length).toBe(1);
+    state.tab = 'findings';
+  });
+
+  it('「無視」を押すと、その場に理由が出る。選ばなければ、メモは書かない', async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === 'set_triage' ? handled('dismiss', '') : null));
+    show('new');
+    invokeMock.mockClear();
+    document.querySelector<HTMLButtonElement>('.t-dismiss')!.click();
+    await vi.waitFor(() => expect(reasons().length).toBe(3));
+    expect(memos()).toEqual([]);
+  });
+
+  it('理由を押すと、元のメモを残して先頭に付ける。選び直すと差し替え、もう一度押すと外す', async () => {
+    invokeMock.mockImplementation(async (cmd: string, args: { memo?: string }) => (cmd === 'set_memo' ? handled('dismiss', args.memo ?? '') : null));
+    show('dismiss', '前のメモ');
+    invokeMock.mockClear();
+    reasons()[1].click();
+    await vi.waitFor(() => expect(document.querySelector('.dismiss-why.chosen')).not.toBeNull());
+    reasons()[2].click();
+    await vi.waitFor(() => expect(reasons()[2].getAttribute('aria-pressed')).toBe('true'));
+    reasons()[2].click();
+    await vi.waitFor(() => expect(document.querySelector('.dismiss-why.chosen')).toBeNull());
+    expect(memos()).toEqual(['意図どおり: 前のメモ', '軽微: 前のメモ', '前のメモ']);
+  });
+
+  it('ひとことを入れると、選んでいる理由を付けて保存する', () => {
+    invokeMock.mockImplementation(async () => null);
+    show('dismiss', '誤検知');
+    invokeMock.mockClear();
+    const input = document.querySelector<HTMLInputElement>('.dismiss-why input.memo')!;
+    input.value = 'テストがある';
+    input.dispatchEvent(new Event('change'));
+    expect(memos()).toEqual(['誤検知: テストがある']);
+  });
+
+  it('保存に失敗したら、理由を画面に出し、選んだ印は付けたままにしない', async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'set_memo') throw new Error('書けません');
+      return null;
+    });
+    show('dismiss');
+    reasons()[0].click();
+    await vi.waitFor(() => expect(document.querySelector('.handling-error')?.textContent).toContain('書けません'));
+    expect(reasons()[0].getAttribute('aria-pressed')).toBe('false');
+  });
+
+  const input = () => document.querySelector<HTMLInputElement>('.dismiss-why input.memo')!;
+
+  it('理由を保存している最中にひとことを確定しても、理由は消えない', () => {
+    invokeMock.mockImplementation(() => new Promise(() => {}));
+    show('dismiss');
+    invokeMock.mockClear();
+    reasons()[2].click();
+    input().value = 'a';
+    input().dispatchEvent(new Event('change'));
+    expect(memos()).toEqual(['軽微', '軽微: a']);
+  });
+
+  it('上限いっぱいのメモに理由を足して断られたら、理由を画面に出し、元の文は欄に残る', async () => {
+    const long = 'あ'.repeat(2000);
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'set_memo') throw new Error('長すぎます');
+      return null;
+    });
+    show('dismiss', long);
+    reasons()[1].click();
+    await vi.waitFor(() => expect(document.querySelector('.handling-error')?.textContent).toContain('長すぎます'));
+    expect(input().value).toBe(long);
+    expect(reasons()[1].getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('エージェントが「対応した」と申告しても、無視の指摘の理由とひとことは、見えて直せる', () => {
+    show('dismiss', '軽微: a');
+    (state.selected as unknown as { agent_reports: unknown[] }).agent_reports = [{ verdict: 'did', text: '直した', reported_at: 1, source: 's' }];
+    render();
+    expect(reasons().length).toBe(3);
+    expect(input().value).toBe('a');
+  });
+
+  it('「無視」をやめて「待ち」にしても、メモは残り、上書きしない', async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === 'set_triage' ? handled('wait', '軽微: a') : null));
+    show('dismiss', '軽微: a');
+    invokeMock.mockClear();
+    document.querySelector<HTMLButtonElement>('.t-wait')!.click();
+    await vi.waitFor(() => expect(reasons().length).toBe(0));
+    expect(document.querySelector<HTMLInputElement>('input.memo')!.value).toBe('軽微: a');
+    expect(memos()).toEqual([]);
+  });
+
+  it('理由ボタンを押し下げても、ひとこと欄から焦点を奪わない', () => {
+    show('dismiss');
+    const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    reasons()[0].dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+  });
+
+  it('英語の画面では、理由と案内が英語になる', () => {
+    setAppLang('en');
+    try {
+      show('dismiss');
+      expect(reasons().map((b) => b.textContent)).toEqual(['False positive', 'Intended', 'Minor']);
+      expect(document.querySelector('.why-label')?.textContent).toBe('Why ignore? (optional)');
+      expect(input().placeholder).not.toMatch(/[ぁ-んァ-ヶ一-龠]/);
+    } finally {
+      setAppLang('ja');
     }
   });
 });
